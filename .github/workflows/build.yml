@@ -145,9 +145,13 @@ jobs:
           V: ${{ needs.prepare.outputs.version }}
           NAME: ${{ matrix.name }}
         run: |
-          shopt -s nullglob globstar
+          # (find instead of '**' globbing: the bash of macOS is version 3.2 and has no 'globstar'; the packages lie in
+          # target/release/bundle or, with --target, in target/<target>/release/bundle)
+          shopt -s nullglob
           mkdir -p out
-          for f in src-tauri/target/**/release/bundle/**/*.{dmg,exe,msi,AppImage,deb,rpm}; do
+          find src-tauri/target -path '*/release/bundle/*' -type f \
+            \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) |
+          while IFS= read -r f; do
             ext="${f##*.}"
             case "$f" in *-setup.exe) kind="-setup" ;; *) kind="" ;; esac
             cp "$f" "out/Mediaverse-Podcasts-$V-$NAME$kind.$ext"

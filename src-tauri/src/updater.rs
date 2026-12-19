@@ -1,0 +1,157 @@
+//! Updating of the subscribed podcasts: a single show or all of them (at most 6 feeds at a time), with progress for the UI, the automatic
+//! update in the chosen interval, automatic downloads of new episodes and the notification of new episodes.
+//!
+//! Loading and writing a feed happens off the UI: the network work is asynchronous, parsing runs on a blocking thread and the database
+//! writes take only the short time of one transaction per feed - so the program never stutters while podcasts are updated.
+
+use crate::core::{lock, now_ms, Core};
+use crate::db::{self, rows};
+use crate::feeds;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{Notify, Semaphore};
+
+/// State of the full update
+#[derive(Default)]
+pub struct Updater {
+    /// A full update is running; a second one waits for it (done is notified at its end) instead of running again - so that e.g. pull to
+    /// refresh during the update at startup keeps its arrow turning until that update is finished
+    running: AtomicBool,
+    done: Notify,
+}
+
+/// Updates one show; new episodes of shows with automatic downloads are downloaded (at most 3), new episodes of subscribed shows with
+/// notifications on are collected for the notification - only episodes published in the last 7 days, so that a podcast that republishes
+/// its archive or moves to a new address does not flood the notifications.
+pub async fn refresh(core: &Arc<Core>, id: i64, force: bool) -> anyhow::Result<Vec<i64>> {
+    let (ids, auto) = feeds::refresh_show(core, id, force).await?;
+    if auto && !ids.is_empty() {
+        crate::downloads::auto_download(core, ids.iter().take(3).copied().collect());
+    }
+    if !ids.is_empty() {
+        let list = ids.clone();
+        let found = core
+            .db
+            .read(move |c| {
+                let show = db::row(c, "SELECT id, title, subscribed, notify FROM shows WHERE id=?", [id])?;
+                let Some(show) = show.filter(|s| db::i(s, "subscribed") != 0 && db::i(s, "notify") != 0) else { return Ok(None) };
+                let sql = format!(
+                    "SELECT id, title FROM episodes WHERE id IN ({}) AND pub_date >= ? ORDER BY pub_date DESC",
+                    list.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+                );
+                let eps = rows(c, &sql, [now_ms() - 7 * 86_400_000])?;
+                Ok((!eps.is_empty()).then(|| json!({ "show": { "id": show["id"], "title": show["title"] }, "eps": eps })))
+            })
+            .await?;
+        if let Some(n) = found {
+            queue_new_episodes(core, n);
+        }
+    }
+    Ok(ids)
+}
+
+/// New episodes for the notification: collected and passed on to the UI as one message ('notify:new' - the UI shows the notification in
+/// its language) at the end of a full update, or 3 seconds after the last one otherwise
+fn queue_new_episodes(core: &Arc<Core>, n: Value) {
+    let generation = {
+        let mut m = lock(&core.misc);
+        m.new_eps.push(n);
+        m.new_eps_gen += 1;
+        m.new_eps_gen
+    };
+    let wait = if core.updater.running.load(Ordering::SeqCst) { 600 } else { 3 };
+    let me = core.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        if lock(&me.misc).new_eps_gen == generation {
+            flush_new_episodes(&me);
+        }
+    });
+}
+
+fn flush_new_episodes(core: &Arc<Core>) {
+    let eps = {
+        let mut m = lock(&core.misc);
+        m.new_eps_gen += 1;
+        std::mem::take(&mut m.new_eps)
+    };
+    if !eps.is_empty() && core.set().b("notifyNew") {
+        core.emit("notify:new", json!(eps));
+    }
+}
+
+/// Updates all subscribed shows (the ones not updated for the longest time first) and reports progress to the UI ('refresh:state').
+/// The time is remembered so that the interval of the automatic update counts correctly. Individual broken feeds do not abort anything.
+/// Permanently unreachable shows (see feeds::is_dead) are skipped at startup and otherwise tried at most once a day (a margin of one hour
+/// keeps a daily update interval from skipping them every second day).
+pub async fn refresh_all(core: &Arc<Core>, force: bool, startup: bool) {
+    let up = &core.updater;
+    if up.running.swap(true, Ordering::SeqCst) {
+        // already running: wait for its end
+        let notified = up.done.notified();
+        if up.running.load(Ordering::SeqCst) {
+            notified.await;
+        }
+        return;
+    }
+    let last = core.set().i("lastRefresh");
+    core.set_settings(&json!({ "prevRefresh": last, "lastRefresh": now_ms() }), None);
+    let now = now_ms();
+    let ids: Vec<i64> = core
+        .db
+        .read(|c| rows(c, "SELECT id, fail_count, first_fail, last_fail, fail_perm FROM shows WHERE subscribed=1 ORDER BY last_refresh IS NOT NULL, last_refresh", []))
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| !feeds::is_dead(r, now) || (!startup && now - db::i(r, "last_fail") >= 23 * 3_600_000))
+        .map(|r| db::i(&r, "id"))
+        .collect();
+    let total = ids.len();
+    core.emit("refresh:state", json!({ "running": true, "done": 0, "total": total }));
+    let sem = Arc::new(Semaphore::new(6));
+    let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut tasks = Vec::new();
+    for id in ids {
+        let (core, sem, done) = (core.clone(), sem.clone(), done.clone());
+        tasks.push(tauri::async_runtime::spawn(async move {
+            let _permit = sem.acquire().await;
+            // (individual feeds are allowed to fail - the failure is recorded in the database)
+            let _ = refresh(&core, id, force).await;
+            let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+            core.emit("refresh:state", json!({ "running": true, "done": n, "total": total }));
+        }));
+    }
+    for t in tasks {
+        let _ = t.await;
+    }
+    // New episodes may make values of other devices applicable (synchronisation) and pending gpodder actions possible
+    let me = core.clone();
+    tauri::async_runtime::spawn(async move { me.sync.after_refresh(&me).await });
+    up.running.store(false, Ordering::SeqCst);
+    up.done.notify_waiters();
+    flush_new_episodes(core);
+    core.emit("refresh:state", json!({ "running": false, "done": total, "total": total }));
+    core.data_changed("feeds");
+}
+
+/// Is a full update running?
+pub fn running(core: &Core) -> bool {
+    core.updater.running.load(Ordering::SeqCst)
+}
+
+/// Called every minute: updates all podcasts when the configured interval has elapsed. If the update at startup is disabled, an overdue
+/// update is made up for at the earliest 15 minutes after program start.
+pub async fn auto_refresh_tick(core: &Arc<Core>) {
+    let (iv, on_start, last) = {
+        let s = core.set();
+        (crate::settings::interval_ms(&s.s("interval")).unwrap_or(0), s.b("onStart"), s.i("lastRefresh"))
+    };
+    if !on_start && now_ms() - core.started < 15 * 60_000 {
+        return;
+    }
+    if iv > 0 && now_ms() - last >= iv {
+        refresh_all(core, false, false).await;
+    }
+}

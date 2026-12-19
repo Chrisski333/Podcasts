@@ -1,0 +1,303 @@
+# AUTEVICO Mediaverse Podcasts
+
+Subscribe to, download and listen to podcasts - audio **and** video. Part of **AUTEVICO Mediaverse**, a family of media programs; the
+short name of the program is **Podcasts**. Runs on Windows, macOS and Linux, built with [Tauri](https://tauri.app/): the program core is
+written in Rust, the user interface is plain HTML, CSS and JavaScript in the WebView of the system. The interface is available in 11
+languages (German, English, Danish, French, Irish, Italian, Dutch, Norwegian, Portuguese, Swedish, Spanish).
+
+Licensed under the [GNU General Public License, version 3](LICENSE).
+
+## Download
+
+The installable packages of every version are on the [releases page](https://github.com/Chrisski333/Podcasts/releases):
+Windows (installer `.exe` and `.msi`), macOS (`.dmg`, one universal app for Apple silicon and Intel) and Linux (`.AppImage`, `.deb`,
+`.rpm`). The WordPress plugin for the synchronisation is attached to every release as `mediaverse-podcasts-sync.zip`.
+
+## Build it yourself
+
+Requirements:
+
+- [Rust](https://rustup.rs/) (stable) and [Node.js](https://nodejs.org/) (LTS, includes npm)
+- Linux: the WebView and its build tools, e.g. on Debian/Ubuntu
+  `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`
+- macOS: the Xcode command line tools (`xcode-select --install`); Windows: the Microsoft C++ Build Tools and WebView2 (part of Windows 10/11)
+
+```
+git clone https://github.com/Chrisski333/Podcasts.git
+cd Podcasts
+npm install
+npm run dev        # starts the program in development mode (the interface reloads on changes)
+npm run build      # builds the installable packages of the current system (src-tauri/target/release/bundle/)
+npm run icons      # regenerates every icon file from ui/icon.svg
+```
+
+`node_modules/` and `src-tauri/target/` are not in the repository (see `.gitignore`); `npm install` and the build recreate them.
+
+The Podcast Index directory needs an access key. It is built into the program from `src-tauri/pikey.json`
+(`{"key": "...", "secret": "..."}`, not in the repository) or from the environment variables `PODCASTINDEX_API_KEY` /
+`PODCASTINDEX_API_SECRET` of the build. Without a key the program uses the Apple directory only.
+
+### Builds on GitHub
+
+The workflow `.github/workflows/build.yml` builds macOS (universal), Windows and Linux and publishes the packages as a GitHub release
+named after the version (e.g. `v3.0.0`; building a version again replaces its files). It runs from the Actions tab ("Build" -> "Run
+workflow"), for a pushed tag such as `v3.0.0`, or for a push with `[build]` in the commit message. The Podcast Index key comes from the
+repository secrets `PODCASTINDEX_API_KEY` / `PODCASTINDEX_API_SECRET`. The newest release is kept; older ones are deleted 7 days after a
+newer one appeared, at most 10 are kept.
+
+Signing: without signing certificates the packages are unsigned (macOS: right-click -> Open on the first start; Windows: SmartScreen
+asks once). With an Apple developer account, the repository secrets `APPLE_CERTIFICATE` (the Developer ID Application certificate as
+base64 .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (app-specific password) and
+`APPLE_TEAM_ID` make the workflow sign and notarise the macOS app.
+
+### Tests
+
+```
+cd src-tauri && cargo test     # unit tests of the program core (feeds, OPML, sync, encryption, chapters, transcripts, ...)
+npm run e2e                     # end-to-end test of the real program (Linux: needs tauri-driver, WebKitWebDriver and a display)
+```
+
+The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
+Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
+playback through the local media server, queue, playlists and the synchronisation of two devices through a folder. On a server without
+a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
+program, so a change in `ui/` needs a new build.
+
+## Features
+
+- **Search**: the search field in the sidebar only searches - what it searches depends on the current view: Discover = the whole Apple podcast
+  directory, Shows = the subscribed shows, Latest episodes / Up next / Saved / Downloads / Recommendations = the episodes of that view, show page = the
+  episodes of that show. The placeholder names the searched area. The filters of the view still apply. The button in the search field chooses the searched fields: podcast names,
+  episode titles and podcast descriptions (all three by default, at least one stays selected)
+- **Add feed**: "Add feed…" in the sidebar (above "Import OPML…") subscribes to a podcast by its feed URL - also when Discover is switched off
+- **Discover**: top charts (per country and category, up to 200) and search in the Apple directory and/or Podcast Index (settings, tab
+  "Podcasts", default both: the lists are merged alternately, the same podcast appears once; Podcast Index adds its trending podcasts of
+  the country's language and searches podcast names and publishers). The charts also offer "All countries": Apple has no charts across
+  countries, so the charts of several large countries are merged (with a language filter: the countries of that language), Podcast Index
+  gives its worldwide trends (optionally of one language). The Podcast Index key is written into the build from the repository
+  secrets `PODCASTINDEX_API_KEY` / `PODCASTINDEX_API_SECRET` (`src-tauri/pikey.json`, read by `src-tauri/build.rs`, not in the repository; for development the environment variables of
+  the same names). For a search the country can be
+  "All countries" (default): Apple has no list across all countries, so the search asks several large storefronts and merges the results.
+  Results can be filtered (category, hide subscribed) and sorted; subscribed podcasts are marked with a check mark. Right click on a podcast: subscribe / unsubscribe,
+  information, or "do not suggest again" (the list of hidden podcasts can be reset in the settings). The whole view can be switched off in the settings
+- **Malformed feeds**: simple XML defects are corrected automatically so that such podcasts can still be subscribed - unescaped HTML or `<`
+  in titles/descriptions (would otherwise hide episodes), stray `<?` (e.g. `<?php`), an XML declaration without `?>`, junk before or after the
+  document, unclosed CDATA sections, attributes with missing or unbalanced quotes, stray `<`/`<!`, stray or missing closing tags (the tags
+  are balanced), cut-off feeds (closed after the last complete episode); if the parser silently loses episodes the repaired version is used.
+  The same repair applies to subscribing, updating, previews and the OPML import (whose list of failed podcasts names the reason).
+  Named HTML entities such as `&uuml;` are decoded, and the character encoding is detected (BOM, UTF-16, Content-Type header,
+  XML declaration; Latin-1 / Windows-1252 feeds are no longer read as UTF-8) (see the tolerant XML reader in `src-tauri/src/feedparse.rs`)
+- **Unreachable feeds**: every update is recorded. If the last update failed, a warning sign (color of the scheme) appears at the top left of the
+  tile; its tooltip names the last successful update. The info window shows the last successful update and the failed attempts since then.
+  A podcast counts as permanently unreachable after at least 3 failures in a row over 3 days with "gone" errors (HTTP 404/410, unknown domain,
+  no podcast feed) or over 30 days with any errors; it is then skipped at startup, tried at most once a day, and its info window offers
+  "Try again" and "Search the directory for a new address". Feeds that moved for good (redirect 301/308 or `<itunes:new-feed-url>`) are
+  followed and their new address is stored
+- **Notifications** (system notifications, each kind can be switched off in the settings, tab "Notifications"): new episodes after an update
+  (collected into one notification; a podcast can be excluded in its info window; only episodes of the last 7 days), finished downloads
+  and the start of the next episode from "Up next" (both only while the program is in the background). Bringing the window to the front shortly after a notification (usually by clicking it) opens the matching place
+- **Unsubscribe**: also from the info window (bottom left); the app asks first (with "Don't ask again"; can be switched in the settings)
+- **Now Playing** (top of the sidebar): the episode that is playing - cover, date and length, title, podcast, play/pause, add to a
+  playlist, people, description, chapters and transcript (it follows the playback inside its own box) - and below it **Up Next**:
+  the episodes played afterwards, either the playlist that was started (named, with a link) or an own selection (episode menu: "Add to
+  Up Next"); entries can be moved (drag and drop, or up, down, to the top through their menu) or removed, an own selection can be saved as a playlist, and the
+  list can be cleared. The search field searches Up Next. (Up Next replaces the former view of the same name; the player button opens
+  Now Playing.)
+- **Playlists**: own view with all playlists (picture: the cover of the podcast, or with several podcasts their covers side by side like
+  a folder on Android - up to 16, with more than 16 the first 15 and "…"; number of episodes, length; right click: play, rename,
+  delete) and one view per playlist (play, rename, delete with confirmation, episodes moved by drag and drop or up/down/to the top and removed
+  through their menu). Episodes are added through their menu or the details ("Add to playlist…": an existing playlist or a new one with the episode).
+  Playing a playlist puts its other episodes at the top of Up Next (what was there follows); starting an episode in the view of a playlist
+  puts the episodes after it at the top of Up Next. Tables `playlists` (`uid` across devices) / `playlist_items`; synchronised across
+  devices (newest version of a playlist wins, deletions in `playlist_gone`).
+- **Help**: question mark next to the gear, macOS menu "Help" (Cmd+?) and F1 - topics on the left, text on the right, in all languages
+  of the UI (`ui/help.js`).
+- **Library**: shows, latest episodes, playlists, saved, downloaded. "Latest episodes" shows the episodes published within the period chosen in the
+  settings (since the last update, 24 h, 48 h, 7 days (default), 14 days, last month, unlimited); "since the last update" means published after the
+  full update before the most recent one, i.e. the episodes the most recent update brought
+- **History**: the episodes heard, most recently heard first ("Heard: today, 14:05"), including episodes heard on other devices (the
+  synchronisation passes on the time of listening). An episode can be removed from the history (it comes back when it is heard again),
+  "Clear history" hides everything heard so far; positions and "played" stay. Can be switched off (settings, tab "Interface"; on by default)
+- **Year in Review** (15 December to 15 January, in January for the year before; only with statistics on): an entry in the sidebar and
+  in the macOS menu "View" with the listening time of the year (compared with the year before), episodes and podcasts heard, days with
+  podcasts, the longest run of days in a row, new subscriptions, the podcast of the year and the top 5, the year by months and weekdays,
+  the record day, the categories, the episode heard longest and the first episode of the year. "Hide review" hides it for that year; the
+  settings (tab "Interface") show it again. Computed in the program core from `listen_log` (`stats:review`)
+- **Covers**: without a cover image a placeholder appears - the gradient of the color scheme with the logo of the app icon in white
+- **Recommendations**: personal sections, each a scrolling row of episode cards (every episode appears only once; empty sections are hidden;
+  logic in `src-tauri/src/home.rs`): continue listening, up next, next episode of podcasts heard in order, new from your favorites (most listened in the
+  last 30 days), not heard in a while, "because you like <category>" (other podcasts of your most listened categories), "new in <language>"
+  (only with subscriptions in several languages, for languages with at least 5 podcasts, ranked by your listening habits), available offline,
+  for a short break (< 20 min), for the long haul (> 1 hour); without a listening history "new in your subscriptions".
+  Also podcasts from outside the subscriptions (after the first two sections, loaded separately): "popular in <category>" for the two
+  categories you listen to most and "popular podcasts", from the charts of the Apple directory of your country, without subscribed podcasts
+  and the ones you excluded (right click: subscribe / do not suggest again). The view and the outside recommendations can be switched off
+  (settings, tab "Interface", next to the view "Discover").
+- **Color schemes** (settings, tab "Interface"): petrol (the colors of the app icon, default), red, orange, green, blue, violet, pink
+  and gray - each based on two colors (e.g. #003333 / #006666 for petrol) that form the gradient of the cover placeholders (with the logo of
+  the app icon), the playlist covers and the header of the review of the year; buttons, links and marks take a readable shade of them.
+  The app icon (`ui/icon.svg`; all icon files in `src-tauri/icons/` are generated by `npm run icons`) is the same in every scheme.
+- **Pull to refresh**: at the top of a view, pull further down (touchpad, mouse wheel or touch screen) - updates all podcasts, on a show
+  page that show, in "Discover" the list.
+- **Chapters**: from the feed (Podlove `<psc:chapters>`), the chapter file of `<podcast:chapters>` (Podcasting 2.0) or the chapter marks
+  (ID3 CHAP) of MP3 files (read from the downloaded file or the first bytes on the server). The player shows the current chapter after the
+  podcast name and marks the chapters on the progress slider; the chapter list (button in the player or in the episode details) jumps to
+  a chapter.
+- **Transcripts** (`<podcast:transcript>`: JSON, WebVTT, SRT, HTML, text): shown in the side panel, follow the playback (current section
+  marked and kept in view), searchable, a click plays from there; word-by-word files are joined into readable sections. Chapter and
+  transcript files are loaded only when needed and kept for 30 days (`src-tauri/src/extras.rs`).
+- **People** (`<podcast:person>`): hosts on the show page, hosts and guests in the episode details; a click opens the person with their
+  podcasts and the episodes in which they appear. People, transcripts and chapters are read also if a feed binds the Podcasting 2.0 /
+  Podlove namespace to another prefix. (Apple Podcasts shows its own, automatically created transcripts and the people entered in Apple
+  Podcasts Connect - neither is part of the feed, so other apps cannot show them.)
+- **Start view**: settings, tab "Interface" - the view shown when the program starts (default "Shows"; without subscriptions "Discover").
+  Start times are written to `startup-times.json` in the data folder (for finding slow starts).
+- **Update notice**: looks for a newer release on GitHub (after the start and once a day, can be switched off; "Check now" in the
+  settings, tab "Other") and shows a link to the release page at the bottom of the sidebar. Nothing is downloaded or installed. Needs
+  release information that can be read without signing in (a public repository).
+- **Top bar**: once a view is scrolled, a translucent, blurred bar (light or dark) shows the title of the view; the gear for the settings
+  sits in it.
+- **Player**: configurable skip buttons (5-120 s), speed 0.25-2x (capsule button of fixed size, as high as the other player buttons), sleep timer (including "end of episode"), volume, media keys,
+  playback position stored per episode, output device selectable (button in the player and settings, tab "Other"; remembered per device,
+  used again when it is connected again). Playing on after a pause: a streamed episode is loaded anew from its feed address after a pause of more than 2 minutes
+  (tracking redirects often lead to addresses that expire, and servers close idle connections), and every start is watched - if the
+  playback does not get going within 7 seconds, the source is loaded again at the same position (or the position a jump was going to);
+  a click on the episode title in the player opens its information, a click on the podcast name
+  opens its show page. Video podcasts are shown large, small (floating) or full screen; opening a view while the video is large switches
+  it to the small window, which can be moved by its title bar and resized at its edges and corners (its place is remembered)
+- **Downloads** for offline listening (own folder, 1-5 parallel downloads), optionally automatic for new episodes of a show.
+  Every podcast gets its own sub folder named after it (characters that are not allowed in folder names are replaced by a space or removed);
+  the "Downloads" view (running downloads first, then the downloaded episodes) can be filtered by podcast, language, category and played/unplayed (the last one only if both kinds exist) and sorted (default: newest download first).
+  With the setting "delete after playing" a download is removed when the episode is played to the end, or counts as played (at least 90 % played and less than 90 seconds left), or is marked as played; episodes marked "Keep permanently" in their menu (shown with a pin) and episodes that were already played when they were downloaded are kept.
+  **Download rules** (settings, tab "Downloads"; `apply_rules` in `src-tauri/src/downloads.rs`): delete played downloads never, right after playing or
+  1-30 days after playing; keep only the newest N downloads per podcast (the info window of a podcast can set its own number, column
+  `shows.dl_keep_n`); storage limit in GB (above it played downloads are deleted, the longest played first; if that is not enough,
+  automatic downloads wait). Saved episodes, episodes marked "Keep permanently", episodes in "Up Next" and the episode in the player are
+  never deleted by the number per podcast or the limit. Automatic downloads can be limited to Wi-Fi/LAN (mobile data, tethering and
+  connections marked as metered in the system are detected in `src-tauri/src/netkind.rs`) and to a time window; waiting episodes are kept in
+  `dl-pending.json` and load as soon as it is allowed (checked every minute)
+- **Show overview**: filter by language, category, publisher (several at once, including "Not specified" for podcasts without a
+  publisher), last update and unplayed episodes; on a show page a click on the publisher or the category opens the overview filtered by it; sort by name or last update (default: name A-Z); right click on a show to refresh it,
+  play/download its latest episode, edit its information (changes survive feed updates and can be reset to the feed values) or unsubscribe
+- **Synchronisation across devices** without an own server (settings, tab "Sync"): through a folder that a sync service keeps the same
+  on all devices - choose the same folder on every device. iCloud Drive, OneDrive, Dropbox, Google Drive and Nextcloud, ownCloud and
+  services based on them (e.g. sciebo) are offered directly when they are found (their folders, configuration files of their desktop
+  clients and ~/Library/CloudStorage on macOS are looked at); any other folder works too (e.g. Syncthing). Synchronised: subscriptions,
+  playback position, played, saved, "Up next", playlists and the per-podcast settings (download automatically, notifications); with the option
+  "Sync settings" also the program settings (language, appearance, skip distances, updates, notifications, ...) - not the ones that
+  belong to a device (download folder, parallel downloads, sync folder). Downloads stay on each device. Every device writes only its own file (`Mediaverse Podcasts Sync/<device id>.json.gz`) and reads the others; per value the newest change
+  wins (time stamps set by database triggers). Podcasts subscribed elsewhere are loaded, episodes not known yet are fetched by updating
+  their podcast. The own file is written 10 s after a change (while playing at most every 2 minutes) and when quitting; the other files
+  are read when the folder reports a change and every minute. iCloud files that are only in the cloud are requested (macOS).
+- **Synchronisation through WordPress** (settings, tab "Sync", next to the folder; since 2.2.0): the plugin "AUTEVICO Mediaverse
+  Podcasts Sync" (`wordpress/mediaverse-podcasts-sync`, attached to every release as `mediaverse-podcasts-sync.zip`) turns an own WordPress website into the sync
+  server. Each WordPress user has their own synchronisation; the plugin's page (Settings → Synchronisation) sets the sync password, lists
+  the registered devices (remove = the device has to be registered again), the address, the interval (1-60 minutes, to lower the load of
+  the server), the largest data per device and who may synchronise (roles and/or single users). In the app: address, user name and sync
+  password -> the app shows a registration code that is entered in WordPress; only then does the device get access. End-to-end encrypted:
+  from the password the app (and the plugin's page, in the browser) derive with PBKDF2 (600,000 rounds) a key that proves the password
+  (WordPress stores only a hash of it) and a key that encrypts the sync file with AES-256-GCM, which never leaves the devices. Every
+  device has an Ed25519 key pair and signs every request (time stamps strictly increasing, no replay). A new password in WordPress
+  deletes the stored data; every device asks for the new password and sends its data again. The keys of the device are stored with the
+  key store of the system (Keychain, Windows Credential Manager, Secret Service), the password itself not at all. Runs as a second
+  instance of the sync engine (`src-tauri/src/sync.rs`) with the storage of `src-tauri/src/wpsync.rs`. Plugin languages: the same as the app (`languages/*.po/.mo`; `tools/po2mo.py` compiles the .mo files).
+- **Sync with podcast apps (gpodder protocol)** (settings, tab "Sync"): subscriptions and playback positions with apps on other
+  devices such as AntennaPod (Android) - through a Nextcloud with the app "GPodder Sync" or gpodder.net / a compatible server (e.g.
+  oPodSync). Runs in the background (`src-tauri/src/gpodder.rs`): every 15 minutes, 2 minutes after a change, after a full update and on request.
+  The first synchronisation joins both subscription lists; afterwards subscribing/unsubscribing and positions (newest wins; an episode
+  played to the end counts as played) go both ways. The password is stored encrypted with the key store of the system (Keychain, Windows Credential Manager, Secret Service).
+- **Statistics**: listening time, episodes/podcasts heard, top 5 podcasts and categories for several periods (can be switched off; the
+  Year in Review is made from them)
+- **OPML import/export**: both open a selection dialog with the option "All" (checked at the start) and lists of languages and categories.
+  The import also lists the new podcasts in a collapsible list, each with its own checkbox (a podcast excluded by the language/category
+  selection is shown dimmed), and the filters of languages and categories sit inside that list below the podcasts; only the checked ones
+  are imported.
+  The import first analyses the file (every feed is downloaded once to learn its language and categories) and never adds a podcast that is
+  already subscribed (also not duplicates inside the file or the same podcast under another URL); only http(s) addresses are accepted.
+  Feeds that fail during the analysis get a second attempt; the ones that still fail are listed by name in a collapsible list.
+  A "check again" link next to that list tries them once more (a single attempt per click) (e.g. after the connection or the server is back) and updates the lists and numbers.
+  While the import is running in the background, a hint with the progress is shown in the sidebar
+- **macOS menu bar**: own menu in the language of the UI (Podcasts, File, Edit, View, Playback, Window, Help) with shortcuts:
+  Cmd+, settings, Cmd+N add feed, Cmd+R refresh all, Cmd+1...9 views (the views that are switched on), Cmd+F search, Cmd+Left/Right skip, Cmd+? help.
+  On Windows and Linux (no menu bar) the same shortcuts work with Ctrl (plus F5 = refresh all, F1 = help)
+- **Operating system integration**: macOS - closing the window only hides it (playback goes on, the Dock icon brings it back), the
+  window content reaches into the title bar. All systems - media keys and the media controls of the system (Control Center on macOS,
+  media overlay on Windows, MPRIS on Linux) through the Media Session of the WebView; download progress on the taskbar button / Dock
+  icon; the computer does not go to sleep while playing or downloading; a second start brings the running program to the front
+- **Unreadable feeds**: if a feed arrives but cannot be read, the "Add feed" window offers to save it to a file for analysis
+- **Settings** (gear at the top right), in four tabs: Interface (language, appearance system/light/dark, button color, the views
+  "Recommendations", "Discover" and "History" on/off, the Year in Review in its season, start view), Podcasts (update interval, period of "Latest episodes", update at startup, ask before unsubscribing,
+  Discover on/off, reset of hidden podcasts), Downloads (folder, parallel downloads, download rules), Other (skip distances, statistics)
+
+
+## How it works
+
+- **One program core, one interface.** The core (`src-tauri/src`) holds the database, the settings, the network and the files; the
+  interface (`ui/`) calls it through one command (`call` with the name of a channel, see `commands.rs`) and receives its events
+  (`data:changed`, `dl:progress`, ...). `ui/bridge.js` turns this into the object `window.podcasts` that `ui/app.js` uses.
+- **Nothing blocks the window.** Everything that takes time runs asynchronously in the core: updating (6 feeds at a time, conditional
+  requests with `If-None-Match`/`If-Modified-Since`; a feed whose text has not changed - fingerprint `feed_hash` - is neither parsed nor
+  written again), downloads, directory requests, the synchronisation. Database access runs on worker threads: one connection writes,
+  a pool of read-only connections reads (SQLite in WAL mode, so reading never waits for writing). The synchronisation compares first and
+  then writes only the changes, 300 at a time.
+- **Covers** are loaded once through the protocol `podcasts-art`, scaled down to 480 pixels and kept on disk (`ArtCache/`); covers that
+  cannot be loaded are not requested again for an hour.
+- **Downloaded episodes** are played through a small media server of the core on the local loopback address (with seeking, protected
+  by a random secret in the address).
+- **After data changes** the views are not built anew: episode lists update in place (only changed rows, scroll position kept), the
+  rest of a view through its own function; the core names what changed.
+- **The start** stays light: the work of the start (update at startup, synchronisation, clean-up of left-over files) begins only after
+  the first view is on screen.
+
+## Data
+
+Stored in the data folder of the program (Windows `%APPDATA%\com.autevico.mediaverse.podcasts`, macOS
+`~/Library/Application Support/com.autevico.mediaverse.podcasts`, Linux `~/.local/share/com.autevico.mediaverse.podcasts`):
+`podcasts.db`, `settings.json`, `Downloads/`, `ArtCache/`. Inside `Downloads/` (or the chosen download folder) the episodes are stored
+as `<podcast name>/<episode id>.<extension>`. "Downloads -> Open folder" shows the downloads. Passwords and keys of the synchronisation
+are kept in the key store of the system.
+
+## Structure
+
+```
+ui/                   interface: index.html, styles.css, app.js, bridge.js (connection to the core), help.js,
+                      i18n-a.js / i18n-b.js (translations), icon.svg (the app icon, source of every icon file)
+src-tauri/src/
+  lib.rs              start: window, protocols, timers
+  commands.rs         the interface to the UI (every channel)
+  core.rs             central state: database, settings, HTTP clients, folders
+  db.rs               SQLite schema and the queries of the episode lists
+  settings.rs         settings and their validation
+  feedparse.rs        reading RSS/Atom feeds and OPML files (tolerant of malformed XML)
+  feeds.rs            loading and storing feeds (network, encoding, duplicates, moved/unreachable feeds)
+  updater.rs          updating podcasts, notices of new episodes
+  downloads.rs        downloads and download rules
+  netkind.rs          kind of the internet connection (metered or not)
+  directory.rs        Apple directory and Podcast Index (charts, search, trends)
+  home.rs             the sections of 'Recommendations'
+  extras.rs           chapters and transcripts (JSON, ID3, WebVTT, SRT, HTML)
+  media.rs            covers (protocol podcasts-art) and the local media server
+  opml.rs             OPML import and export
+  platform.rs         macOS menu, dialogs, notifications, taskbar progress, keeping the computer awake
+  sync.rs             synchronisation across devices (folder or WordPress)
+  wpsync.rs           storage, keys and registration of the synchronisation through WordPress
+  gpodder.rs          synchronisation with podcast apps (gpodder protocol)
+  syncctl.rs          control of all synchronisations
+  secrets.rs          passwords in the key store of the system
+  candidates.rs       folders of sync services (iCloud Drive, OneDrive, Dropbox, ...)
+  update.rs           notice of a newer version
+  cleaner.rs          clean-up at the start
+  util.rs             small helpers
+src-tauri/icons/      icon files of every platform (generated by npm run icons)
+tests/e2e/            end-to-end test
+tools/                make-icons.mjs (icons), po2mo.py (translations of the WordPress plugin)
+wordpress/mediaverse-podcasts-sync/   WordPress plugin "AUTEVICO Mediaverse Podcasts Sync" (PHP, REST interface, settings page,
+                                      translations)
+```
+
+## Conventions
+
+All code comments are written in English and are kept up to date and extended with every change.
+All corners use the same radius (`--radius` in styles.css); only round elements and entries inside menus deviate.
+For testing, the environment variable `PODCASTS_DATA=<folder>` keeps all data in a separate folder, and `PODCASTS_MAC_MENU=1` builds
+the macOS menu on other systems.

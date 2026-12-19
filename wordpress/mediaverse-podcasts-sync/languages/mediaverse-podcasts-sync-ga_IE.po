@@ -1,0 +1,242 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: AUTEVICO Mediaverse Podcasts Sync 1.0.0\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: ga_IE\n"
+"Plural-Forms: nplurals=5; plural=(n==1 ? 0 : n==2 ? 1 : n<7 ? 2 : n<11 ? 3 : 4);\n"
+"X-Domain: mediaverse-podcasts-sync\n"
+
+msgid "Synchronisation"
+msgstr "Sioncrónú"
+
+msgid "Settings"
+msgstr "Socruithe"
+
+msgid "The password must have at least 8 characters."
+msgstr "Caithfidh 8 gcarachtar ar a laghad a bheith sa phasfhocal."
+
+msgid "The two passwords are not the same."
+msgstr "Níl an dá phasfhocal mar an gcéanna."
+
+msgid "Deriving the keys …"
+msgstr "Na heochracha á ríomh …"
+
+msgid "This browser cannot derive the keys here. The page must be opened over HTTPS."
+msgstr "Ní féidir leis an mbrabhsálaí seo na heochracha a ríomh anseo. Caithfear an leathanach a oscailt thar HTTPS."
+
+msgid "All devices will have to enter the new password. Continue?"
+msgstr "Beidh ar gach gléas an pasfhocal nua a chur isteach. Ar aghaidh?"
+
+msgid "Copied"
+msgstr "Cóipeáilte"
+
+msgid "You may not use the synchronisation."
+msgstr "Níl cead agat an sioncrónú a úsáid."
+
+msgid "You may not do this."
+msgstr "Níl cead agat é seo a dhéanamh."
+
+msgid "The sync password is set. You can now register your devices."
+msgstr "Tá an pasfhocal sioncronaithe socraithe. Is féidir leat do ghléasanna a chlárú anois."
+
+msgid "The sync password was changed. Every device asks for the new password; the data stored so far was deleted and is sent again by the devices."
+msgstr "Athraíodh an pasfhocal sioncronaithe. Iarrann gach gléas an pasfhocal nua; scriosadh na sonraí a stóráladh go dtí seo agus seolfaidh na gléasanna arís iad."
+
+msgid "The device is registered and synchronises from now on."
+msgstr "Tá an gléas cláraithe agus sioncrónófar é as seo amach."
+
+msgid "The device was removed. It no longer synchronises; to synchronise it again, register it anew."
+msgstr "Baineadh an gléas. Ní shioncrónaítear é a thuilleadh; chun é a shioncrónú arís, cláraigh as an nua é."
+
+msgid "Your synchronisation was deleted: devices, data and password."
+msgstr "Scriosadh do shioncrónú: gléasanna, sonraí agus pasfhocal."
+
+msgid "Settings saved."
+msgstr "Sábháladh na socruithe."
+
+msgid "The synchronisation of the user was deleted."
+msgstr "Scriosadh sioncrónú an úsáideora."
+
+msgid "This code is not valid. Check it, or create a new one in the app (a code is valid for 15 minutes)."
+msgstr "Níl an cód seo bailí. Seiceáil é, nó cruthaigh ceann nua san aip (tá cód bailí ar feadh 15 nóiméad)."
+
+msgid "Too many wrong attempts. Please wait 15 minutes."
+msgstr "An iomarca iarrachtaí míchearta. Fan 15 nóiméad."
+
+msgid "The password could not be processed. JavaScript must be on and the page must be opened over HTTPS."
+msgstr "Níorbh fhéidir an pasfhocal a phróiseáil. Caithfidh JavaScript a bheith ar siúl agus caithfear an leathanach a oscailt thar HTTPS."
+
+msgid "The address part may only contain lower case letters, digits and hyphens (3 to 40 characters). The other settings were saved."
+msgstr "Ní féidir ach litreacha beaga, digití agus fleiscíní a bheith sa chuid seo den seoladh (3 go 40 carachtar). Sábháladh na socruithe eile."
+
+msgid "AUTEVICO Mediaverse Podcasts Sync keeps your podcast app the same on all your devices: subscriptions, playback positions, played and saved episodes, \"Up next\" and playlists. The data is encrypted on your devices with your sync password - this website cannot read it."
+msgstr "Coinníonn AUTEVICO Mediaverse Podcasts Sync d’aip phodchraolta mar an gcéanna ar do ghléasanna go léir: síntiúis, áiteanna seinnte, eipeasóidí seinnte agus sábháilte, an scuaine agus seinmliostaí. Criptítear na sonraí ar do ghléasanna le do phasfhocal sioncronaithe – ní féidir leis an suíomh seo iad a léamh."
+
+msgid "Your account may not use the synchronisation. You can change this below under \"Who may synchronise\"."
+msgstr "Níl cead ag do chuntas an sioncrónú a úsáid. Is féidir leat é sin a athrú thíos faoi “Cé a fhéadann sioncrónú”."
+
+msgid "Your synchronisation"
+msgstr "Do shioncrónú"
+
+msgid "Sync address"
+msgstr "Seoladh sioncronaithe"
+
+msgid "Copy"
+msgstr "Cóipeáil"
+
+msgid "Enter this address, your user name and your sync password in the app (Settings → Sync → WordPress)."
+msgstr "Cuir an seoladh seo, d’ainm úsáideora agus do phasfhocal sioncronaithe isteach san aip (Socruithe → Sioncrónú → WordPress)."
+
+msgid "User name"
+msgstr "Ainm úsáideora"
+
+msgid "Change sync password"
+msgstr "Athraigh an pasfhocal sioncronaithe"
+
+msgid "Set sync password"
+msgstr "Socraigh pasfhocal sioncronaithe"
+
+msgid "Use a password of its own for the synchronisation, not your WordPress password. It encrypts your data: without it, nobody can read the data - not even this website. If you forget it, set a new one; your devices then send their data again."
+msgstr "Úsáid pasfhocal ar leith don sioncrónú, ní do phasfhocal WordPress. Criptíonn sé do shonraí: gan é, ní féidir le duine ar bith na sonraí a léamh – fiú an suíomh seo. Má dhéanann tú dearmad air, socraigh ceann nua; seolfaidh do ghléasanna a gcuid sonraí arís ansin."
+
+msgid "Password"
+msgstr "Pasfhocal"
+
+msgid "Repeat password"
+msgstr "Athscríobh an pasfhocal"
+
+msgid "Change password"
+msgstr "Athraigh an pasfhocal"
+
+msgid "Set password"
+msgstr "Socraigh an pasfhocal"
+
+msgid "Register a device"
+msgstr "Cláraigh gléas"
+
+msgid "After you entered the address, user name and password in the app, it shows a registration code. Enter it here - only then does the device synchronise."
+msgstr "Nuair a bheidh an seoladh, an t-ainm úsáideora agus an pasfhocal curtha isteach agat san aip, taispeánann sí cód cláraithe. Cuir isteach anseo é – ní shioncrónaítear an gléas go dtí sin."
+
+msgid "Register"
+msgstr "Cláraigh"
+
+msgid "Registered devices"
+msgstr "Gléasanna cláraithe"
+
+msgid "Delete synchronisation"
+msgstr "Scrios an sioncrónú"
+
+msgid "Deletes all devices, the stored data and the sync password. The data on your devices stays."
+msgstr "Scriostar gach gléas, na sonraí stóráilte agus an pasfhocal sioncronaithe. Fanann na sonraí ar do ghléasanna."
+
+msgid "Really delete the synchronisation?"
+msgstr "An bhfuil tú cinnte gur mian leat an sioncrónú a scriosadh?"
+
+msgid "Delete everything"
+msgstr "Scrios gach rud"
+
+msgid "No device is registered yet."
+msgstr "Níl aon ghléas cláraithe fós."
+
+msgid "Device"
+msgstr "Gléas"
+
+msgid "System"
+msgstr "Córas"
+
+msgid "State"
+msgstr "Staid"
+
+msgid "Registered"
+msgstr "Cláraithe"
+
+msgid "Last synchronisation"
+msgstr "Sioncrónú deireanach"
+
+msgid "Data"
+msgstr "Sonraí"
+
+msgid "Waiting for the registration code"
+msgstr "Ag fanacht leis an gcód cláraithe"
+
+msgid "Waiting for the new password"
+msgstr "Ag fanacht leis an bpasfhocal nua"
+
+msgid "Active"
+msgstr "Gníomhach"
+
+msgid "Remove this device? It will no longer synchronise until it is registered again."
+msgstr "An gléas seo a bhaint? Ní shioncrónófar é go dtí go gcláraítear arís é."
+
+msgid "Remove"
+msgstr "Bain"
+
+msgid "Address"
+msgstr "Seoladh"
+
+msgid "Address the apps use. If you change it, every device has to be set up with the new address."
+msgstr "An seoladh a úsáideann na haipeanna. Má athraíonn tú é, caithfear gach gléas a shocrú leis an seoladh nua."
+
+msgid "Interval"
+msgstr "Eatramh"
+
+msgid "How often each device looks for changes of the other devices and sends its own. A longer interval lowers the load of the server; changes then take longer to arrive."
+msgstr "Cé chomh minic a lorgaíonn gach gléas athruithe ó na gléasanna eile agus a sheolann sé a chuid féin. Laghdaíonn eatramh níos faide an t-ualach ar an bhfreastalaí; tagann athruithe níos déanaí ansin."
+
+msgid "Largest data per device"
+msgstr "Méid uasta sonraí in aghaidh an ghléis"
+
+msgid "The data of one device is usually far below 1 MB, even with many podcasts."
+msgstr "Is gnách go mbíonn sonraí gléis i bhfad faoi 1 MB, fiú le go leor podchraoltaí."
+
+msgid "Who may synchronise"
+msgstr "Cé a fhéadann sioncrónú"
+
+msgid "Roles"
+msgstr "Róil"
+
+msgid "Users with one of these roles:"
+msgstr "Úsáideoirí a bhfuil ceann de na róil seo acu:"
+
+msgid "and in addition these users:"
+msgstr "agus freisin na húsáideoirí seo:"
+
+msgid "Hold Ctrl (Cmd on a Mac) to choose several users. Users who may no longer synchronise keep their data until you delete it below; their devices stop synchronising."
+msgstr "Coinnigh Ctrl (Cmd ar Mac) síos chun níos mó ná úsáideoir amháin a roghnú. Coinníonn úsáideoirí nach bhfuil cead acu sioncrónú a thuilleadh a gcuid sonraí go dtí go scriosann tú thíos iad; stopann a ngléasanna ag sioncrónú."
+
+msgid "Users who synchronise"
+msgstr "Úsáideoirí a shioncrónaíonn"
+
+msgid "Nobody uses the synchronisation yet."
+msgstr "Níl aon duine ag úsáid an tsioncronaithe fós."
+
+msgid "User"
+msgstr "Úsáideoir"
+
+msgid "Devices"
+msgstr "Gléasanna"
+
+msgid "Allowed"
+msgstr "Ceadaithe"
+
+msgid "Yes"
+msgstr "Tá"
+
+msgid "No"
+msgstr "Níl"
+
+msgid "Delete the synchronisation of this user (devices, data and password)?"
+msgstr "Sioncrónú an úsáideora seo a scriosadh (gléasanna, sonraí agus pasfhocal)?"
+
+msgid "Delete"
+msgstr "Scrios"
+
+msgid "every minute"
+msgid_plural "every %d minutes"
+msgstr[0] "gach nóiméad"
+msgstr[1] "gach %d nóiméad"
+msgstr[2] "gach %d nóiméad"
+msgstr[3] "gach %d nóiméad"
+msgstr[4] "gach %d nóiméad"

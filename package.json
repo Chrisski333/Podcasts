@@ -1,0 +1,20 @@
+{
+  "name": "mediaverse-podcasts",
+  "private": true,
+  "version": "3.0.0",
+  "description": "AUTEVICO Mediaverse Podcasts - subscribe to, download and listen to podcasts (audio and video)",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "icons": "node tools/make-icons.mjs",
+    "e2e": "node tests/e2e/e2e.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "@tauri-apps/cli": "^2.13.1",
+    "selenium-webdriver": "^4.55.0"
+  }
+}

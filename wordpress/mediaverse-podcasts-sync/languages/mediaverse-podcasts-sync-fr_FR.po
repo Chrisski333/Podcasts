@@ -1,0 +1,239 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: AUTEVICO Mediaverse Podcasts Sync 1.0.0\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: fr_FR\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+"X-Domain: mediaverse-podcasts-sync\n"
+
+msgid "Synchronisation"
+msgstr "Synchronisation"
+
+msgid "Settings"
+msgstr "Réglages"
+
+msgid "The password must have at least 8 characters."
+msgstr "Le mot de passe doit comporter au moins 8 caractères."
+
+msgid "The two passwords are not the same."
+msgstr "Les deux mots de passe ne sont pas identiques."
+
+msgid "Deriving the keys …"
+msgstr "Calcul des clés…"
+
+msgid "This browser cannot derive the keys here. The page must be opened over HTTPS."
+msgstr "Ce navigateur ne peut pas calculer les clés ici. La page doit être ouverte en HTTPS."
+
+msgid "All devices will have to enter the new password. Continue?"
+msgstr "Tous les appareils devront saisir le nouveau mot de passe. Continuer ?"
+
+msgid "Copied"
+msgstr "Copié"
+
+msgid "You may not use the synchronisation."
+msgstr "Vous n’êtes pas autorisé à utiliser la synchronisation."
+
+msgid "You may not do this."
+msgstr "Vous n’êtes pas autorisé à faire cela."
+
+msgid "The sync password is set. You can now register your devices."
+msgstr "Le mot de passe de synchronisation est défini. Vous pouvez maintenant enregistrer vos appareils."
+
+msgid "The sync password was changed. Every device asks for the new password; the data stored so far was deleted and is sent again by the devices."
+msgstr "Le mot de passe de synchronisation a été modifié. Chaque appareil demande le nouveau mot de passe ; les données enregistrées jusqu’ici ont été supprimées et seront renvoyées par les appareils."
+
+msgid "The device is registered and synchronises from now on."
+msgstr "L’appareil est enregistré et sera synchronisé dès maintenant."
+
+msgid "The device was removed. It no longer synchronises; to synchronise it again, register it anew."
+msgstr "L’appareil a été supprimé. Il n’est plus synchronisé ; pour le synchroniser à nouveau, enregistrez-le de nouveau."
+
+msgid "Your synchronisation was deleted: devices, data and password."
+msgstr "Votre synchronisation a été supprimée : appareils, données et mot de passe."
+
+msgid "Settings saved."
+msgstr "Réglages enregistrés."
+
+msgid "The synchronisation of the user was deleted."
+msgstr "La synchronisation de l’utilisateur a été supprimée."
+
+msgid "This code is not valid. Check it, or create a new one in the app (a code is valid for 15 minutes)."
+msgstr "Ce code n’est pas valide. Vérifiez-le ou créez-en un nouveau dans l’application (un code est valable 15 minutes)."
+
+msgid "Too many wrong attempts. Please wait 15 minutes."
+msgstr "Trop de tentatives erronées. Veuillez patienter 15 minutes."
+
+msgid "The password could not be processed. JavaScript must be on and the page must be opened over HTTPS."
+msgstr "Le mot de passe n’a pas pu être traité. JavaScript doit être activé et la page doit être ouverte en HTTPS."
+
+msgid "The address part may only contain lower case letters, digits and hyphens (3 to 40 characters). The other settings were saved."
+msgstr "La partie d’adresse ne peut contenir que des lettres minuscules, des chiffres et des traits d’union (3 à 40 caractères). Les autres réglages ont été enregistrés."
+
+msgid "AUTEVICO Mediaverse Podcasts Sync keeps your podcast app the same on all your devices: subscriptions, playback positions, played and saved episodes, \"Up next\" and playlists. The data is encrypted on your devices with your sync password - this website cannot read it."
+msgstr "AUTEVICO Mediaverse Podcasts Sync garde votre application de podcasts identique sur tous vos appareils : abonnements, positions de lecture, épisodes écoutés et enregistrés, « À suivre » et listes de lecture. Les données sont chiffrées sur vos appareils avec votre mot de passe de synchronisation – ce site ne peut pas les lire."
+
+msgid "Your account may not use the synchronisation. You can change this below under \"Who may synchronise\"."
+msgstr "Votre compte n’est pas autorisé à utiliser la synchronisation. Vous pouvez modifier cela ci-dessous, sous « Qui peut synchroniser »."
+
+msgid "Your synchronisation"
+msgstr "Votre synchronisation"
+
+msgid "Sync address"
+msgstr "Adresse de synchronisation"
+
+msgid "Copy"
+msgstr "Copier"
+
+msgid "Enter this address, your user name and your sync password in the app (Settings → Sync → WordPress)."
+msgstr "Saisissez cette adresse, votre nom d’utilisateur et votre mot de passe de synchronisation dans l’application (Réglages → Synchronisation → WordPress)."
+
+msgid "User name"
+msgstr "Nom d’utilisateur"
+
+msgid "Change sync password"
+msgstr "Modifier le mot de passe de synchronisation"
+
+msgid "Set sync password"
+msgstr "Définir le mot de passe de synchronisation"
+
+msgid "Use a password of its own for the synchronisation, not your WordPress password. It encrypts your data: without it, nobody can read the data - not even this website. If you forget it, set a new one; your devices then send their data again."
+msgstr "Utilisez un mot de passe propre à la synchronisation, pas votre mot de passe WordPress. Il chiffre vos données : sans lui, personne ne peut les lire – pas même ce site. Si vous l’oubliez, définissez-en un nouveau ; vos appareils renverront alors leurs données."
+
+msgid "Password"
+msgstr "Mot de passe"
+
+msgid "Repeat password"
+msgstr "Répéter le mot de passe"
+
+msgid "Change password"
+msgstr "Modifier le mot de passe"
+
+msgid "Set password"
+msgstr "Définir le mot de passe"
+
+msgid "Register a device"
+msgstr "Enregistrer un appareil"
+
+msgid "After you entered the address, user name and password in the app, it shows a registration code. Enter it here - only then does the device synchronise."
+msgstr "Une fois l’adresse, le nom d’utilisateur et le mot de passe saisis dans l’application, celle-ci affiche un code d’enregistrement. Saisissez-le ici – ce n’est qu’alors que l’appareil est synchronisé."
+
+msgid "Register"
+msgstr "Enregistrer"
+
+msgid "Registered devices"
+msgstr "Appareils enregistrés"
+
+msgid "Delete synchronisation"
+msgstr "Supprimer la synchronisation"
+
+msgid "Deletes all devices, the stored data and the sync password. The data on your devices stays."
+msgstr "Supprime tous les appareils, les données enregistrées et le mot de passe de synchronisation. Les données sur vos appareils sont conservées."
+
+msgid "Really delete the synchronisation?"
+msgstr "Supprimer vraiment la synchronisation ?"
+
+msgid "Delete everything"
+msgstr "Tout supprimer"
+
+msgid "No device is registered yet."
+msgstr "Aucun appareil n’est encore enregistré."
+
+msgid "Device"
+msgstr "Appareil"
+
+msgid "System"
+msgstr "Système"
+
+msgid "State"
+msgstr "État"
+
+msgid "Registered"
+msgstr "Enregistré"
+
+msgid "Last synchronisation"
+msgstr "Dernière synchronisation"
+
+msgid "Data"
+msgstr "Données"
+
+msgid "Waiting for the registration code"
+msgstr "En attente du code d’enregistrement"
+
+msgid "Waiting for the new password"
+msgstr "En attente du nouveau mot de passe"
+
+msgid "Active"
+msgstr "Actif"
+
+msgid "Remove this device? It will no longer synchronise until it is registered again."
+msgstr "Supprimer cet appareil ? Il ne sera plus synchronisé tant qu’il n’aura pas été enregistré à nouveau."
+
+msgid "Remove"
+msgstr "Supprimer"
+
+msgid "Address"
+msgstr "Adresse"
+
+msgid "Address the apps use. If you change it, every device has to be set up with the new address."
+msgstr "Adresse utilisée par les applications. Si vous la modifiez, chaque appareil doit être configuré avec la nouvelle adresse."
+
+msgid "Interval"
+msgstr "Intervalle"
+
+msgid "How often each device looks for changes of the other devices and sends its own. A longer interval lowers the load of the server; changes then take longer to arrive."
+msgstr "Fréquence à laquelle chaque appareil recherche les modifications des autres appareils et envoie les siennes. Un intervalle plus long réduit la charge du serveur ; les modifications arrivent alors plus tard."
+
+msgid "Largest data per device"
+msgstr "Taille maximale des données par appareil"
+
+msgid "The data of one device is usually far below 1 MB, even with many podcasts."
+msgstr "Les données d’un appareil restent généralement bien en dessous de 1 Mo, même avec de nombreux podcasts."
+
+msgid "Who may synchronise"
+msgstr "Qui peut synchroniser"
+
+msgid "Roles"
+msgstr "Rôles"
+
+msgid "Users with one of these roles:"
+msgstr "Utilisateurs ayant l’un de ces rôles :"
+
+msgid "and in addition these users:"
+msgstr "et en plus ces utilisateurs :"
+
+msgid "Hold Ctrl (Cmd on a Mac) to choose several users. Users who may no longer synchronise keep their data until you delete it below; their devices stop synchronising."
+msgstr "Maintenez Ctrl (Cmd sur Mac) enfoncé pour choisir plusieurs utilisateurs. Les utilisateurs qui ne peuvent plus synchroniser conservent leurs données jusqu’à ce que vous les supprimiez ci-dessous ; leurs appareils cessent de se synchroniser."
+
+msgid "Users who synchronise"
+msgstr "Utilisateurs qui synchronisent"
+
+msgid "Nobody uses the synchronisation yet."
+msgstr "Personne n’utilise encore la synchronisation."
+
+msgid "User"
+msgstr "Utilisateur"
+
+msgid "Devices"
+msgstr "Appareils"
+
+msgid "Allowed"
+msgstr "Autorisé"
+
+msgid "Yes"
+msgstr "Oui"
+
+msgid "No"
+msgstr "Non"
+
+msgid "Delete the synchronisation of this user (devices, data and password)?"
+msgstr "Supprimer la synchronisation de cet utilisateur (appareils, données et mot de passe) ?"
+
+msgid "Delete"
+msgstr "Supprimer"
+
+msgid "every minute"
+msgid_plural "every %d minutes"
+msgstr[0] "chaque minute"
+msgstr[1] "toutes les %d minutes"

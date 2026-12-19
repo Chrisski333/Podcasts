@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "What the UI of the main window may use: the command 'call' of the program (always allowed as its own command), receiving events and moving the window by its title area (data-tauri-drag-region). Dialogs, notifications and opening links run in the core (Rust) only, so the UI needs no rights for these plugins.",
+  "windows": ["main"],
+  "permissions": ["core:event:default", "core:window:allow-start-dragging"]
+}

@@ -1,0 +1,303 @@
+//! Settings of the program (settings.json in the data folder).
+//!
+//! The settings are kept as a JSON object in memory; every value that comes in (from the UI, from the file or from another device through
+//! the synchronisation) is validated individually by [`Settings::apply`] - invalid values are ignored. The synchronised settings (see
+//! [`SYNCED`]) carry the time of their last change (setTs), so that the synchronisation across devices can take over the newest value of
+//! every setting.
+
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+/// Supported UI languages (codes as in ui/i18n-*.js)
+pub const LANGS: [&str; 11] = ["de", "en", "da", "fr", "ga", "it", "nl", "no", "pt", "sv", "es"];
+/// Selectable color schemes (the actual colors are in ui/styles.css); 'petrol' = the colors of the app icon
+pub const ACCENTS: [&str; 8] = ["petrol", "red", "orange", "green", "blue", "purple", "pink", "gray"];
+/// Update intervals: name -> milliseconds ('never' = 0 = no automatic update)
+pub fn interval_ms(k: &str) -> Option<i64> {
+    Some(match k {
+        "never" => 0,
+        "1h" => 3_600_000,
+        "6h" => 6 * 3_600_000,
+        "12h" => 12 * 3_600_000,
+        "1d" => 86_400_000,
+        "1w" => 7 * 86_400_000,
+        _ => return None,
+    })
+}
+/// Periods of the 'Latest episodes' view: only episodes published within this period are shown. 'refresh' (-1) = published since the update
+/// before the last full update (i.e. the episodes the last update brought), 'all' (0) = no time limit. The value is the length in ms.
+pub fn latest_range_ms(k: &str) -> Option<i64> {
+    Some(match k {
+        "refresh" => -1,
+        "24h" => 86_400_000,
+        "48h" => 2 * 86_400_000,
+        "7d" => 7 * 86_400_000,
+        "14d" => 14 * 86_400_000,
+        "1m" => 30 * 86_400_000,
+        "all" => 0,
+        _ => return None,
+    })
+}
+/// Allowed skip distances (seconds) of the forward/back buttons
+const SKIPS: [i64; 8] = [5, 10, 15, 30, 45, 60, 90, 120];
+/// Views that can be shown at program start
+const START_VIEWS: [&str; 9] = ["nowplaying", "home", "discover", "shows", "latest", "playlists", "saved", "downloads", "history"];
+/// Allowed values of the download rules: days after playing, downloads per podcast, storage limit in GB
+pub const DL_DAYS: [i64; 6] = [0, 1, 3, 7, 14, 30];
+pub const DL_KEEP: [i64; 7] = [0, 1, 2, 3, 5, 10, 20];
+const DL_GB: [i64; 8] = [0, 1, 2, 5, 10, 20, 50, 100];
+
+/// Settings that are synchronised across devices if syncSettings is on. Not synchronised are the ones that belong to a device: folders
+/// (downloads, synchronisation), parallel downloads (depends on the connection), the device id and the times of the last updates.
+pub const SYNCED: [&str; 25] = [
+    "lang", "theme", "accent", "accentChosen", "skipBack", "skipFwd", "interval", "onStart", "autoDeleteDl", "discoverOn", "latestRange",
+    "confirmUnsub", "notifyNew", "notifyDl", "notifyNext", "stats", "updateCheck", "homeOn", "recExternal", "dirSource", "startView",
+    "autoDeleteDays", "historyOn", "histClear", "reviewHide",
+];
+
+/// Default values of all settings.
+///   accent = color scheme: until the user picks one (accentChosen) the default 'petrol' (the colors of the app icon) applies
+///   autoDeleteDl = delete a downloaded episode after it has been played to the end; autoDeleteDays = ... this many days after playing
+///   dlKeepN = per podcast only the newest N downloads are kept (0 = all); dlMaxGB = storage limit of the downloads (0 = none)
+///   dlNoMetered = automatic downloads not over mobile/tethering/metered connections; dlTimeOn/dlFrom/dlTo = automatic downloads only
+///     between these times ('HH:MM', may span midnight)
+///   discoverOn / homeOn / historyOn = the views 'Discover', 'Recommendations' and 'History' are available; recExternal = the
+///     recommendations also suggest podcasts that are not subscribed; dirSource = podcast directories: 'both', 'apple' or 'pi'
+///   notifyNew / notifyDl / notifyNext = notifications of new episodes, finished downloads and the next episode of the queue
+///   confirmUnsub = ask before unsubscribing; latestRange = period of the 'Latest episodes' view
+///   lastRefresh / prevRefresh = times of the last and the previous full update
+///   syncDir = folder of the synchronisation across devices ('' = off); deviceId = random id of this device; syncSettings = also
+///     synchronise the settings of SYNCED; setTs = time stamps of their last change { key: ms }
+///   updateCheck / updateLast = look for a new version of the program, time of the last automatic check
+///   wpUrl / wpUser / wpSecret = synchronisation through WordPress ('' = off): address of the plugin's interface, user name and the keys
+///     of this device (sealed, see secrets.rs - the password itself is never stored)
+///   gpService / gpServer / gpUser / gpPass = gpodder synchronisation ('' = off, 'nextcloud' or 'gpodder'); the password is sealed
+///   startView = view shown at program start; histClear = time the history was cleared; reviewHide = year whose review was hidden
+pub fn defaults() -> Map<String, Value> {
+    let v = json!({
+        "autoDeleteDays": 0, "dlKeepN": 0, "dlMaxGB": 0, "dlNoMetered": false, "dlTimeOn": false, "dlFrom": "22:00", "dlTo": "06:00",
+        "startView": "shows", "gpService": "", "gpServer": "", "gpUser": "", "gpPass": "", "wpUrl": "", "wpUser": "", "wpSecret": "",
+        "syncDir": "", "deviceId": "", "syncSettings": false, "setTs": {}, "updateCheck": true, "updateLast": 0, "homeOn": true,
+        "recExternal": true, "dirSource": "both", "notifyNew": true, "notifyDl": true, "notifyNext": true, "dlParallel": 1, "downloadDir": "",
+        "stats": true, "skipBack": 15, "skipFwd": 30, "lang": "auto", "theme": "auto", "accent": "petrol", "accentChosen": false,
+        "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
+        "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0
+    });
+    v.as_object().unwrap().clone()
+}
+
+/// The current settings and the file they are stored in
+pub struct Settings {
+    pub v: Map<String, Value>,
+    file: PathBuf,
+}
+
+/// Is `v` an absolute path (or empty) of reasonable length?
+fn dir_ok(v: &str) -> bool {
+    v.len() < 1000 && (v.is_empty() || Path::new(v).is_absolute())
+}
+/// Is `v` a time 'HH:MM'?
+fn hhmm(v: &str) -> bool {
+    let b = v.as_bytes();
+    b.len() == 5 && b[2] == b':' && v[..2].parse::<u32>().is_ok_and(|h| h < 24) && v[3..].parse::<u32>().is_ok_and(|m| m < 60)
+        && b[..2].iter().chain(&b[3..]).all(u8::is_ascii_digit)
+}
+/// Is `v` an http(s) address (or empty)?
+fn web_or_empty(v: &str) -> bool {
+    let l = v.to_ascii_lowercase();
+    v.is_empty() || l.starts_with("http://") || l.starts_with("https://")
+}
+
+impl Settings {
+    /// Reads settings.json (if present). If the file is missing or broken, the defaults apply.
+    pub fn load(file: PathBuf) -> Settings {
+        let mut s = Settings { v: defaults(), file };
+        let Ok(text) = std::fs::read_to_string(&s.file) else { return s };
+        let Ok(j) = serde_json::from_str::<Value>(&text) else { return s };
+        s.apply(&j, Some(&Map::new()));
+        let mut ts = Map::new();
+        if let Some(o) = j.get("setTs").and_then(Value::as_object) {
+            for k in SYNCED {
+                if let Some(t) = o.get(k).and_then(Value::as_f64) {
+                    ts.insert(k.into(), json!(t as i64));
+                }
+            }
+        }
+        s.v.insert("setTs".into(), Value::Object(ts));
+        s
+    }
+
+    /// Writes settings.json (errors are ignored: the program keeps working with the values in memory, e.g. in a read-only folder)
+    pub fn save(&self) {
+        if let Ok(text) = serde_json::to_string_pretty(&self.v) {
+            let tmp = self.file.with_extension("json.tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, &self.file);
+            }
+        }
+    }
+
+    pub fn get(&self, k: &str) -> &Value {
+        self.v.get(k).unwrap_or(&Value::Null)
+    }
+    pub fn b(&self, k: &str) -> bool {
+        self.get(k).as_bool().unwrap_or(false)
+    }
+    pub fn i(&self, k: &str) -> i64 {
+        self.get(k).as_f64().map(|f| f as i64).unwrap_or(0)
+    }
+    pub fn s(&self, k: &str) -> String {
+        self.get(k).as_str().unwrap_or("").to_string()
+    }
+
+    /// The synchronised settings with their time stamps (for the synchronisation), or None if the settings are not synchronised
+    pub fn sync_data(&self) -> Option<Value> {
+        if !self.b("syncSettings") {
+            return None;
+        }
+        let values: Map<String, Value> = SYNCED.iter().map(|k| (k.to_string(), self.get(k).clone())).collect();
+        Some(json!({ "values": values, "ts": self.get("setTs").clone() }))
+    }
+
+    /// Applies the settings of `p` - every value is validated individually (type/range), invalid values are ignored. The time of the
+    /// change is noted for the synchronised settings that changed (`ts` gives the times instead - values taken over from another device
+    /// keep that device's time). Returns the names of the synchronised settings that changed.
+    pub fn apply(&mut self, p: &Value, ts: Option<&Map<String, Value>>) -> Vec<&'static str> {
+        let before: Vec<Value> = SYNCED.iter().map(|k| self.get(k).clone()).collect();
+        let mut set = |k: &str, v: Value| {
+            self.v.insert(k.to_string(), v);
+        };
+        let str_of = |k: &str| p.get(k).and_then(Value::as_str);
+        let bool_of = |k: &str| p.get(k).and_then(Value::as_bool);
+        // (integers: also floats without fraction, as JSON numbers from the UI may arrive as 15.0)
+        let int_of = |k: &str| p.get(k).and_then(|x| x.as_i64().or_else(|| x.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)));
+        let num_of = |k: &str| p.get(k).and_then(Value::as_f64).filter(|f| f.is_finite());
+
+        if let Some(v) = str_of("lang").filter(|v| *v == "auto" || LANGS.contains(v)) {
+            set("lang", json!(v));
+        }
+        if let Some(v) = str_of("theme").filter(|v| ["auto", "light", "dark"].contains(v)) {
+            set("theme", json!(v));
+        }
+        if let Some(v) = int_of("dlParallel").filter(|v| (1..=5).contains(v)) {
+            set("dlParallel", json!(v));
+        }
+        if let Some(v) = str_of("downloadDir").filter(|v| dir_ok(v)) {
+            set("downloadDir", json!(v));
+        }
+        for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
+            "syncSettings", "updateCheck", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal"]
+        {
+            if let Some(v) = bool_of(k) {
+                set(k, json!(v));
+            }
+        }
+        for k in ["skipBack", "skipFwd"] {
+            if let Some(v) = int_of(k).filter(|v| SKIPS.contains(v)) {
+                set(k, json!(v));
+            }
+        }
+        if let Some(v) = str_of("accent").filter(|v| ACCENTS.contains(v)) {
+            set("accent", json!(v));
+        }
+        if let Some(v) = str_of("interval").filter(|v| interval_ms(v).is_some()) {
+            set("interval", json!(v));
+        }
+        if let Some(v) = str_of("latestRange").filter(|v| latest_range_ms(v).is_some()) {
+            set("latestRange", json!(v));
+        }
+        for k in ["lastRefresh", "prevRefresh", "updateLast"] {
+            if let Some(v) = num_of(k) {
+                set(k, json!(v as i64));
+            }
+        }
+        if let Some(v) = str_of("syncDir").filter(|v| dir_ok(v)) {
+            set("syncDir", json!(v));
+        }
+        if let Some(v) = str_of("deviceId").filter(|v| v.len() == 32 && v.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())) {
+            set("deviceId", json!(v));
+        }
+        if let Some(v) = num_of("histClear").filter(|v| *v >= 0.0) {
+            set("histClear", json!(v as i64));
+        }
+        if let Some(v) = int_of("reviewHide").filter(|v| (0..10000).contains(v)) {
+            set("reviewHide", json!(v));
+        }
+        if let Some(v) = str_of("startView").filter(|v| START_VIEWS.contains(v)) {
+            set("startView", json!(v));
+        }
+        if let Some(v) = int_of("autoDeleteDays").filter(|v| DL_DAYS.contains(v)) {
+            set("autoDeleteDays", json!(v));
+        }
+        if let Some(v) = int_of("dlKeepN").filter(|v| DL_KEEP.contains(v)) {
+            set("dlKeepN", json!(v));
+        }
+        if let Some(v) = int_of("dlMaxGB").filter(|v| DL_GB.contains(v)) {
+            set("dlMaxGB", json!(v));
+        }
+        for k in ["dlFrom", "dlTo"] {
+            if let Some(v) = str_of(k).filter(|v| hhmm(v)) {
+                set(k, json!(v));
+            }
+        }
+        if let Some(v) = str_of("dirSource").filter(|v| ["both", "apple", "pi"].contains(v)) {
+            set("dirSource", json!(v));
+        }
+        if let Some(v) = str_of("gpService").filter(|v| ["", "nextcloud", "gpodder"].contains(v)) {
+            set("gpService", json!(v));
+        }
+        if let Some(v) = str_of("gpServer").filter(|v| v.len() < 500 && web_or_empty(v.trim())) {
+            set("gpServer", json!(v.trim()));
+        }
+        if let Some(v) = str_of("gpUser").filter(|v| v.len() < 200) {
+            set("gpUser", json!(v.trim()));
+        }
+        if let Some(v) = str_of("gpPass").filter(|v| v.len() < 4000) {
+            set("gpPass", json!(v));
+        }
+        if let Some(v) = str_of("wpUrl").filter(|v| v.len() < 1000 && web_or_empty(v)) {
+            set("wpUrl", json!(v));
+        }
+        if let Some(v) = str_of("wpUser").filter(|v| v.len() < 200) {
+            set("wpUser", json!(v));
+        }
+        if let Some(v) = str_of("wpSecret").filter(|v| v.len() < 8000) {
+            set("wpSecret", json!(v));
+        }
+        // Time stamps of the synchronised settings that changed
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut changed = Vec::new();
+        let mut set_ts = self.get("setTs").as_object().cloned().unwrap_or_default();
+        for (idx, k) in SYNCED.iter().enumerate() {
+            if *self.get(k) != before[idx] {
+                let t = ts.and_then(|m| m.get(*k)).and_then(Value::as_f64).map(|f| f as i64).unwrap_or(now);
+                set_ts.insert(k.to_string(), json!(t));
+                changed.push(*k);
+            }
+        }
+        self.v.insert("setTs".into(), Value::Object(set_ts));
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validation() {
+        let mut s = Settings { v: defaults(), file: PathBuf::from("/nonexistent/settings.json") };
+        let ch = s.apply(&json!({ "lang": "xx", "theme": "dark", "skipBack": 7, "skipFwd": 45, "dlFrom": "24:00", "dlTo": "05:30",
+            "downloadDir": "relative/path", "deviceId": "0123456789abcdef0123456789abcdef" }), None);
+        assert_eq!(s.s("lang"), "auto");
+        assert_eq!(s.s("theme"), "dark");
+        assert_eq!(s.i("skipBack"), 15);
+        assert_eq!(s.i("skipFwd"), 45);
+        assert_eq!(s.s("dlFrom"), "22:00");
+        assert_eq!(s.s("dlTo"), "05:30");
+        assert_eq!(s.s("downloadDir"), "");
+        assert_eq!(s.s("deviceId").len(), 32);
+        assert_eq!(ch, vec!["theme", "skipFwd"]);
+        assert!(s.get("setTs")["theme"].as_i64().unwrap() > 0);
+    }
+}

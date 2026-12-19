@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en" data-accent="teal">
+<head>
+<meta charset="utf-8">
+<!-- The Content Security Policy (CSP) is set by the program core (tauri.conf.json): only own files and scripts; covers only from the
+     cover protocol (podcasts-art), media from the local media server or http(s) for streams. So a manipulated feed cannot inject
+     foreign code into the UI. -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AUTEVICO Mediaverse Podcasts</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<!-- Overall layout (see styles.css #app): sidebar, main area, player -->
+<div id="app">
+  <!-- Sidebar: search, navigation (built by app.js) and functions at the bottom. data-t / data-ph / data-title are translation keys (see i18n-*.js). -->
+  <!-- The search field searches depending on the current view; its placeholder is set by app.js. The button on its right chooses the searched fields. -->
+  <aside id="sidebar">
+    <div class="drag" data-tauri-drag-region></div>
+    <div class="search"><span id="ico-search"></span><input id="search" type="search" autocomplete="off" spellcheck="false"><button id="search-opts" type="button"></button></div>
+    <!-- Navigation entries are inserted by app.js (buildNav) -->
+    <nav id="nav"></nav>
+    <!-- Bottom functions: update progress, refresh all, statistics, add a feed by its URL, OPML import/export -->
+    <div class="side-foot">
+      <!-- Notice of a new version of the program (link to the release page, filled by app.js) -->
+      <button class="link upd hidden" id="update-state"></button>
+      <div id="refresh-state"></div>
+      <!-- Hint while an OPML import is still running in the background (filled by app.js) -->
+      <div id="import-state"></div>
+      <button class="link" id="btn-refresh" data-t="refresh.all"></button>
+      <button class="link" id="btn-stats" data-t="stats.open"></button>
+      <button class="link" id="btn-addfeed" data-t="feed.add"></button>
+      <button class="link" id="btn-import" data-t="opml.import"></button>
+      <button class="link" id="btn-export" data-t="opml.export"></button>
+    </div>
+  </aside>
+
+  <!-- Main area: app.js builds the respective view here -->
+  <main id="main"></main>
+  <!-- Side panel on the right with the chapters and the transcript of an episode (filled by app.js, see 'Chapters, transcript, people') -->
+  <aside id="panel"></aside>
+  <!-- Bar at the top of the main area (like Apple Podcasts): once the view is scrolled it gets a translucent, blurred background and shows
+       the title of the view; the gear on its right opens the settings (the icon is inserted by app.js). Placed by app.js (placeTopbar). -->
+  <header id="topbar"><div id="topbar-title"></div><button id="btn-help" class="icon-btn" data-title="help.title"></button><button id="btn-settings" class="icon-btn" data-title="settings"></button></header>
+
+  <!-- Video stage for video podcasts (floating; size/full screen/hide in the title bar of the stage) -->
+  <div id="stage" class="hidden">
+    <div class="stage-bar">
+      <span id="stage-title"></span>
+      <span class="grow"></span>
+      <button id="stage-size" data-title="stage.size"></button>
+      <button id="stage-full" data-title="stage.full"></button>
+      <button id="stage-close" data-title="stage.close"></button>
+    </div>
+    <!-- The only media element: plays audio and video (preload=metadata: only preloads the header data) -->
+    <video id="media" playsinline preload="metadata"></video>
+  </div>
+
+  <!-- Player bar: skip buttons and play on the left, cover/title/progress in the middle, speed, sleep timer, video, queue, volume on the right -->
+  <footer id="player">
+    <div class="p-left">
+      <button id="p-back" class="icon-btn"></button>
+      <button id="p-play" class="icon-btn big" data-title="p.play"></button>
+      <button id="p-fwd" class="icon-btn"></button>
+    </div>
+    <div class="p-center">
+      <div class="np-art" id="np-art"></div>
+      <div class="np-body">
+        <div class="np-title" id="np-title"></div>
+        <!-- podcast (link to the show page) and the current chapter (opens the chapter list) -->
+        <div class="np-subline"><span class="np-sub" id="np-sub">&nbsp;</span><span class="np-chap" id="np-chap"></span></div>
+        <div class="np-scrub">
+          <span id="t-cur">0:00</span>
+          <!-- progress slider with the chapter marks on top of it -->
+          <span class="scrub-wrap"><input id="scrub" type="range" min="0" max="1000" value="0" step="1"><span id="scrub-marks"></span></span>
+          <span id="t-rem">0:00</span>
+        </div>
+      </div>
+    </div>
+    <div class="p-right">
+      <button id="p-speed" data-title="p.speed">1×</button>
+      <button id="p-chap" class="icon-btn" data-title="p.chapters"></button>
+      <button id="p-trans" class="icon-btn" data-title="p.transcript"></button>
+      <button id="p-sleep" class="icon-btn" data-title="p.sleep"></button>
+      <button id="p-video" class="icon-btn" data-title="p.video"></button>
+      <button id="p-queue" class="icon-btn" data-title="p.queue"></button>
+      <!-- output device (menu with the devices, see 'Audio output device' in app.js) -->
+      <button id="p-output" class="icon-btn" data-title="set.output"></button>
+      <span id="ico-vol"></span>
+      <input id="vol" type="range" min="0" max="1" step="0.01" value="1">
+    </div>
+  </footer>
+</div>
+<!-- Layer for context menus and windows (dialogs), filled by app.js -->
+<div id="overlay"></div>
+<!-- Short status messages (toast) -->
+<div id="toast"></div>
+<!-- Translations (must be loaded before app.js), then the program itself -->
+<script src="bridge.js"></script>
+<script src="i18n-a.js"></script>
+<script src="i18n-b.js"></script>
+<script src="help.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

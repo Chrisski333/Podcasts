@@ -1,0 +1,239 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: AUTEVICO Mediaverse Podcasts Sync 1.0.0\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: nl_NL\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Domain: mediaverse-podcasts-sync\n"
+
+msgid "Synchronisation"
+msgstr "Synchronisatie"
+
+msgid "Settings"
+msgstr "Instellingen"
+
+msgid "The password must have at least 8 characters."
+msgstr "Het wachtwoord moet minstens 8 tekens hebben."
+
+msgid "The two passwords are not the same."
+msgstr "De twee wachtwoorden zijn niet gelijk."
+
+msgid "Deriving the keys …"
+msgstr "Sleutels worden berekend …"
+
+msgid "This browser cannot derive the keys here. The page must be opened over HTTPS."
+msgstr "Deze browser kan de sleutels hier niet berekenen. De pagina moet via HTTPS worden geopend."
+
+msgid "All devices will have to enter the new password. Continue?"
+msgstr "Alle apparaten moeten het nieuwe wachtwoord invoeren. Doorgaan?"
+
+msgid "Copied"
+msgstr "Gekopieerd"
+
+msgid "You may not use the synchronisation."
+msgstr "Je mag de synchronisatie niet gebruiken."
+
+msgid "You may not do this."
+msgstr "Dat mag je niet doen."
+
+msgid "The sync password is set. You can now register your devices."
+msgstr "Het synchronisatiewachtwoord is ingesteld. Je kunt nu je apparaten registreren."
+
+msgid "The sync password was changed. Every device asks for the new password; the data stored so far was deleted and is sent again by the devices."
+msgstr "Het synchronisatiewachtwoord is gewijzigd. Elk apparaat vraagt om het nieuwe wachtwoord; de tot nu toe opgeslagen gegevens zijn verwijderd en worden door de apparaten opnieuw verzonden."
+
+msgid "The device is registered and synchronises from now on."
+msgstr "Het apparaat is geregistreerd en wordt vanaf nu gesynchroniseerd."
+
+msgid "The device was removed. It no longer synchronises; to synchronise it again, register it anew."
+msgstr "Het apparaat is verwijderd. Het wordt niet meer gesynchroniseerd; registreer het opnieuw om het weer te synchroniseren."
+
+msgid "Your synchronisation was deleted: devices, data and password."
+msgstr "Je synchronisatie is verwijderd: apparaten, gegevens en wachtwoord."
+
+msgid "Settings saved."
+msgstr "Instellingen opgeslagen."
+
+msgid "The synchronisation of the user was deleted."
+msgstr "De synchronisatie van de gebruiker is verwijderd."
+
+msgid "This code is not valid. Check it, or create a new one in the app (a code is valid for 15 minutes)."
+msgstr "Deze code is ongeldig. Controleer hem of maak een nieuwe aan in de app (een code is 15 minuten geldig)."
+
+msgid "Too many wrong attempts. Please wait 15 minutes."
+msgstr "Te veel mislukte pogingen. Wacht 15 minuten."
+
+msgid "The password could not be processed. JavaScript must be on and the page must be opened over HTTPS."
+msgstr "Het wachtwoord kon niet worden verwerkt. JavaScript moet zijn ingeschakeld en de pagina moet via HTTPS worden geopend."
+
+msgid "The address part may only contain lower case letters, digits and hyphens (3 to 40 characters). The other settings were saved."
+msgstr "Het adresdeel mag alleen kleine letters, cijfers en koppeltekens bevatten (3 tot 40 tekens). De overige instellingen zijn opgeslagen."
+
+msgid "AUTEVICO Mediaverse Podcasts Sync keeps your podcast app the same on all your devices: subscriptions, playback positions, played and saved episodes, \"Up next\" and playlists. The data is encrypted on your devices with your sync password - this website cannot read it."
+msgstr "AUTEVICO Mediaverse Podcasts Sync houdt je podcast-app gelijk op al je apparaten: abonnementen, afspeelposities, beluisterde en bewaarde afleveringen, “Hierna” en afspeellijsten. De gegevens worden op je apparaten versleuteld met je synchronisatiewachtwoord – deze website kan ze niet lezen."
+
+msgid "Your account may not use the synchronisation. You can change this below under \"Who may synchronise\"."
+msgstr "Je account mag de synchronisatie niet gebruiken. Je kunt dit hieronder wijzigen bij “Wie mag synchroniseren”."
+
+msgid "Your synchronisation"
+msgstr "Jouw synchronisatie"
+
+msgid "Sync address"
+msgstr "Synchronisatieadres"
+
+msgid "Copy"
+msgstr "Kopiëren"
+
+msgid "Enter this address, your user name and your sync password in the app (Settings → Sync → WordPress)."
+msgstr "Voer dit adres, je gebruikersnaam en je synchronisatiewachtwoord in de app in (Instellingen → Synchronisatie → WordPress)."
+
+msgid "User name"
+msgstr "Gebruikersnaam"
+
+msgid "Change sync password"
+msgstr "Synchronisatiewachtwoord wijzigen"
+
+msgid "Set sync password"
+msgstr "Synchronisatiewachtwoord instellen"
+
+msgid "Use a password of its own for the synchronisation, not your WordPress password. It encrypts your data: without it, nobody can read the data - not even this website. If you forget it, set a new one; your devices then send their data again."
+msgstr "Gebruik een apart wachtwoord voor de synchronisatie, niet je WordPress-wachtwoord. Het versleutelt je gegevens: zonder dit wachtwoord kan niemand de gegevens lezen – ook deze website niet. Vergeet je het, stel dan een nieuw in; je apparaten sturen hun gegevens dan opnieuw."
+
+msgid "Password"
+msgstr "Wachtwoord"
+
+msgid "Repeat password"
+msgstr "Wachtwoord herhalen"
+
+msgid "Change password"
+msgstr "Wachtwoord wijzigen"
+
+msgid "Set password"
+msgstr "Wachtwoord instellen"
+
+msgid "Register a device"
+msgstr "Apparaat registreren"
+
+msgid "After you entered the address, user name and password in the app, it shows a registration code. Enter it here - only then does the device synchronise."
+msgstr "Nadat je adres, gebruikersnaam en wachtwoord in de app hebt ingevoerd, toont deze een registratiecode. Voer die hier in – pas dan wordt het apparaat gesynchroniseerd."
+
+msgid "Register"
+msgstr "Registreren"
+
+msgid "Registered devices"
+msgstr "Geregistreerde apparaten"
+
+msgid "Delete synchronisation"
+msgstr "Synchronisatie verwijderen"
+
+msgid "Deletes all devices, the stored data and the sync password. The data on your devices stays."
+msgstr "Verwijdert alle apparaten, de opgeslagen gegevens en het synchronisatiewachtwoord. De gegevens op je apparaten blijven behouden."
+
+msgid "Really delete the synchronisation?"
+msgstr "Synchronisatie echt verwijderen?"
+
+msgid "Delete everything"
+msgstr "Alles verwijderen"
+
+msgid "No device is registered yet."
+msgstr "Er is nog geen apparaat geregistreerd."
+
+msgid "Device"
+msgstr "Apparaat"
+
+msgid "System"
+msgstr "Systeem"
+
+msgid "State"
+msgstr "Status"
+
+msgid "Registered"
+msgstr "Geregistreerd"
+
+msgid "Last synchronisation"
+msgstr "Laatste synchronisatie"
+
+msgid "Data"
+msgstr "Gegevens"
+
+msgid "Waiting for the registration code"
+msgstr "Wacht op de registratiecode"
+
+msgid "Waiting for the new password"
+msgstr "Wacht op het nieuwe wachtwoord"
+
+msgid "Active"
+msgstr "Actief"
+
+msgid "Remove this device? It will no longer synchronise until it is registered again."
+msgstr "Dit apparaat verwijderen? Het wordt niet meer gesynchroniseerd totdat het opnieuw is geregistreerd."
+
+msgid "Remove"
+msgstr "Verwijderen"
+
+msgid "Address"
+msgstr "Adres"
+
+msgid "Address the apps use. If you change it, every device has to be set up with the new address."
+msgstr "Adres dat de apps gebruiken. Als je het wijzigt, moet elk apparaat met het nieuwe adres worden ingesteld."
+
+msgid "Interval"
+msgstr "Interval"
+
+msgid "How often each device looks for changes of the other devices and sends its own. A longer interval lowers the load of the server; changes then take longer to arrive."
+msgstr "Hoe vaak elk apparaat zoekt naar wijzigingen van de andere apparaten en zijn eigen wijzigingen verstuurt. Een langer interval verlaagt de belasting van de server; wijzigingen komen dan later aan."
+
+msgid "Largest data per device"
+msgstr "Maximale gegevens per apparaat"
+
+msgid "The data of one device is usually far below 1 MB, even with many podcasts."
+msgstr "De gegevens van een apparaat blijven meestal ver onder 1 MB, ook met veel podcasts."
+
+msgid "Who may synchronise"
+msgstr "Wie mag synchroniseren"
+
+msgid "Roles"
+msgstr "Rollen"
+
+msgid "Users with one of these roles:"
+msgstr "Gebruikers met een van deze rollen:"
+
+msgid "and in addition these users:"
+msgstr "en daarnaast deze gebruikers:"
+
+msgid "Hold Ctrl (Cmd on a Mac) to choose several users. Users who may no longer synchronise keep their data until you delete it below; their devices stop synchronising."
+msgstr "Houd Ctrl (Cmd op een Mac) ingedrukt om meerdere gebruikers te kiezen. Gebruikers die niet meer mogen synchroniseren, behouden hun gegevens totdat je ze hieronder verwijdert; hun apparaten stoppen met synchroniseren."
+
+msgid "Users who synchronise"
+msgstr "Gebruikers die synchroniseren"
+
+msgid "Nobody uses the synchronisation yet."
+msgstr "Nog niemand gebruikt de synchronisatie."
+
+msgid "User"
+msgstr "Gebruiker"
+
+msgid "Devices"
+msgstr "Apparaten"
+
+msgid "Allowed"
+msgstr "Toegestaan"
+
+msgid "Yes"
+msgstr "Ja"
+
+msgid "No"
+msgstr "Nee"
+
+msgid "Delete the synchronisation of this user (devices, data and password)?"
+msgstr "De synchronisatie van deze gebruiker verwijderen (apparaten, gegevens en wachtwoord)?"
+
+msgid "Delete"
+msgstr "Verwijderen"
+
+msgid "every minute"
+msgid_plural "every %d minutes"
+msgstr[0] "elke minuut"
+msgstr[1] "elke %d minuten"

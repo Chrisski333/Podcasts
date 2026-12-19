@@ -1,0 +1,888 @@
+//! Reading of feeds: parses podcast feeds (RSS) and OPML files and computes the fingerprint of a feed. Pure functions without access to the
+//! database or the network.
+//!
+//! Many podcast feeds are not well-formed XML. Instead of a strict XML parser (which gives up at the first defect, or silently loses
+//! episodes) this module has its own tolerant parser that builds an element tree from whatever it gets:
+//!   * text elements (title, description, summary, content:encoded, ... see TEXT_NAMES) are read up to their closing tag as raw text, so
+//!     unescaped HTML inside them (<br>, <p>, a '<' in the text, '<?php') can neither break the document nor be mistaken for feed elements
+//!   * a closing tag without a matching open element is ignored; elements left open are closed when an outer element closes or at the end
+//!     (so a cut-off feed keeps every complete episode)
+//!   * attributes with missing or unbalanced quotes or without quotes are read as far as they make sense
+//!   * junk before the first tag (byte order mark, PHP warnings), processing instructions, DOCTYPE and comments are skipped; invisible
+//!     control characters are removed; a '<' that cannot start a tag is text
+//!   * numeric character references and the named HTML entities that feeds use although XML does not know them (&uuml;, &nbsp;, ...) are
+//!     decoded
+
+use regex::Regex;
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha1::{Digest, Sha1};
+use std::sync::LazyLock;
+
+/* ---------- Element tree ---------- */
+
+/// An element of the parsed document: name (with namespace prefix as written, e.g. 'itunes:image'), attributes and children
+#[derive(Debug, Default, Clone)]
+pub struct El {
+    pub name: String,
+    pub attrs: Vec<(String, String)>,
+    pub kids: Vec<Node>,
+}
+
+/// A child of an element: another element or text (CDATA sections become text as well)
+#[derive(Debug, Clone)]
+pub enum Node {
+    El(El),
+    Text(String),
+}
+
+impl El {
+    /// The first child element with this name
+    pub fn child(&self, name: &str) -> Option<&El> {
+        self.kids.iter().find_map(|k| match k {
+            Node::El(e) if e.name == name => Some(e),
+            _ => None,
+        })
+    }
+    /// All child elements with this name
+    pub fn children<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a El> + 'a {
+        self.kids.iter().filter_map(move |k| match k {
+            Node::El(e) if e.name == name => Some(e),
+            _ => None,
+        })
+    }
+    /// The text of the element (its direct text, trimmed)
+    pub fn text(&self) -> String {
+        let mut s = String::new();
+        for k in &self.kids {
+            if let Node::Text(t) = k {
+                s.push_str(t);
+            }
+        }
+        s.trim().to_string()
+    }
+    /// The text of the child element `name` ('' if it is missing)
+    pub fn ctext(&self, name: &str) -> String {
+        self.child(name).map(El::text).unwrap_or_default()
+    }
+    /// An attribute (None if missing)
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+}
+
+/// Local names of the text elements whose content is read as raw text (with or without a namespace prefix such as itunes:, media:,
+/// googleplay:, dc:, content:)
+const TEXT_NAMES: [&str; 15] = [
+    "title", "description", "summary", "subtitle", "encoded", "copyright", "author", "creator", "keywords", "managingEditor", "webMaster",
+    "link", "guid", "name", "email",
+];
+fn is_text_el(name: &str) -> bool {
+    let local = name.rsplit(':').next().unwrap_or(name);
+    TEXT_NAMES.contains(&local)
+}
+
+/// Characters that may start a tag name
+fn name_start(c: u8) -> bool {
+    c.is_ascii_alphabetic() || c == b'_'
+}
+/// Characters of a tag or attribute name
+fn name_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b':' | b'.' | b'-')
+}
+
+/// Parses a document into an element tree. The returned root is an artificial element (name '') whose children are the top-level
+/// elements of the document. Never fails: whatever cannot be read as markup becomes text.
+pub fn parse_tree(input: &str) -> El {
+    // Invisible control characters that XML does not allow (except tab, line feed and carriage return)
+    let clean: String = input.chars().filter(|&c| !(c < ' ' && c != '\t' && c != '\n' && c != '\r') && c != '\u{FFFE}' && c != '\u{FFFF}').collect();
+    let s = clean.as_str();
+    let b = s.as_bytes();
+    let mut stack: Vec<El> = vec![El::default()];
+    let mut pos = s.find('<').unwrap_or(s.len());
+    let mut text = String::new();
+    // Appends pending text to the open element
+    fn flush(stack: &mut [El], text: &mut String) {
+        if !text.is_empty() {
+            let t = decode_entities(text);
+            stack.last_mut().unwrap().kids.push(Node::Text(t));
+            text.clear();
+        }
+    }
+    // Closes the open element on top of the stack and adds it to its parent
+    fn close_top(stack: &mut Vec<El>) {
+        if stack.len() > 1 {
+            let e = stack.pop().unwrap();
+            stack.last_mut().unwrap().kids.push(Node::El(e));
+        }
+    }
+    while pos < b.len() {
+        if b[pos] != b'<' {
+            let next = s[pos..].find('<').map(|i| pos + i).unwrap_or(b.len());
+            text.push_str(&s[pos..next]);
+            pos = next;
+            continue;
+        }
+        let rest = &s[pos..];
+        if rest.starts_with("<!--") {
+            pos = rest.find("-->").map(|i| pos + i + 3).unwrap_or(b.len());
+            continue;
+        }
+        if let Some(body) = rest.strip_prefix("<![CDATA[") {
+            // CDATA: literal text. An unclosed section ends before the next closing tag.
+            let (content, used) = match body.find("]]>") {
+                Some(i) => (&body[..i], 9 + i + 3),
+                None => {
+                    let i = body.find("</").unwrap_or(body.len());
+                    (&body[..i], 9 + i)
+                }
+            };
+            flush(&mut stack, &mut text);
+            stack.last_mut().unwrap().kids.push(Node::Text(content.to_string()));
+            pos += used;
+            continue;
+        }
+        if rest.starts_with("<?") {
+            pos = rest.find("?>").map(|i| pos + i + 2).or_else(|| rest.find('>').map(|i| pos + i + 1)).unwrap_or(b.len());
+            continue;
+        }
+        if rest.starts_with("<!") {
+            pos = rest.find('>').map(|i| pos + i + 1).unwrap_or(b.len());
+            continue;
+        }
+        if rest.starts_with("</") {
+            let mut j = 2;
+            while j < rest.len() && name_char(rest.as_bytes()[j]) {
+                j += 1;
+            }
+            if j == 2 {
+                text.push('<');
+                pos += 1;
+                continue;
+            }
+            let name = &rest[2..j];
+            let end = rest[j..].find('>').map(|i| j + i + 1).unwrap_or(rest.len());
+            flush(&mut stack, &mut text);
+            // Close up to the matching open element; a closing tag without one is dropped
+            if let Some(at) = stack.iter().rposition(|e| e.name == name)
+                && at > 0 {
+                    while stack.len() > at {
+                        close_top(&mut stack);
+                    }
+                }
+            pos += end;
+            continue;
+        }
+        if rest.len() < 2 || !name_start(rest.as_bytes()[1]) {
+            // a '<' that cannot start a tag ('a < b') is text
+            text.push('<');
+            pos += 1;
+            continue;
+        }
+        // Start tag
+        let rb = rest.as_bytes();
+        let mut j = 1;
+        while j < rb.len() && name_char(rb[j]) {
+            j += 1;
+        }
+        let name = rest[1..j].to_string();
+        let (attrs, used, self_close) = read_attrs(&rest[j..]);
+        flush(&mut stack, &mut text);
+        let mut el = El { name: name.clone(), attrs, kids: vec![] };
+        pos += j + used;
+        if self_close {
+            stack.last_mut().unwrap().kids.push(Node::El(el));
+            continue;
+        }
+        if is_text_el(&name) {
+            // Raw text up to the closing tag of the same name
+            let close = format!("</{name}");
+            let after = &s[pos..];
+            if let Some(i) = find_close(after, &close) {
+                let inner = &after[..i];
+                el.kids.push(Node::Text(text_content(inner)));
+                let end = after[i..].find('>').map(|k| i + k + 1).unwrap_or(after.len());
+                stack.last_mut().unwrap().kids.push(Node::El(el));
+                pos += end;
+                continue;
+            }
+        }
+        stack.push(el);
+    }
+    flush(&mut stack, &mut text);
+    while stack.len() > 1 {
+        close_top(&mut stack);
+    }
+    stack.pop().unwrap()
+}
+
+/// Position of the closing tag `close` ('</name') in `s` that is followed by '>' or white space (not a longer name such as </titles)
+fn find_close(s: &str, close: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = s[from..].find(close) {
+        let at = from + i;
+        let nb = s.as_bytes().get(at + close.len()).copied();
+        if nb.is_none() || matches!(nb, Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')) {
+            return Some(at);
+        }
+        from = at + close.len();
+    }
+    None
+}
+
+/// Content of a text element: if it contains raw markup outside CDATA sections and comments, it is taken literally (the text of the CDATA
+/// sections without their wrappers) - like HTML in a description. Otherwise entities are decoded outside the CDATA sections.
+fn text_content(inner: &str) -> String {
+    static CDATA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!\[CDATA\[(.*?)\]\]>").unwrap());
+    static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").unwrap());
+    let outside = COMMENT.replace_all(&CDATA.replace_all(inner, ""), "").into_owned();
+    if outside.contains('<') {
+        return CDATA.replace_all(inner, "$1").replace("<![CDATA[", "");
+    }
+    // entities outside CDATA, CDATA content literally
+    let mut out = String::new();
+    let mut last = 0;
+    for m in CDATA.captures_iter(inner) {
+        let whole = m.get(0).unwrap();
+        out += &decode_entities(&COMMENT.replace_all(&inner[last..whole.start()], ""));
+        out += m.get(1).unwrap().as_str();
+        last = whole.end();
+    }
+    out += &decode_entities(&COMMENT.replace_all(&inner[last..], ""));
+    out
+}
+
+/// Reads the attributes of a start tag from `s` (the text right after the tag name). Returns the attributes, the number of bytes up to and
+/// including the closing '>' and whether the tag closes itself ('/>'). A value counts as properly quoted only if the closing quote is
+/// followed by a space, '/', '>' or the end; otherwise (missing closing quote) the value ends at the next space. Anything that is no
+/// attribute is skipped. A '<' outside a value ends the tag (the tag was never closed).
+fn read_attrs(s: &str) -> (Vec<(String, String)>, usize, bool) {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let mut attrs = Vec::new();
+    let mut self_close = false;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'>' {
+            return (attrs, i + 1, self_close);
+        }
+        if c == b'<' {
+            return (attrs, i, self_close);
+        }
+        if c == b'/' {
+            self_close = true;
+            i += 1;
+            continue;
+        }
+        if !name_start(c) {
+            i += 1;
+            continue;
+        }
+        self_close = false;
+        let st = i;
+        while i < b.len() && name_char(b[i]) {
+            i += 1;
+        }
+        let name = s[st..i].to_string();
+        let mut k = i;
+        while k < b.len() && b[k].is_ascii_whitespace() {
+            k += 1;
+        }
+        if k >= b.len() || b[k] != b'=' {
+            // attribute without a value (HTML style): ignored
+            continue;
+        }
+        k += 1;
+        while k < b.len() && b[k].is_ascii_whitespace() {
+            k += 1;
+        }
+        let val;
+        if k < b.len() && (b[k] == b'"' || b[k] == b'\'') {
+            let q = b[k];
+            // properly quoted: the closing quote before any '<' or '>' and followed by space, '/', '>' or the end
+            let mut e = k + 1;
+            let mut ok = None;
+            while e < b.len() {
+                if b[e] == b'<' || b[e] == b'>' {
+                    break;
+                }
+                if b[e] == q {
+                    let nb = b.get(e + 1).copied();
+                    if nb.is_none() || matches!(nb, Some(b' ' | b'\t' | b'\n' | b'\r' | b'/' | b'>')) {
+                        ok = Some(e);
+                    }
+                    break;
+                }
+                e += 1;
+            }
+            if let Some(e) = ok {
+                val = s[k + 1..e].to_string();
+                i = e + 1;
+            } else {
+                // missing or misplaced closing quote: up to the next space
+                let mut e = k + 1;
+                while e < b.len() && !b[e].is_ascii_whitespace() && b[e] != b'>' && b[e] != b'<' {
+                    e += 1;
+                }
+                val = s[k + 1..e].trim_end_matches(['"', '\'']).to_string();
+                i = e;
+            }
+        } else {
+            let mut e = k;
+            while e < b.len() && !b[e].is_ascii_whitespace() && b[e] != b'>' && b[e] != b'<' {
+                e += 1;
+            }
+            // (a slash right before '>' belongs to '/>')
+            let mut v = &s[k..e];
+            if v.ends_with('/') && b.get(e) == Some(&b'>') {
+                v = &v[..v.len() - 1];
+                self_close = true;
+            }
+            val = v.trim_end_matches(['"', '\'']).to_string();
+            i = e;
+        }
+        attrs.push((name, decode_entities(&val)));
+    }
+    (attrs, b.len(), self_close)
+}
+
+/* ---------- Text helpers ---------- */
+
+/// Named entities that occur in feeds (the XML ones, Latin-1 letters and the usual punctuation)
+fn entity(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "apos" => "'", "nbsp" => "\u{a0}", "copy" => "©", "reg" => "®",
+        "trade" => "™", "hellip" => "…", "ndash" => "–", "mdash" => "—", "lsquo" => "‘", "rsquo" => "’", "sbquo" => "‚", "ldquo" => "“",
+        "rdquo" => "”", "bdquo" => "„", "laquo" => "«", "raquo" => "»", "bull" => "•", "middot" => "·", "euro" => "€", "pound" => "£",
+        "yen" => "¥", "cent" => "¢", "sect" => "§", "para" => "¶", "deg" => "°", "plusmn" => "±", "times" => "×", "divide" => "÷",
+        "frac12" => "½", "frac14" => "¼", "frac34" => "¾", "iexcl" => "¡", "iquest" => "¿", "szlig" => "ß", "auml" => "ä", "ouml" => "ö",
+        "uuml" => "ü", "Auml" => "Ä", "Ouml" => "Ö", "Uuml" => "Ü", "aacute" => "á", "eacute" => "é", "iacute" => "í", "oacute" => "ó",
+        "uacute" => "ú", "Aacute" => "Á", "Eacute" => "É", "Iacute" => "Í", "Oacute" => "Ó", "Uacute" => "Ú", "agrave" => "à",
+        "egrave" => "è", "igrave" => "ì", "ograve" => "ò", "ugrave" => "ù", "Agrave" => "À", "Egrave" => "È", "acirc" => "â",
+        "ecirc" => "ê", "icirc" => "î", "ocirc" => "ô", "ucirc" => "û", "Ecirc" => "Ê", "atilde" => "ã", "otilde" => "õ", "ntilde" => "ñ",
+        "Ntilde" => "Ñ", "ccedil" => "ç", "Ccedil" => "Ç", "euml" => "ë", "iuml" => "ï", "yuml" => "ÿ", "aring" => "å", "Aring" => "Å",
+        "aelig" => "æ", "AElig" => "Æ", "oslash" => "ø", "Oslash" => "Ø",
+        _ => return None,
+    })
+}
+
+/// Decodes character references (&#8364; / &#x20AC;) and the named entities of `entity`; unknown ones stay as they are
+pub fn decode_entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let end = after.find(';').filter(|&e| e > 0 && e <= 12);
+        let mut done = false;
+        if let Some(e) = end {
+            let name = &after[..e];
+            let ch = if let Some(n) = name.strip_prefix('#') {
+                let code = if let Some(h) = n.strip_prefix(['x', 'X']) { u32::from_str_radix(h, 16).ok() } else { n.parse::<u32>().ok() };
+                code.filter(|&c| c > 0).and_then(char::from_u32).map(String::from)
+            } else {
+                entity(name).map(String::from)
+            };
+            if let Some(c) = ch {
+                out.push_str(&c);
+                rest = &after[e + 1..];
+                done = true;
+            }
+        }
+        if !done {
+            out.push('&');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Removes HTML tags, decodes entities and collapses white space (for title, author, copyright, snippet)
+pub fn strip_tags(s: &str) -> String {
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").unwrap());
+    let t = decode_entities(&TAG.replace_all(s, " "));
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Shortens a text to at most `max` characters at a word boundary (never inside a word) and marks the cut with ' […]'
+pub fn clip(text: &str, max: usize) -> String {
+    let n = text.chars().count();
+    if n <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max - 4).collect();
+    let mut cut = cut.as_str();
+    // last white space followed by the rest of a word: cut there, if that keeps more than half
+    if let Some(sp) = cut.rfind(char::is_whitespace)
+        && cut[..sp].chars().count() > max / 2 {
+            cut = &cut[..sp];
+        }
+    let cut = cut.trim_end_matches(|c: char| c.is_whitespace() || ",;:–—-".contains(c));
+    format!("{cut} […]")
+}
+
+/// Longest snippet of an episode description (the episode rows show two lines of it; the UI shortens it to what fits)
+pub const SNIP_MAX: usize = 800;
+
+/// A web address (http/https) or None
+fn web_url(u: Option<&str>) -> Option<String> {
+    let u = u?.trim();
+    let l = u.to_ascii_lowercase();
+    if (l.starts_with("http://") || l.starts_with("https://")) && !u.chars().any(char::is_whitespace) && u.len() > 8 {
+        Some(u.chars().take(2000).collect())
+    } else {
+        None
+    }
+}
+
+/// Point in time in seconds with fractions: '3600', '12.5', 'MM:SS(.mmm)', 'HH:MM:SS(.mmm)'; None if not readable
+pub fn parse_time(v: &str) -> Option<f64> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+(:\d+){0,2}(\.\d+)?$").unwrap());
+    let s = v.trim();
+    if !RE.is_match(s) {
+        return None;
+    }
+    Some(s.split(':').fold(0.0, |acc, p| acc * 60.0 + p.parse::<f64>().unwrap_or(0.0)))
+}
+
+/// Duration from the feed in seconds: supports '3600', '3600.5' as well as 'MM:SS' and 'HH:MM:SS'
+fn parse_duration(v: &str) -> i64 {
+    let s = v.trim();
+    if s.is_empty() {
+        return 0;
+    }
+    if let Ok(f) = s.parse::<f64>() {
+        return f.round() as i64;
+    }
+    let sec = s.split(':').fold(0.0, |acc, p| acc * 60.0 + p.trim().parse::<f64>().unwrap_or(0.0));
+    sec.round() as i64
+}
+
+/// Leading integer of a text (like parseInt: '3 ' -> 3, 'x' -> None)
+fn parse_int(v: &str) -> Option<i64> {
+    let t = v.trim();
+    let end = t.char_indices().find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && (c == '-' || c == '+')))).map(|(i, _)| i).unwrap_or(t.len());
+    t[..end].parse().ok().filter(|&n: &i64| n != 0)
+}
+
+/// Publication date of a feed (RFC 822/2822 as RSS demands, but also ISO 8601 and the usual variants) in ms since 1970; 0 if not readable
+pub fn parse_date(v: &str) -> i64 {
+    use chrono::{DateTime, NaiveDateTime};
+    let s = v.trim();
+    if s.is_empty() {
+        return 0;
+    }
+    if let Ok(d) = DateTime::parse_from_rfc2822(s) {
+        return d.timestamp_millis();
+    }
+    if let Ok(d) = DateTime::parse_from_rfc3339(s) {
+        return d.timestamp_millis();
+    }
+    // Common defects: no weekday or a wrong one, full month names, time zone names that RFC 2822 does not know, missing seconds
+    static WD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z]+,?\s+").unwrap());
+    let mut t = WD.replace(s, "").to_string();
+    for (full, short) in [
+        ("January", "Jan"), ("February", "Feb"), ("March", "Mar"), ("April", "Apr"), ("June", "Jun"), ("July", "Jul"), ("August", "Aug"),
+        ("September", "Sep"), ("Sept", "Sep"), ("October", "Oct"), ("November", "Nov"), ("December", "Dec"),
+    ] {
+        t = t.replace(full, short);
+    }
+    for (name, off) in [
+        ("UTC", "+0000"), ("GMT", "+0000"), ("UT", "+0000"), ("Z", "+0000"), ("CEST", "+0200"), ("CET", "+0100"), ("BST", "+0100"),
+        ("EDT", "-0400"), ("EST", "-0500"), ("CDT", "-0500"), ("CST", "-0600"), ("MDT", "-0600"), ("MST", "-0700"), ("PDT", "-0700"),
+        ("PST", "-0800"), ("AEST", "+1000"), ("AEDT", "+1100"),
+    ] {
+        if let Some(stripped) = t.strip_suffix(name) {
+            t = format!("{} {off}", stripped.trim_end());
+            break;
+        }
+    }
+    for f in ["%d %b %Y %H:%M:%S %z", "%d %b %Y %H:%M %z", "%e %b %Y %H:%M:%S %z", "%Y-%m-%d %H:%M:%S %z", "%Y-%m-%dT%H:%M:%S%z"] {
+        if let Ok(d) = DateTime::parse_from_str(&t, f) {
+            return d.timestamp_millis();
+        }
+    }
+    for f in ["%d %b %Y %H:%M:%S", "%d %b %Y %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"] {
+        if let Ok(d) = NaiveDateTime::parse_from_str(&t, f) {
+            return d.and_utc().timestamp_millis();
+        }
+    }
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").or_else(|_| chrono::NaiveDate::parse_from_str(&t, "%d %b %Y")) {
+        return d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis();
+    }
+    0
+}
+
+/* ---------- Podcast feeds ---------- */
+
+/// A person of a show or episode (Podcasting 2.0 <podcast:person role group img href>Name</podcast:person>)
+#[derive(Debug, Clone, Serialize)]
+pub struct Person {
+    pub name: String,
+    pub role: String,
+    pub group: String,
+    pub img: Option<String>,
+    pub href: Option<String>,
+}
+
+/// A chapter of an episode (start in seconds)
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct Chapter {
+    pub start: f64,
+    pub title: String,
+    pub url: Option<String>,
+    pub img: Option<String>,
+}
+
+/// A transcript file of an episode (Podcasting 2.0 <podcast:transcript url type language rel/>)
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct Transcript {
+    pub url: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub lang: String,
+    pub rel: String,
+}
+
+/// Data of a show from its feed
+#[derive(Debug, Clone, Default)]
+pub struct Show {
+    pub title: String,
+    pub author: String,
+    pub description: String,
+    pub image: Option<String>,
+    pub link: Option<String>,
+    pub copyright: String,
+    pub categories: Vec<String>,
+    /// Main part of the language code only, e.g. 'en-US' -> 'en'
+    pub language: String,
+    /// New address announced by the podcaster when the feed moves (<itunes:new-feed-url>, see refresh_show in feeds.rs)
+    pub new_feed_url: Option<String>,
+    pub persons: Vec<Person>,
+    pub is_video: bool,
+}
+
+/// An episode from the feed (only entries with an audio/video file)
+#[derive(Debug, Clone, Default)]
+pub struct Episode {
+    pub guid: String,
+    pub title: String,
+    pub snippet: String,
+    pub description: String,
+    pub pub_date: i64,
+    pub duration: i64,
+    pub url: String,
+    pub mime: String,
+    pub is_video: bool,
+    pub image: Option<String>,
+    pub season: Option<i64>,
+    pub episode_no: Option<i64>,
+    pub chapters_url: Option<String>,
+    pub chapters: Vec<Chapter>,
+    pub transcripts: Vec<Transcript>,
+    pub persons: Vec<Person>,
+}
+
+/// A read feed
+#[derive(Debug, Clone)]
+pub struct Feed {
+    pub show: Show,
+    pub episodes: Vec<Episode>,
+    /// Fingerprint of the feed text (see fingerprint)
+    pub hash: String,
+}
+
+/// Namespaces of the podcast extensions: feeds may bind them to other prefixes than the usual ones (e.g. xmlns:podcastindex= or
+/// xmlns:pi= instead of xmlns:podcast=, xmlns:podlove= instead of xmlns:psc=). The prefixes of a feed are read from the xmlns attributes of
+/// rss and channel; elements with another prefix are renamed to the usual name, so that the readers below find them.
+fn alias_namespaces(rss: &El, channel: &mut El) {
+    let mut aliases: Vec<(String, &str)> = Vec::new();
+    for el in [rss, &*channel] {
+        for (k, v) in &el.attrs {
+            if let Some(pre) = k.strip_prefix("xmlns:") {
+                let v = v.to_ascii_lowercase();
+                let std = if v.contains("podcastindex.org/namespace/1.0") || v.contains("podcastindex-org/podcast-namespace") {
+                    "podcast"
+                } else if v.contains("podlove.org/simple-chapters") {
+                    "psc"
+                } else {
+                    continue;
+                };
+                if pre != std {
+                    aliases.push((pre.to_string(), std));
+                }
+            }
+        }
+    }
+    if aliases.is_empty() {
+        return;
+    }
+    fn walk(el: &mut El, aliases: &[(String, &str)]) {
+        for (pre, std) in aliases {
+            if let Some(local) = el.name.strip_prefix(&format!("{pre}:")) {
+                el.name = format!("{std}:{local}");
+                break;
+            }
+        }
+        for k in &mut el.kids {
+            if let Node::El(e) = k {
+                walk(e, aliases);
+            }
+        }
+    }
+    walk(channel, &aliases);
+}
+
+/// The people of a channel or item
+fn persons(node: &El) -> Vec<Person> {
+    node.children("podcast:person")
+        .map(|p| Person {
+            name: strip_tags(&p.text()).chars().take(200).collect(),
+            role: p.attr("role").unwrap_or("host").trim().to_lowercase().chars().take(40).collect(),
+            group: p.attr("group").unwrap_or("").trim().to_lowercase().chars().take(40).collect(),
+            img: web_url(p.attr("img")),
+            href: web_url(p.attr("href")),
+        })
+        .filter(|p| !p.name.is_empty())
+        .take(50)
+        .collect()
+}
+
+/// The transcript files of an item
+fn transcripts(it: &El) -> Vec<Transcript> {
+    it.children("podcast:transcript")
+        .filter_map(|t| {
+            Some(Transcript {
+                url: web_url(t.attr("url"))?,
+                kind: t.attr("type").unwrap_or("").trim().to_lowercase().chars().take(60).collect(),
+                lang: t.attr("language").unwrap_or("").trim().to_lowercase().chars().take(20).collect(),
+                rel: t.attr("rel").unwrap_or("").trim().to_lowercase().chars().take(20).collect(),
+            })
+        })
+        .take(8)
+        .collect()
+}
+
+/// Podlove Simple Chapters inside the feed: <psc:chapters><psc:chapter start title href image/></psc:chapters>
+fn psc_chapters(it: &El) -> Vec<Chapter> {
+    let Some(node) = it.child("psc:chapters") else { return vec![] };
+    node.children("psc:chapter")
+        .filter_map(|c| {
+            Some(Chapter {
+                start: parse_time(c.attr("start")?)?,
+                title: strip_tags(c.attr("title").unwrap_or("")).chars().take(300).collect(),
+                url: web_url(c.attr("href")),
+                img: web_url(c.attr("image")),
+            })
+        })
+        .take(500)
+        .collect()
+}
+
+/// Does the address or MIME type belong to a video?
+fn video_url(url: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(mp4|m4v|mov|webm|mkv)(\?|$)").unwrap());
+    RE.is_match(url)
+}
+
+/// Reads show and episodes from the element tree (None if it is not an RSS feed)
+fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
+    let rss = root.child("rss")?;
+    let mut channel = rss.child("channel")?.clone();
+    alias_namespaces(rss, &mut channel);
+    let ch = &channel;
+    let first_nonempty = |a: String, b: String| if a.is_empty() { b } else { a };
+    let mut cats: Vec<String> = Vec::new();
+    for c in ch.children("itunes:category") {
+        let t = c.attr("text").unwrap_or("").trim().to_string();
+        if !t.is_empty() && !cats.contains(&t) {
+            cats.push(t);
+        }
+    }
+    let mut show = Show {
+        title: strip_tags(&ch.ctext("title")),
+        author: strip_tags(&first_nonempty(ch.ctext("itunes:author"), ch.ctext("managingEditor"))),
+        description: first_nonempty(ch.ctext("itunes:summary"), ch.ctext("description")).chars().take(8000).collect(),
+        image: ch
+            .child("itunes:image")
+            .and_then(|i| i.attr("href"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| ch.child("image").map(|i| i.ctext("url")).filter(|s| !s.is_empty())),
+        link: Some(ch.ctext("link")).filter(|s| !s.is_empty()),
+        copyright: strip_tags(&first_nonempty(ch.ctext("copyright"), ch.ctext("itunes:copyright"))).chars().take(500).collect(),
+        categories: cats,
+        language: ch.ctext("language").trim().to_lowercase().split(['-', '_']).next().unwrap_or("").chars().take(8).collect(),
+        new_feed_url: Some(ch.ctext("itunes:new-feed-url")).filter(|s| !s.is_empty()),
+        persons: persons(ch),
+        is_video: false,
+    };
+    let mut episodes = Vec::new();
+    for it in ch.children("item") {
+        let (mut url, mut mime) = match it.child("enclosure") {
+            Some(e) => (e.attr("url").unwrap_or("").trim().to_string(), e.attr("type").unwrap_or("").to_string()),
+            None => (String::new(), String::new()),
+        };
+        if url.is_empty()
+            && let Some(m) = it.child("media:content") {
+                url = m.attr("url").unwrap_or("").trim().to_string();
+                mime = m.attr("type").unwrap_or("").to_string();
+            }
+        if url.is_empty() {
+            continue;
+        }
+        let desc = first_nonempty(first_nonempty(it.ctext("content:encoded"), it.ctext("description")), it.ctext("itunes:summary"));
+        let guid = first_nonempty(it.ctext("guid"), url.clone());
+        let title = strip_tags(&it.ctext("title"));
+        episodes.push(Episode {
+            guid,
+            title: if title.is_empty() { "(untitled)".into() } else { title },
+            snippet: clip(&strip_tags(&desc), SNIP_MAX),
+            description: desc.chars().take(30000).collect(),
+            pub_date: parse_date(&it.ctext("pubDate")),
+            duration: parse_duration(&it.ctext("itunes:duration")),
+            is_video: mime.to_ascii_lowercase().starts_with("video/") || video_url(&url),
+            url,
+            mime,
+            image: it.child("itunes:image").and_then(|i| i.attr("href")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            season: parse_int(&it.ctext("itunes:season")),
+            episode_no: parse_int(&it.ctext("itunes:episode")),
+            chapters_url: web_url(it.child("podcast:chapters").and_then(|c| c.attr("url"))),
+            chapters: psc_chapters(it),
+            transcripts: transcripts(it),
+            persons: persons(it),
+        });
+    }
+    // Video podcast if one of the 5 newest episodes is a video
+    show.is_video = episodes.iter().take(5).any(|e| e.is_video);
+    Some((show, episodes))
+}
+
+/// Fingerprint of a feed: SHA-1 of its text plus PARSER_VERSION. If a feed has the same fingerprint as at its last update, nothing in it
+/// changed: it is then neither read nor written again (most feeds do not change between two updates, and most servers do not support
+/// conditional requests). PARSER_VERSION is raised whenever the reading of feeds changes, so that every feed is read anew once.
+const PARSER_VERSION: &str = "3.0.0";
+pub fn fingerprint(xml: &str) -> String {
+    let mut h = Sha1::new();
+    h.update(PARSER_VERSION.as_bytes());
+    h.update(xml.as_bytes());
+    hex::encode(h.finalize())
+}
+
+/// Result of [`read_feed_text`]: the feed, or Unchanged if its fingerprint equals the previous one
+pub enum ReadResult {
+    Feed(Box<Feed>),
+    Unchanged(String),
+}
+
+/// Parses an RSS feed. Fails if the text is no podcast feed.
+pub fn parse(xml: &str) -> anyhow::Result<Feed> {
+    let tree = parse_tree(xml);
+    let (show, episodes) = read_feed(&tree).ok_or_else(|| anyhow::anyhow!("Not a valid podcast feed"))?;
+    Ok(Feed { show, episodes, hash: fingerprint(xml) })
+}
+
+/// Reads a feed unless its fingerprint equals `prev_hash`
+pub fn read_feed_text(xml: &str, prev_hash: Option<&str>) -> anyhow::Result<ReadResult> {
+    let hash = fingerprint(xml);
+    if prev_hash == Some(hash.as_str()) {
+        return Ok(ReadResult::Unchanged(hash));
+    }
+    parse(xml).map(|f| ReadResult::Feed(Box::new(f)))
+}
+
+/// OPML: collects all <outline> entries with a feed address (xmlUrl) - also from nested folders; the spelling of the attribute is handled
+/// generously. Returns [{ url, title }].
+pub fn parse_outlines(xml: &str) -> anyhow::Result<Vec<Value>> {
+    let tree = parse_tree(xml);
+    let opml = tree.child("opml").ok_or_else(|| anyhow::anyhow!("Not an OPML file"))?;
+    let mut out = Vec::new();
+    fn walk(el: &El, out: &mut Vec<Value>) {
+        for k in &el.kids {
+            if let Node::El(e) = k {
+                if e.name == "outline" {
+                    let xu = e.attrs.iter().find(|(n, _)| n.eq_ignore_ascii_case("xmlUrl")).map(|(_, v)| v.clone());
+                    if let Some(u) = xu.filter(|u| !u.is_empty()) {
+                        let title = e.attr("title").or(e.attr("text")).unwrap_or("");
+                        out.push(json!({ "url": u, "title": title }));
+                    }
+                }
+                walk(e, out);
+            }
+        }
+    }
+    walk(opml, &mut out);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn well_formed_feed() {
+        let f = parse(r#"<?xml version="1.0"?><rss xmlns:itunes="x"><channel><title>Show &amp; Co</title><language>de-DE</language>
+            <itunes:category text="News"/><itunes:category text="Technology"><itunes:category text="Tech News"/></itunes:category>
+            <item><title>Ep 1</title><guid>g1</guid><pubDate>Tue, 03 Jun 2025 10:00:00 GMT</pubDate><itunes:duration>01:02:03</itunes:duration>
+            <enclosure url="https://x/a.mp3" type="audio/mpeg" length="1"/><description>&lt;p&gt;Hello &amp;uuml;&lt;/p&gt;</description></item>
+            </channel></rss>"#)
+        .unwrap();
+        assert_eq!(f.show.title, "Show & Co");
+        assert_eq!(f.show.language, "de");
+        assert_eq!(f.show.categories, vec!["News", "Technology"]);
+        assert_eq!(f.episodes.len(), 1);
+        let e = &f.episodes[0];
+        assert_eq!(e.duration, 3723);
+        assert_eq!(e.description, "<p>Hello &uuml;</p>");
+        assert_eq!(e.snippet, "Hello ü");
+        assert_eq!(e.pub_date, 1748944800000);
+    }
+
+    #[test]
+    fn broken_feed() {
+        // raw HTML in the description, a stray closing tag, unquoted attribute, cut off at the end
+        let f = parse(
+            "\u{feff}Warning: junk<rss><channel><title>T</title><item><title>A</title><description>Hi<br>there <b>x</b> a < b</description>\
+             </foo><enclosure url=https://x/a.mp3 type=\"audio/mpeg/></item><item><title>B</title><enclosure url=\"https://x/b.mp3\" length=\"1/>\
+             </item><item><title>C",
+        )
+        .unwrap();
+        assert_eq!(f.episodes.len(), 2);
+        assert_eq!(f.episodes[0].url, "https://x/a.mp3");
+        assert_eq!(f.episodes[0].description, "Hi<br>there <b>x</b> a < b");
+        assert_eq!(f.episodes[1].url, "https://x/b.mp3");
+    }
+
+    #[test]
+    fn namespaces_and_chapters() {
+        let f = parse(r#"<rss xmlns:pi="https://podcastindex.org/namespace/1.0" xmlns:podlove="http://podlove.org/simple-chapters"><channel><title>T</title>
+            <pi:person role="Host" img="https://x/p.jpg">Anna</pi:person>
+            <item><enclosure url="https://x/a.mp3"/><podlove:chapters><podlove:chapter start="00:01:02.5" title="Intro"/></podlove:chapters>
+            <pi:transcript url="https://x/t.vtt" type="text/vtt"/></item></channel></rss>"#)
+        .unwrap();
+        assert_eq!(f.show.persons[0].name, "Anna");
+        assert_eq!(f.show.persons[0].role, "host");
+        assert_eq!(f.episodes[0].chapters[0].start, 62.5);
+        assert_eq!(f.episodes[0].transcripts[0].kind, "text/vtt");
+    }
+
+    #[test]
+    fn opml() {
+        let o = parse_outlines(r#"<opml><body><outline text="F"><outline xmlURL="https://a/f" text="A"/></outline></body></opml>"#).unwrap();
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0]["url"], "https://a/f");
+    }
+
+    #[test]
+    fn clip_and_dates() {
+        assert_eq!(clip("aaaa bbbb cccc dddd", 12), "aaaa bbb […]");
+        assert_eq!(clip("aaaaaaa bbbb cccc dddd", 12), "aaaaaaa […]");
+        assert!(parse_date("Mon, 3 Jun 2025 10:00 CEST") > 0);
+        assert!(parse_date("2025-06-03T10:00:00Z") > 0);
+        assert!(parse_date("Monday, 03 June 2025 10:00:00 +0200") > 0);
+    }
+}

@@ -1,0 +1,239 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: AUTEVICO Mediaverse Podcasts Sync 1.0.0\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: \n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Domain: mediaverse-podcasts-sync\n"
+
+msgid "Synchronisation"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "The password must have at least 8 characters."
+msgstr ""
+
+msgid "The two passwords are not the same."
+msgstr ""
+
+msgid "Deriving the keys …"
+msgstr ""
+
+msgid "This browser cannot derive the keys here. The page must be opened over HTTPS."
+msgstr ""
+
+msgid "All devices will have to enter the new password. Continue?"
+msgstr ""
+
+msgid "Copied"
+msgstr ""
+
+msgid "You may not use the synchronisation."
+msgstr ""
+
+msgid "You may not do this."
+msgstr ""
+
+msgid "The sync password is set. You can now register your devices."
+msgstr ""
+
+msgid "The sync password was changed. Every device asks for the new password; the data stored so far was deleted and is sent again by the devices."
+msgstr ""
+
+msgid "The device is registered and synchronises from now on."
+msgstr ""
+
+msgid "The device was removed. It no longer synchronises; to synchronise it again, register it anew."
+msgstr ""
+
+msgid "Your synchronisation was deleted: devices, data and password."
+msgstr ""
+
+msgid "Settings saved."
+msgstr ""
+
+msgid "The synchronisation of the user was deleted."
+msgstr ""
+
+msgid "This code is not valid. Check it, or create a new one in the app (a code is valid for 15 minutes)."
+msgstr ""
+
+msgid "Too many wrong attempts. Please wait 15 minutes."
+msgstr ""
+
+msgid "The password could not be processed. JavaScript must be on and the page must be opened over HTTPS."
+msgstr ""
+
+msgid "The address part may only contain lower case letters, digits and hyphens (3 to 40 characters). The other settings were saved."
+msgstr ""
+
+msgid "AUTEVICO Mediaverse Podcasts Sync keeps your podcast app the same on all your devices: subscriptions, playback positions, played and saved episodes, \"Up next\" and playlists. The data is encrypted on your devices with your sync password - this website cannot read it."
+msgstr ""
+
+msgid "Your account may not use the synchronisation. You can change this below under \"Who may synchronise\"."
+msgstr ""
+
+msgid "Your synchronisation"
+msgstr ""
+
+msgid "Sync address"
+msgstr ""
+
+msgid "Copy"
+msgstr ""
+
+msgid "Enter this address, your user name and your sync password in the app (Settings → Sync → WordPress)."
+msgstr ""
+
+msgid "User name"
+msgstr ""
+
+msgid "Change sync password"
+msgstr ""
+
+msgid "Set sync password"
+msgstr ""
+
+msgid "Use a password of its own for the synchronisation, not your WordPress password. It encrypts your data: without it, nobody can read the data - not even this website. If you forget it, set a new one; your devices then send their data again."
+msgstr ""
+
+msgid "Password"
+msgstr ""
+
+msgid "Repeat password"
+msgstr ""
+
+msgid "Change password"
+msgstr ""
+
+msgid "Set password"
+msgstr ""
+
+msgid "Register a device"
+msgstr ""
+
+msgid "After you entered the address, user name and password in the app, it shows a registration code. Enter it here - only then does the device synchronise."
+msgstr ""
+
+msgid "Register"
+msgstr ""
+
+msgid "Registered devices"
+msgstr ""
+
+msgid "Delete synchronisation"
+msgstr ""
+
+msgid "Deletes all devices, the stored data and the sync password. The data on your devices stays."
+msgstr ""
+
+msgid "Really delete the synchronisation?"
+msgstr ""
+
+msgid "Delete everything"
+msgstr ""
+
+msgid "No device is registered yet."
+msgstr ""
+
+msgid "Device"
+msgstr ""
+
+msgid "System"
+msgstr ""
+
+msgid "State"
+msgstr ""
+
+msgid "Registered"
+msgstr ""
+
+msgid "Last synchronisation"
+msgstr ""
+
+msgid "Data"
+msgstr ""
+
+msgid "Waiting for the registration code"
+msgstr ""
+
+msgid "Waiting for the new password"
+msgstr ""
+
+msgid "Active"
+msgstr ""
+
+msgid "Remove this device? It will no longer synchronise until it is registered again."
+msgstr ""
+
+msgid "Remove"
+msgstr ""
+
+msgid "Address"
+msgstr ""
+
+msgid "Address the apps use. If you change it, every device has to be set up with the new address."
+msgstr ""
+
+msgid "Interval"
+msgstr ""
+
+msgid "How often each device looks for changes of the other devices and sends its own. A longer interval lowers the load of the server; changes then take longer to arrive."
+msgstr ""
+
+msgid "Largest data per device"
+msgstr ""
+
+msgid "The data of one device is usually far below 1 MB, even with many podcasts."
+msgstr ""
+
+msgid "Who may synchronise"
+msgstr ""
+
+msgid "Roles"
+msgstr ""
+
+msgid "Users with one of these roles:"
+msgstr ""
+
+msgid "and in addition these users:"
+msgstr ""
+
+msgid "Hold Ctrl (Cmd on a Mac) to choose several users. Users who may no longer synchronise keep their data until you delete it below; their devices stop synchronising."
+msgstr ""
+
+msgid "Users who synchronise"
+msgstr ""
+
+msgid "Nobody uses the synchronisation yet."
+msgstr ""
+
+msgid "User"
+msgstr ""
+
+msgid "Devices"
+msgstr ""
+
+msgid "Allowed"
+msgstr ""
+
+msgid "Yes"
+msgstr ""
+
+msgid "No"
+msgstr ""
+
+msgid "Delete the synchronisation of this user (devices, data and password)?"
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "every minute"
+msgid_plural "every %d minutes"
+msgstr[0] ""
+msgstr[1] ""

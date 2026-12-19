@@ -1,0 +1,19 @@
+/* AUTEVICO Mediaverse Podcasts Sync - page "Synchronisation" */
+/* Heading with the app icon */
+.mediaverse-podcasts-sync .cs-title { display: flex; align-items: center; gap: 10px; }
+.mediaverse-podcasts-sync .cs-logo { width: 36px; height: 36px; flex: none; }
+.mediaverse-podcasts-sync .cs-intro { max-width: 760px; font-size: 14px; }
+.mediaverse-podcasts-sync h3 { margin-top: 2em; }
+.mediaverse-podcasts-sync .description { max-width: 760px; }
+.mediaverse-podcasts-sync .cs-pw-msg { margin: 6px 0 0; min-height: 1.4em; }
+.mediaverse-podcasts-sync .cs-pw-msg.cs-err { color: #b32d2e; }
+.mediaverse-podcasts-sync .cs-code-form { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.mediaverse-podcasts-sync .cs-code { font-family: Consolas, Monaco, monospace; font-size: 18px; letter-spacing: .12em; width: 11em; text-transform: uppercase; }
+.mediaverse-podcasts-sync .cs-devices { max-width: 1100px; margin-top: 8px; }
+.mediaverse-podcasts-sync .cs-devices form { margin: 0; }
+.mediaverse-podcasts-sync .cs-role { display: inline-block; margin-right: 18px !important; } /* (WordPress sets the margins of labels in a form table with !important) */
+.mediaverse-podcasts-sync .cs-users { min-width: 320px; }
+.mediaverse-podcasts-sync .cs-slug { width: 14em; margin: 0 2px; }
+.mediaverse-podcasts-sync .cs-danger { margin-top: 2em; max-width: 760px; }
+.mediaverse-podcasts-sync .cs-danger summary { cursor: pointer; color: #b32d2e; }
+.mediaverse-podcasts-sync .button-link-delete, .mediaverse-podcasts-sync .link-delete { color: #b32d2e; }

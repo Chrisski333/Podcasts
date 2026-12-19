@@ -1,0 +1,84 @@
+// AUTEVICO Mediaverse Podcasts - bridge between the user interface and the program core (Rust, see src-tauri/src/commands.rs).
+//
+// The UI (app.js) only talks to window.podcasts. Every function there sends a request with the name of its channel (for example
+// 'shows:list') and its arguments to the one command 'call' of the core and returns a promise with the answer. The core answers an
+// unknown channel with an error. Events of the core (new data, download progress, ...) arrive through on(channel, callback).
+//
+// Before this script runs, the core injects window.__PODCASTS__ (see create_window in lib.rs):
+//   platform  the operating system ('darwin', 'win32', 'linux')
+//   art       base address of the cover protocol (podcasts-art://localhost/ or http://podcasts-art.localhost/ on Windows)
+//   media     base address of the local media server for downloaded episodes (http://127.0.0.1:<port>/<secret>/)
+//   version   version of the program
+'use strict';
+(() => {
+  const T = window.__TAURI__;
+  const env = window.__PODCASTS__ || { platform: 'linux', art: 'podcasts-art://localhost/', media: '', version: '' };
+  // Creates a function that calls the channel 'ch' of the core with any arguments
+  const inv = (ch) => (...args) => T.core.invoke('call', { ch, args: args.map((a) => (a === undefined ? null : a)) });
+  // Events the UI may receive (all others are ignored)
+  const EVENTS = new Set(['data:changed', 'dl:state', 'dl:progress', 'refresh:state', 'opml:progress', 'menu:cmd', 'notify:new', 'sync:status',
+    'sync:applied', 'settings:changed', 'update:state', 'gp:status', 'wp:status']);
+
+  window.podcasts = {
+    platform: env.platform,
+    version: env.version,
+    // Address of a cover: the core loads the image once, scales it down and keeps it in its cover cache (see media.rs)
+    art: (url) => (url ? `${env.art}?u=${encodeURIComponent(url)}` : ''),
+    // Address of a downloaded episode on the local media server of the core (with seeking, see media.rs)
+    mediaUrl: (id) => env.media + id,
+    shows: {
+      list: inv('shows:list'), get: inv('shows:get'), preview: inv('shows:preview'), subscribe: inv('shows:subscribe'),
+      subscribeId: inv('shows:subscribeId'), unsubscribe: inv('shows:unsubscribe'), setAuto: inv('shows:setAuto'),
+      refresh: inv('shows:refresh'), latestEp: inv('shows:latestEp'), info: inv('shows:info'), update: inv('shows:update'),
+      resetInfo: inv('shows:resetInfo'), markAllPlayed: inv('shows:markAllPlayed'), search: inv('shows:search'),
+    },
+    search: { query: inv('search:query'), top: inv('search:top') },
+    eps: {
+      count: inv('eps:count'), range: inv('eps:range'), get: inv('eps:get'), progress: inv('eps:progress'), setPlayed: inv('eps:setPlayed'),
+      setSaved: inv('eps:setSaved'), setKeep: inv('eps:setKeep'), extras: inv('eps:extras'), chapters: inv('eps:chapters'),
+      transcript: inv('eps:transcript'),
+    },
+    people: { show: inv('people:show'), get: inv('people:get') },
+    update: { state: inv('update:state'), check: inv('update:check') },
+    queue: {
+      ids: inv('queue:ids'), add: inv('queue:add'), remove: inv('queue:remove'), clear: inv('queue:clear'), pop: inv('queue:pop'),
+      move: inv('queue:move'), source: inv('queue:source'), saveAs: inv('queue:saveAs'),
+    },
+    playlists: {
+      list: inv('playlists:list'), get: inv('playlists:get'), create: inv('playlists:create'), rename: inv('playlists:rename'),
+      delete: inv('playlists:delete'), add: inv('playlists:add'), remove: inv('playlists:remove'), move: inv('playlists:move'),
+      play: inv('playlists:play'),
+    },
+    dl: {
+      start: inv('dl:start'), cancel: inv('dl:cancel'), remove: inv('dl:remove'), active: inv('dl:active'), openFolder: inv('dl:openFolder'),
+      shows: inv('dl:shows'), playedCounts: inv('dl:playedCounts'), afterPlayed: inv('dl:afterPlayed'), usage: inv('dl:usage'), rules: inv('dl:rules'),
+    },
+    opml: { pick: inv('opml:pick'), analyze: inv('opml:analyze'), retry: inv('opml:retry'), cancel: inv('opml:cancel'), run: inv('opml:run'), export: inv('opml:export') },
+    discover: { block: inv('discover:block'), blockedCount: inv('discover:blockedCount'), unblockAll: inv('discover:unblockAll') },
+    stats: { add: inv('stats:add'), get: inv('stats:get'), review: inv('stats:review') },
+    history: { remove: inv('history:remove'), clear: inv('history:clear') },
+    setTitle: inv('title:set'),
+    setMenu: inv('menu:labels'),
+    feed: { saveDebug: inv('feed:saveDebug') },
+    setPlaying: inv('app:playing'),
+    home: { sections: inv('home:sections'), external: inv('home:external') },
+    showWindow: inv('app:show'),
+    startupTimes: inv('app:startup'),
+    perf: inv('app:perf'),
+    // System notification (title, text); the answer is false if notifications are not available
+    notify: inv('app:notify'),
+    settings: { get: inv('settings:get'), set: inv('settings:set'), pickDir: inv('settings:pickDir') },
+    gpodder: { set: inv('gp:set'), now: inv('gp:now'), status: inv('gp:status') },
+    wordpress: { connect: inv('wp:connect'), repass: inv('wp:repass'), off: inv('wp:off'), now: inv('wp:now'), status: inv('wp:status') },
+    sync: { candidates: inv('sync:candidates'), choose: inv('sync:choose'), off: inv('sync:off'), now: inv('sync:now'), status: inv('sync:status'), settings: inv('sync:settings') },
+    openExternal: inv('open:external'),
+    // Receives the events of the core on one channel. Returns a function that ends the subscription (it also works if the
+    // subscription is still being set up).
+    on(channel, cb) {
+      if (!EVENTS.has(channel)) return () => {};
+      let off = null, gone = false;
+      T.event.listen(channel, (e) => { if (!gone) cb(e.payload); }).then((u) => { if (gone) u(); else off = u; });
+      return () => { gone = true; if (off) off(); };
+    },
+  };
+})();

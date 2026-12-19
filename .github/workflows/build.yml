@@ -1,0 +1,189 @@
+# Builds the installable packages of AUTEVICO Mediaverse Podcasts on GitHub's own machines, each platform on its own system:
+#   macOS   -> .dmg with one universal app that runs natively on Apple silicon and on Intel
+#   Windows -> installer .exe (NSIS) and .msi
+#   Linux   -> .AppImage (any distribution), .deb (Debian/Ubuntu), .rpm (Fedora, openSUSE)
+# Started by hand (Actions tab -> "Build" -> "Run workflow"), by pushing a tag such as v3.0.0, or by a push whose commit message
+# contains "[build]" (other pushes skip the build right away).
+# The packages are published as a GitHub release named after the version in src-tauri/tauri.conf.json (e.g. v3.0.0); building the same
+# version again replaces its files. Releases do not count towards the storage for Actions artifacts.
+# Signing: with the repository secrets APPLE_CERTIFICATE (Developer ID Application certificate, .p12 as base64), APPLE_CERTIFICATE_PASSWORD,
+# APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD (app-specific password) and APPLE_TEAM_ID the macOS app is signed and notarised;
+# without them all packages stay unsigned.
+# Clean-up (job 'cleanup'): the newest release is kept; older ones are deleted once a newer release has existed for 7 days, and at most
+# 10 releases are kept - beyond that the oldest are deleted right away. The same clean-up also runs daily - GitHub runs such schedules
+# only for workflows on the default branch.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+    branches: ['**']
+  schedule:
+    - cron: '17 3 * * *'   # daily clean-up only (see the job 'cleanup')
+
+jobs:
+  # Creates the release of the version (if it does not exist yet), so that the three builds can upload into it, and uploads the
+  # WordPress plugin (mediaverse-podcasts-sync.zip)
+  prepare:
+    # Branch pushes only build when asked for with "[build]" in the commit message; the daily schedule only cleans up
+    if: github.event_name != 'schedule' && (github.event_name != 'push' || startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[build]'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        run: |
+          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists - its files will be replaced"
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "AUTEVICO Mediaverse Podcasts ${TAG#v}" \
+              --notes "AUTEVICO Mediaverse Podcasts ${TAG#v} – built from commit ${GITHUB_SHA::7}. Windows: the installer (.exe or .msi). macOS: the .dmg (Apple silicon and Intel). Linux: .AppImage, .deb or .rpm. WordPress: mediaverse-podcasts-sync.zip is the plugin for the synchronisation through an own WordPress website."
+          fi
+          # The WordPress plugin 'AUTEVICO Mediaverse Podcasts Sync' (folder wordpress/mediaverse-podcasts-sync) as a zip to install in
+          # WordPress (Plugins → Add New → Upload Plugin); the zip holds the folder mediaverse-podcasts-sync, as WordPress expects
+          (cd wordpress && zip -qr ../mediaverse-podcasts-sync.zip mediaverse-podcasts-sync)
+          gh release upload "$TAG" mediaverse-podcasts-sync.zip --clobber
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: universal-apple-darwin
+            name: mac-universal
+          - os: windows-latest
+            target: ''
+            name: windows-x64
+          - os: ubuntu-latest
+            target: ''
+            name: linux-x64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      # Rust (stable); macOS needs both processor targets for the universal app
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      # Linux: the WebView (WebKitGTK) and the tools the bundler needs
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev file rpm
+      - run: npm ci
+      # Unit tests of the program core (once, on Linux)
+      - if: runner.os == 'Linux'
+        working-directory: src-tauri
+        run: cargo test --locked
+      # Key of the Podcast Index directory (repository secrets PODCASTINDEX_API_KEY / PODCASTINDEX_API_SECRET - or repository variables of
+      # the same names) -> src-tauri/pikey.json, built into the program by src-tauri/build.rs; without them the program is built without
+      # Podcast Index (Apple directory only)
+      - shell: bash
+        env:
+          PI_KEY: ${{ secrets.PODCASTINDEX_API_KEY || vars.PODCASTINDEX_API_KEY }}
+          PI_SECRET: ${{ secrets.PODCASTINDEX_API_SECRET || vars.PODCASTINDEX_API_SECRET }}
+        run: |
+          if [ -n "$PI_KEY" ] && [ -n "$PI_SECRET" ]; then
+            node -e "require('fs').writeFileSync('src-tauri/pikey.json', JSON.stringify({ key: process.env.PI_KEY, secret: process.env.PI_SECRET }))"
+            echo "Podcast Index key written"
+          else
+            echo "::warning::No Podcast Index key (secrets PODCASTINDEX_API_KEY / PODCASTINDEX_API_SECRET) - built without Podcast Index"
+          fi
+      # macOS signing and notarisation: the variables are only set when the certificate is there (empty variables would make the
+      # bundler try to sign with an empty certificate)
+      - if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            {
+              echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE"
+              echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
+              echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+              if [ -n "$APPLE_ID" ]; then echo "APPLE_ID=$APPLE_ID"; echo "APPLE_PASSWORD=$APPLE_PASSWORD"; echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"; fi
+            } >> "$GITHUB_ENV"
+            echo "macOS app will be signed${APPLE_ID:+ and notarised}"
+          else
+            echo "::notice::No Apple certificate (secret APPLE_CERTIFICATE) - the macOS app stays unsigned"
+          fi
+      - shell: bash
+        run: npx tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+      # Upload the packages into the release under short names without spaces (--clobber replaces files of the same name when a version
+      # is built again)
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          V: ${{ needs.prepare.outputs.version }}
+          NAME: ${{ matrix.name }}
+        run: |
+          shopt -s nullglob globstar
+          mkdir -p out
+          for f in src-tauri/target/**/release/bundle/**/*.{dmg,exe,msi,AppImage,deb,rpm}; do
+            ext="${f##*.}"
+            case "$f" in *-setup.exe) kind="-setup" ;; *) kind="" ;; esac
+            cp "$f" "out/Mediaverse-Podcasts-$V-$NAME$kind.$ext"
+          done
+          ls -la out
+          files=(out/*)
+          if [ ${#files[@]} -eq 0 ]; then echo "no packages found"; exit 1; fi
+          gh release upload "$TAG" "${files[@]}" --clobber
+
+  # Deletes older releases (7 days after a newer one appeared; at most 10 are kept).
+  # Runs after a build only if all three platforms succeeded (a failed build leaves the previous releases alone), and on the daily schedule.
+  cleanup:
+    needs: build
+    if: always() && (github.event_name == 'schedule' || needs.build.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const KEEP = 7 * 864e5, MAX_RELEASES = 10;
+            // Releases of this workflow (tags vX.Y.Z), newest first by creation time
+            const list = (await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 }))
+              .filter((r) => /^v\d+\.\d+\.\d+$/.test(r.tag_name)).map((r) => ({ id: r.id, tag: r.tag_name, at: Date.parse(r.created_at) }))
+              .sort((x, y) => y.at - x.at);
+            if (list.length) core.info(`newest release: ${list[0].tag} (kept)`);
+            // An older release has been replaced since the next newer one appeared; 7 days after that it is deleted (with its tag).
+            // Releases beyond the newest MAX_RELEASES are deleted right away.
+            for (let i = 1; i < list.length; i++) {
+              const replacedAt = list[i - 1].at;
+              const tooMany = i >= MAX_RELEASES, expired = Date.now() - replacedAt >= KEEP;
+              if (tooMany || expired) {
+                await github.rest.repos.deleteRelease({ owner, repo, release_id: list[i].id });
+                try { await github.rest.git.deleteRef({ owner, repo, ref: 'tags/' + list[i].tag }); } catch { /* tag already gone */ }
+                core.info(`${list[i].tag}: deleted (${tooMany ? 'more than ' + MAX_RELEASES + ' releases' : 'replaced on ' + new Date(replacedAt).toISOString().slice(0, 10)})`);
+              } else core.info(`${list[i].tag}: kept until ${new Date(replacedAt + KEEP).toISOString().slice(0, 10)}`);
+            }

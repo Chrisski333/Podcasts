@@ -1,0 +1,674 @@
+//! Database layer of AUTEVICO Mediaverse Podcasts: the library lives in one SQLite file (podcasts.db in the data folder).
+//!
+//! Contents of this module:
+//!   * the schema (tables, indexes and the triggers of the synchronisation across devices)
+//!   * the connections: one connection for writing and a few read-only connections. SQLite in WAL mode lets the readers work while the
+//!     writer writes, so long queries (recommendations, searches in large libraries) never wait for a feed update and vice versa.
+//!   * helpers that turn rows into JSON objects (the UI receives every row as an object with the column names as keys)
+//!   * the queries of the episode lists (scope / count / range) and the search in the subscribed shows
+//!
+//! All database work is synchronous (rusqlite); callers on the async side run it through [`Db::read`] / [`Db::write`], which move it onto
+//! a blocking thread so that the asynchronous runtime (network, timers, events) never stalls.
+
+use anyhow::Result;
+use rusqlite::types::{Value as SqlValue, ValueRef};
+use rusqlite::{Connection, OpenFlags, Params};
+use serde_json::{json, Map, Value};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Table schema. 'IF NOT EXISTS' makes creating it on every start harmless.
+const SCHEMA: &str = r#"
+-- Shows (podcasts). A row also exists for non-subscribed previews (subscribed = 0).
+CREATE TABLE IF NOT EXISTS shows(
+  id INTEGER PRIMARY KEY,
+  -- Address of the RSS feed (unique)
+  feed_url TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL DEFAULT '',
+  author TEXT DEFAULT '',
+  description TEXT DEFAULT '',
+  image_url TEXT,
+  link TEXT,
+  -- Copyright notice from the feed
+  copyright TEXT NOT NULL DEFAULT '',
+  -- Language code of the feed's main language, e.g. 'en' ('' = unknown)
+  language TEXT NOT NULL DEFAULT '',
+  -- Categories as a JSON array of names, e.g. ["News","Technology"]
+  cats TEXT NOT NULL DEFAULT '[]',
+  -- JSON object { field: true } of the fields the user edited manually (feed updates do not overwrite them)
+  user_edits TEXT,
+  -- 1 = video podcast
+  is_video INTEGER NOT NULL DEFAULT 0,
+  -- 1 = subscribed
+  subscribed INTEGER NOT NULL DEFAULT 0,
+  -- 1 = download new episodes automatically
+  auto_download INTEGER NOT NULL DEFAULT 0,
+  -- Time of subscribing (ms since 1970)
+  added_at INTEGER NOT NULL DEFAULT 0,
+  -- Time of the last successful update of the feed
+  last_refresh INTEGER,
+  -- ETag / Last-Modified of the feed for conditional requests (the server answers just 304 if nothing changed)
+  etag TEXT,
+  last_modified TEXT,
+  -- Update failures since the last successful update: number of failed attempts in a row, time of the first and the last of them, the
+  -- last error message and fail_perm = 1 if that error points to a feed that is gone for good (see is_dead in feeds.rs)
+  fail_count INTEGER NOT NULL DEFAULT 0,
+  first_fail INTEGER,
+  last_fail INTEGER,
+  last_error TEXT,
+  fail_perm INTEGER NOT NULL DEFAULT 0,
+  -- Fingerprint of the feed text at the last update (see feedparse.rs): an unchanged feed is neither parsed nor written again
+  feed_hash TEXT,
+  -- 1 = show a notification when new episodes of this show arrive (if notifications of new episodes are on in the settings)
+  notify INTEGER NOT NULL DEFAULT 1,
+  -- Own number of downloads kept for this podcast (NULL = the setting dlKeepN)
+  dl_keep_n INTEGER,
+  -- Time stamps of the synchronisation across devices (see SYNC_FIELDS below)
+  sub_ts INTEGER NOT NULL DEFAULT 0,
+  auto_ts INTEGER NOT NULL DEFAULT 0,
+  notify_ts INTEGER NOT NULL DEFAULT 0
+);
+-- Fast access to the subscribed shows
+CREATE INDEX IF NOT EXISTS idx_shows_sub ON shows(subscribed);
+
+-- Episodes. Together with show_id the guid (unique id from the feed) forms the key - so episodes are not created twice on updates.
+CREATE TABLE IF NOT EXISTS episodes(
+  id INTEGER PRIMARY KEY,
+  show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+  guid TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  snippet TEXT DEFAULT '',
+  description TEXT DEFAULT '',
+  -- Publication date (ms since 1970)
+  pub_date INTEGER NOT NULL DEFAULT 0,
+  -- Length in seconds (0 = unknown)
+  duration INTEGER NOT NULL DEFAULT 0,
+  -- Address of the audio/video file
+  audio_url TEXT NOT NULL,
+  mime TEXT,
+  is_video INTEGER NOT NULL DEFAULT 0,
+  image_url TEXT,
+  season INTEGER,
+  episode_no INTEGER,
+  -- 1 = played
+  played INTEGER NOT NULL DEFAULT 0,
+  -- Playback position in seconds
+  position REAL NOT NULL DEFAULT 0,
+  -- Time of the last playback (for 'Continue listening' and 'History')
+  last_played INTEGER,
+  -- 1 = saved
+  saved INTEGER NOT NULL DEFAULT 0,
+  saved_at INTEGER,
+  -- Download state: NULL, 'queued', 'downloading' or 'done'; dl_path = file on disk, dl_size/dl_at = size/time
+  dl_state TEXT,
+  dl_path TEXT,
+  dl_size INTEGER,
+  dl_at INTEGER,
+  -- 1 = keep this download permanently: it is never deleted automatically (set by the user, or automatically for episodes that were
+  -- already played when they were downloaded)
+  dl_keep INTEGER NOT NULL DEFAULT 0,
+  -- chapters_url = address of the chapter file (Podcasting 2.0), chapters_inline = chapters given in the feed (Podlove, JSON
+  -- [{ start, title, url, img }]), transcripts = transcript files (JSON [{ url, type, lang, rel }]) - see extras.rs
+  chapters_url TEXT,
+  chapters_inline TEXT,
+  transcripts TEXT,
+  -- Time stamps of the synchronisation across devices (see SYNC_FIELDS below)
+  pos_ts INTEGER NOT NULL DEFAULT 0,
+  played_ts INTEGER NOT NULL DEFAULT 0,
+  saved_ts INTEGER NOT NULL DEFAULT 0,
+  -- Time of the playback up to which the episode is hidden in 'History' (removed from the history by the user; it comes back when it
+  -- is heard again, because last_played is then newer)
+  hist_hide INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(show_id, guid)
+);
+-- Indexes for the list views (show, latest, downloaded, saved, in progress, history) - partial indexes (WHERE ...) stay small
+CREATE INDEX IF NOT EXISTS idx_ep_show_date ON episodes(show_id, pub_date DESC);
+CREATE INDEX IF NOT EXISTS idx_ep_date ON episodes(pub_date DESC);
+CREATE INDEX IF NOT EXISTS idx_ep_dl ON episodes(dl_at DESC) WHERE dl_state IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_ep_saved ON episodes(saved_at DESC) WHERE saved = 1;
+CREATE INDEX IF NOT EXISTS idx_ep_cont ON episodes(last_played DESC) WHERE position > 5 AND played = 0;
+CREATE INDEX IF NOT EXISTS idx_ep_hist ON episodes(last_played DESC) WHERE last_played IS NOT NULL;
+-- Last listening per podcast ('Recommendations': next episode, not heard in a while)
+CREATE INDEX IF NOT EXISTS idx_ep_heard ON episodes(show_id, last_played) WHERE last_played IS NOT NULL;
+
+-- Listening statistics: seconds listened per day and episode. Deliberately without a foreign key so that the statistics survive even if
+-- a show is removed later.
+CREATE TABLE IF NOT EXISTS listen_log(
+  -- local day in the format YYYY-MM-DD
+  day TEXT NOT NULL,
+  episode_id INTEGER NOT NULL,
+  show_id INTEGER NOT NULL,
+  -- Show title at the time of listening (fallback if the show no longer exists)
+  show_title TEXT,
+  seconds REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY(day, episode_id)
+);
+CREATE INDEX IF NOT EXISTS idx_listen_show ON listen_log(show_id);
+
+-- Podcasts the user does not want to be suggested any more. feed_url_norm = feed address in the normalised form of norm_url (feeds.rs).
+CREATE TABLE IF NOT EXISTS discover_blocked(
+  feed_url_norm TEXT PRIMARY KEY,
+  title TEXT,
+  blocked_at INTEGER NOT NULL
+);
+
+-- Queue 'Up next': ord defines the order (smallest value = next episode)
+CREATE TABLE IF NOT EXISTS queue(
+  ord INTEGER PRIMARY KEY,
+  episode_id INTEGER NOT NULL UNIQUE REFERENCES episodes(id) ON DELETE CASCADE
+);
+
+-- Playlists: name and episodes in their order (ord). An episode is at most once in a playlist. uid = id of the playlist across devices.
+CREATE TABLE IF NOT EXISTS playlists(
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  uid TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pl_uid ON playlists(uid);
+CREATE TABLE IF NOT EXISTS playlist_items(
+  playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+  ord INTEGER NOT NULL,
+  PRIMARY KEY(playlist_id, episode_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pl_items ON playlist_items(playlist_id, ord);
+-- Deleted playlists (uid, time of deletion) - so that the synchronisation across devices deletes them on the other devices too
+CREATE TABLE IF NOT EXISTS playlist_gone(
+  uid TEXT PRIMARY KEY,
+  ts INTEGER NOT NULL
+);
+
+-- People of shows and episodes (Podcasting 2.0 <podcast:person>): hosts, guests, ... episode_id NULL = person of the whole show.
+-- name_key = name in lower case without surrounding spaces (the same person in different podcasts is found by it).
+CREATE TABLE IF NOT EXISTS people(
+  id INTEGER PRIMARY KEY,
+  show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+  episode_id INTEGER REFERENCES episodes(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  name_key TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'host',
+  grp TEXT NOT NULL DEFAULT '',
+  img TEXT,
+  href TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_people_key ON people(name_key);
+CREATE INDEX IF NOT EXISTS idx_people_show ON people(show_id);
+CREATE INDEX IF NOT EXISTS idx_people_ep ON people(episode_id) WHERE episode_id IS NOT NULL;
+
+-- Loaded chapter and transcript files, already read (see extras.rs): address -> JSON of the result, time of loading
+CREATE TABLE IF NOT EXISTS ext_cache(
+  url TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  fetched_at INTEGER NOT NULL
+);
+
+-- Actions of the gpodder synchronisation (see gpodder.rs) for episodes that are not known here yet: tried again with the next rounds
+CREATE TABLE IF NOT EXISTS gp_pending(
+  id INTEGER PRIMARY KEY,
+  data TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+
+-- Values of the synchronisation (see sync.rs and gpodder.rs): 'queue_ts' = time of the last change of the queue, 'dirty' = time of the
+-- last change of any synchronised value (the synchronisation writes its data after such a change), 'queue_playlist' = playlist the queue
+-- was started from (0 = an own list), 'gp_*' = time stamps of the gpodder server
+CREATE TABLE IF NOT EXISTS sync_meta(
+  k TEXT PRIMARY KEY,
+  v INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO sync_meta(k, v) VALUES('queue_ts', 0), ('dirty', 0), ('queue_playlist', 0);
+"#;
+
+/// Current time in ms since 1970, in SQL (for the triggers below)
+const NOW_MS: &str = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+
+/// Synchronised values and the columns of their time stamps: (table, column, time stamp column). The triggers set the time stamp whenever
+/// a value really changes - wherever the change comes from. A change that sets the time stamp itself (a value taken over from another
+/// device keeps that device's time stamp) is left alone by the triggers. Each trigger also notes the change in sync_meta('dirty').
+const SYNC_FIELDS: [(&str, &str, &str); 6] = [
+    ("episodes", "position", "pos_ts"),
+    ("episodes", "played", "played_ts"),
+    ("episodes", "saved", "saved_ts"),
+    ("shows", "subscribed", "sub_ts"),
+    ("shows", "auto_download", "auto_ts"),
+    ("shows", "notify", "notify_ts"),
+];
+
+/// SQL of all triggers of the synchronisation: the time stamps of SYNC_FIELDS, every change of the queue (sets 'queue_ts') and of the
+/// playlists (a deleted playlist is noted in playlist_gone so that the other devices delete it too).
+fn sync_triggers() -> String {
+    let mut s = String::new();
+    for (table, col, ts) in SYNC_FIELDS {
+        s += &format!(
+            "CREATE TRIGGER IF NOT EXISTS sync_{table}_{col} AFTER UPDATE OF {col} ON {table}
+  WHEN NEW.{col} IS NOT OLD.{col} AND NEW.{ts} IS OLD.{ts}
+BEGIN
+  UPDATE {table} SET {ts} = {NOW_MS} WHERE id = NEW.id;
+  UPDATE sync_meta SET v = {NOW_MS} WHERE k = 'dirty';
+END;
+"
+        );
+    }
+    for op in ["INSERT", "DELETE", "UPDATE"] {
+        s += &format!(
+            "CREATE TRIGGER IF NOT EXISTS sync_queue_{} AFTER {op} ON queue
+BEGIN
+  UPDATE sync_meta SET v = {NOW_MS} WHERE k IN ('queue_ts', 'dirty');
+END;
+",
+            op.to_lowercase()
+        );
+    }
+    s += &format!(
+        "CREATE TRIGGER IF NOT EXISTS sync_playlists_insert AFTER INSERT ON playlists
+BEGIN
+  UPDATE sync_meta SET v = {NOW_MS} WHERE k = 'dirty';
+END;
+CREATE TRIGGER IF NOT EXISTS sync_playlists_update AFTER UPDATE ON playlists
+BEGIN
+  UPDATE sync_meta SET v = {NOW_MS} WHERE k = 'dirty';
+END;
+CREATE TRIGGER IF NOT EXISTS sync_playlists_delete AFTER DELETE ON playlists
+BEGIN
+  INSERT OR REPLACE INTO playlist_gone(uid, ts) SELECT OLD.uid, {NOW_MS} WHERE OLD.uid IS NOT NULL;
+  UPDATE sync_meta SET v = {NOW_MS} WHERE k = 'dirty';
+END;
+"
+    );
+    s
+}
+
+/// Settings of every connection:
+///   WAL journal + synchronous=NORMAL  -> fast writes, still safe on a crash; readers never block the writer
+///   foreign_keys=ON                   -> episodes are deleted together with their show (ON DELETE CASCADE)
+///   temp_store/cache_size             -> large lists stay smooth
+///   busy_timeout                      -> connections wait for each other's short write transactions instead of failing
+const PRAGMAS: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; \
+                       PRAGMA cache_size=-32000; PRAGMA busy_timeout=8000;";
+
+/// Number of read-only connections (queries run on them in turn)
+const READERS: usize = 3;
+
+/// The open database: one connection for writing and a few for reading.
+pub struct Db {
+    writer: Mutex<Connection>,
+    readers: Vec<Mutex<Connection>>,
+    next: AtomicUsize,
+}
+
+impl Db {
+    /// Opens (or creates) the database file, creates the schema and the triggers and opens the read-only connections.
+    pub fn open(file: &Path) -> Result<Arc<Db>> {
+        let w = Connection::open(file)?;
+        w.execute_batch(PRAGMAS)?;
+        w.execute_batch(SCHEMA)?;
+        w.execute_batch(&sync_triggers())?;
+        let mut readers = Vec::new();
+        for _ in 0..READERS {
+            let r = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+            r.execute_batch("PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16000; PRAGMA busy_timeout=8000;")?;
+            readers.push(Mutex::new(r));
+        }
+        Ok(Arc::new(Db { writer: Mutex::new(w), readers, next: AtomicUsize::new(0) }))
+    }
+
+    /// Runs `f` with the writing connection, on the current thread (for short work; see [`Db::write`] for the async side).
+    pub fn w<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let c = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        f(&c)
+    }
+
+    /// Runs `f` with one of the read-only connections, on the current thread.
+    pub fn r<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let i = self.next.fetch_add(1, Ordering::Relaxed) % self.readers.len();
+        let c = self.readers[i].lock().unwrap_or_else(|e| e.into_inner());
+        f(&c)
+    }
+
+    /// Runs `f` with the writing connection on a blocking thread and waits for it without blocking the asynchronous runtime.
+    pub async fn write<T: Send + 'static>(self: &Arc<Self>, f: impl FnOnce(&Connection) -> Result<T> + Send + 'static) -> Result<T> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.w(f)).await?
+    }
+
+    /// Runs `f` with a read-only connection on a blocking thread (see [`Db::write`]).
+    pub async fn read<T: Send + 'static>(self: &Arc<Self>, f: impl FnOnce(&Connection) -> Result<T> + Send + 'static) -> Result<T> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.r(f)).await?
+    }
+}
+
+/// Runs `f` in a transaction: COMMIT on success, ROLLBACK on error (the database stays unchanged) and the error is passed on.
+/// All writes of a feed happen in one go - that is much faster than individual writes.
+pub fn tx<T>(c: &Connection, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    c.execute_batch("BEGIN IMMEDIATE")?;
+    match f(c) {
+        Ok(v) => {
+            c.execute_batch("COMMIT")?;
+            Ok(v)
+        }
+        Err(e) => {
+            let _ = c.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
+}
+
+/* ---------- Rows as JSON ---------- */
+
+/// One column value as JSON (integers stay integers, text stays text; binary data does not occur and becomes null)
+fn cell(v: ValueRef) -> Value {
+    match v {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(i) => json!(i),
+        ValueRef::Real(f) => json!(f),
+        ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
+        ValueRef::Blob(_) => Value::Null,
+    }
+}
+
+/// All rows of a query as JSON objects { column: value }
+pub fn rows<P: Params>(c: &Connection, sql: &str, p: P) -> Result<Vec<Value>> {
+    let mut st = c.prepare_cached(sql)?;
+    let names: Vec<String> = st.column_names().map(String::from).collect();
+    let mut out = Vec::new();
+    let mut rs = st.query(p)?;
+    while let Some(r) = rs.next()? {
+        let mut m = Map::with_capacity(names.len());
+        for (i, n) in names.iter().enumerate() {
+            m.insert(n.clone(), cell(r.get_ref(i)?));
+        }
+        out.push(Value::Object(m));
+    }
+    Ok(out)
+}
+
+/// The first row of a query as a JSON object, or None
+pub fn row<P: Params>(c: &Connection, sql: &str, p: P) -> Result<Option<Value>> {
+    Ok(rows(c, sql, p)?.into_iter().next())
+}
+
+/// The first column of the first row (None if there is no row or the value is NULL)
+pub fn one<T: rusqlite::types::FromSql, P: Params>(c: &Connection, sql: &str, p: P) -> Result<Option<T>> {
+    let mut st = c.prepare_cached(sql)?;
+    let mut rs = st.query(p)?;
+    match rs.next()? {
+        Some(r) => Ok(r.get::<_, Option<T>>(0)?),
+        None => Ok(None),
+    }
+}
+
+/// The first column of all rows (NULL values are skipped)
+pub fn col<T: rusqlite::types::FromSql, P: Params>(c: &Connection, sql: &str, p: P) -> Result<Vec<T>> {
+    let mut st = c.prepare_cached(sql)?;
+    let mut out = Vec::new();
+    let mut rs = st.query(p)?;
+    while let Some(r) = rs.next()? {
+        if let Some(v) = r.get::<_, Option<T>>(0)? {
+            out.push(v);
+        }
+    }
+    Ok(out)
+}
+
+/// Executes a statement and returns the number of changed rows
+pub fn exec<P: Params>(c: &Connection, sql: &str, p: P) -> Result<usize> {
+    Ok(c.prepare_cached(sql)?.execute(p)?)
+}
+
+/// Value of sync_meta (0 if missing)
+pub fn meta(c: &Connection, k: &str) -> Result<i64> {
+    Ok(one::<i64, _>(c, "SELECT v FROM sync_meta WHERE k=?", [k])?.unwrap_or(0))
+}
+
+/// Sets a value of sync_meta
+pub fn set_meta(c: &Connection, k: &str, v: i64) -> Result<()> {
+    exec(c, "INSERT INTO sync_meta(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", rusqlite::params![k, v])?;
+    Ok(())
+}
+
+/// Integer field of a JSON object (0 if missing)
+pub fn i(v: &Value, k: &str) -> i64 {
+    v.get(k).and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f as i64))).unwrap_or(0)
+}
+/// Text field of a JSON object ('' if missing)
+pub fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Categories of a show (the JSON array in the column 'cats') as a list
+pub fn cats_of(cats: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<Value>>(cats)
+        .map(|a| a.into_iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default()
+}
+
+/* ---------- Episode lists ---------- */
+
+/// Columns that are enough for episode lists. Long texts (description) are deliberately NOT loaded - that keeps lists with thousands of
+/// episodes fast.
+pub const LIGHT: &str = "e.id, e.show_id, e.title, e.snippet, e.pub_date, e.duration, e.is_video, e.played, e.position,
+  e.saved, e.dl_state, e.dl_keep, e.image_url, e.last_played, s.title AS show_title, s.image_url AS show_image";
+
+/// Sort orders of the 'downloads' view (the value of sc.sort selects one; the keys are the ones used by the UI)
+fn dl_sort(k: &str) -> &'static str {
+    match k {
+        "dlAsc" => "e.dl_at ASC",
+        "titleAsc" => "e.title COLLATE NOCASE ASC",
+        "titleDesc" => "e.title COLLATE NOCASE DESC",
+        "pubAsc" => "e.pub_date ASC",
+        "pubDesc" => "e.pub_date DESC",
+        _ => "e.dl_at DESC",
+    }
+}
+
+/// Is the search field `k` chosen? fields = { name, eps, desc } (missing = all three)
+fn field_on(fields: &Value, k: &str) -> bool {
+    fields.get(k).and_then(Value::as_bool) != Some(false)
+}
+
+/// The search text prepared for LIKE: the special characters \ % _ are escaped so that they are searched literally
+fn like(q: &str) -> String {
+    let mut s = String::from("%");
+    for ch in q.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            s.push('\\');
+        }
+        s.push(ch);
+    }
+    s.push('%');
+    s
+}
+
+/// Search condition for the text `q` in the fields chosen by the user. fields = { name, eps, desc } (missing = all three):
+///   name = podcast name (show title), eps = episode title, desc = podcast description (show description and the start of the episode
+///   description, the 'snippet' - the full episode descriptions are deliberately not searched because that would be slow in large libraries).
+/// Returns (sql, parameters) or None if there is no search text. If no field is chosen, nothing can match ('0').
+pub fn search_cond(q: &str, fields: &Value) -> Option<(String, Vec<SqlValue>)> {
+    let q = q.trim();
+    if q.is_empty() {
+        return None;
+    }
+    let l = like(q);
+    let mut parts = Vec::new();
+    if field_on(fields, "name") {
+        parts.push("s.title LIKE ? ESCAPE '\\'");
+    }
+    if field_on(fields, "eps") {
+        parts.push("e.title LIKE ? ESCAPE '\\'");
+    }
+    if field_on(fields, "desc") {
+        parts.push("s.description LIKE ? ESCAPE '\\'");
+        parts.push("e.snippet LIKE ? ESCAPE '\\'");
+    }
+    if parts.is_empty() {
+        return Some(("0".into(), vec![]));
+    }
+    let params = parts.iter().map(|_| SqlValue::Text(l.clone())).collect();
+    Some((format!("({})", parts.join(" OR ")), params))
+}
+
+/// SQL parts of a view (see [`scope`])
+struct Scope {
+    from: String,
+    where_: String,
+    params: Vec<SqlValue>,
+    order: String,
+}
+
+/// Translates the description of a view into SQL parts. sc.kind selects the view:
+///   show        all episodes of a show (sc.showId)
+///   latest      newest episodes of all subscriptions, published at sc.since or later (the period chosen in the settings; 0 = all)
+///   downloads   running/waiting downloads first, then the downloaded episodes in the order sc.sort (default: most recently downloaded first)
+///   saved       saved episodes
+///   queue       the queue in its order
+///   playlist    the episodes of a playlist in their order (sc.playlistId)
+///   history     the episodes heard, most recently heard first (heard after sc.after, the time the history was cleared; without the ones
+///               the user removed from it, see hist_hide). Playbacks on other devices count too: the synchronisation sets last_played.
+///   person      episodes in which a person appears (sc.person = name_key, see the table people)
+/// sc.q / sc.fields: optional search text and the fields it is searched in (see search_cond).
+/// sc.showIds / sc.langs / sc.cats / sc.played: optional filters (lists of podcast ids, language codes, category names, and 'played' /
+/// 'unplayed').
+fn scope(sc: &Value) -> Scope {
+    let mut from = "FROM episodes e JOIN shows s ON s.id = e.show_id".to_string();
+    let mut wh: Vec<String> = Vec::new();
+    let mut params: Vec<SqlValue> = Vec::new();
+    let mut order = "e.pub_date DESC, e.id DESC".to_string();
+    match s(sc, "kind") {
+        "show" => {
+            wh.push("e.show_id = ?".into());
+            params.push(SqlValue::Integer(i(sc, "showId")));
+        }
+        "latest" => {
+            wh.push("s.subscribed = 1".into());
+            let since = i(sc, "since");
+            if since > 0 {
+                wh.push("e.pub_date >= ?".into());
+                params.push(SqlValue::Integer(since));
+            }
+        }
+        "downloads" => {
+            wh.push("e.dl_state IS NOT NULL".into());
+            order = format!("(e.dl_state = 'done'), {}, e.id", dl_sort(s(sc, "sort")));
+        }
+        "saved" => {
+            wh.push("e.saved = 1".into());
+            order = "e.saved_at DESC".into();
+        }
+        "history" => {
+            wh.push("e.last_played IS NOT NULL".into());
+            wh.push("e.last_played > e.hist_hide".into());
+            wh.push("e.last_played > ?".into());
+            params.push(SqlValue::Integer(i(sc, "after")));
+            order = "e.last_played DESC, e.id DESC".into();
+        }
+        "person" => {
+            wh.push("e.id IN (SELECT episode_id FROM people WHERE name_key = ? AND episode_id IS NOT NULL)".into());
+            params.push(SqlValue::Text(s(sc, "person").to_string()));
+        }
+        // (the queue drives the query - CROSS JOIN fixes the order; otherwise SQLite may scan all episodes and look each one up in the
+        // queue, which with a search text is very slow in large libraries)
+        "queue" => {
+            from = "FROM queue q CROSS JOIN episodes e ON e.id = q.episode_id JOIN shows s ON s.id = e.show_id".into();
+            order = "q.ord".into();
+        }
+        "playlist" => {
+            from = "FROM playlist_items pi CROSS JOIN episodes e ON e.id = pi.episode_id JOIN shows s ON s.id = e.show_id".into();
+            wh.push("pi.playlist_id = ?".into());
+            params.push(SqlValue::Integer(i(sc, "playlistId")));
+            order = "pi.ord".into();
+        }
+        _ => wh.push("0".into()),
+    }
+    // Optional filters (used by the 'Downloads' view)
+    let list = |k: &str| -> Vec<Value> { sc.get(k).and_then(Value::as_array).map(|a| a.iter().take(500).cloned().collect()).unwrap_or_default() };
+    let pl: Vec<String> = list("played").iter().filter_map(|v| v.as_str().map(String::from)).collect();
+    let (has_p, has_u) = (pl.iter().any(|x| x == "played"), pl.iter().any(|x| x == "unplayed"));
+    if has_p != has_u {
+        wh.push(if has_p { "e.played = 1" } else { "e.played = 0" }.into());
+    }
+    let ids: Vec<i64> = list("showIds").iter().filter_map(Value::as_i64).collect();
+    if !ids.is_empty() {
+        wh.push(format!("e.show_id IN ({})", vec!["?"; ids.len()].join(",")));
+        params.extend(ids.into_iter().map(SqlValue::Integer));
+    }
+    let langs: Vec<String> = list("langs").iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect();
+    if !langs.is_empty() {
+        wh.push(format!("s.language IN ({})", vec!["?"; langs.len()].join(",")));
+        params.extend(langs.into_iter().map(SqlValue::Text));
+    }
+    let cats: Vec<String> = list("cats").iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect();
+    if !cats.is_empty() {
+        wh.push(format!("EXISTS (SELECT 1 FROM json_each(s.cats) WHERE value IN ({}))", vec!["?"; cats.len()].join(",")));
+        params.extend(cats.into_iter().map(SqlValue::Text));
+    }
+    if let Some((sql, p)) = search_cond(s(sc, "q"), sc.get("fields").unwrap_or(&Value::Null)) {
+        wh.push(sql);
+        params.extend(p);
+    }
+    let where_ = if wh.is_empty() { String::new() } else { format!("WHERE {}", wh.join(" AND ")) };
+    Scope { from, where_, params, order }
+}
+
+/// Number of entries of a view
+pub fn count(c: &Connection, sc: &Value) -> Result<i64> {
+    let s = scope(sc);
+    let sql = format!("SELECT COUNT(*) {} {}", s.from, s.where_);
+    Ok(one::<i64, _>(c, &sql, rusqlite::params_from_iter(s.params))?.unwrap_or(0))
+}
+
+/// One section (offset/limit) of a view - the UI only loads the currently visible pages on demand (virtual list)
+pub fn range(c: &Connection, sc: &Value, offset: i64, limit: i64) -> Result<Vec<Value>> {
+    let s = scope(sc);
+    let sql = format!("SELECT {LIGHT} {} {} ORDER BY {} LIMIT ? OFFSET ?", s.from, s.where_, s.order);
+    let mut p = s.params;
+    p.push(SqlValue::Integer(limit.max(0)));
+    p.push(SqlValue::Integer(offset.max(0)));
+    rows(c, &sql, rusqlite::params_from_iter(p))
+}
+
+/// Search in the subscribed shows ('Shows' view): ids of the shows that contain the text q in the fields chosen by the user
+/// (fields = { name, eps, desc }, missing = all three): name = show title, eps = the title of one of its episodes, desc = the show
+/// description or the start of one of its episode descriptions (the same fields as search_cond). The episodes are searched in one pass.
+pub fn search_shows(c: &Connection, q: &str, fields: &Value) -> Result<Vec<i64>> {
+    let q = q.trim();
+    if q.is_empty() {
+        return Ok(vec![]);
+    }
+    let l = like(q);
+    let mut ids: Vec<i64> = Vec::new();
+    let mut show_conds = Vec::new();
+    if field_on(fields, "name") {
+        show_conds.push("title LIKE ? ESCAPE '\\'");
+    }
+    if field_on(fields, "desc") {
+        show_conds.push("description LIKE ? ESCAPE '\\'");
+    }
+    if !show_conds.is_empty() {
+        let sql = format!("SELECT id FROM shows WHERE subscribed = 1 AND ({})", show_conds.join(" OR "));
+        ids.extend(col::<i64, _>(c, &sql, rusqlite::params_from_iter(show_conds.iter().map(|_| l.clone())))?);
+    }
+    let mut ep_conds = Vec::new();
+    if field_on(fields, "eps") {
+        ep_conds.push("e.title LIKE ? ESCAPE '\\'");
+    }
+    if field_on(fields, "desc") {
+        ep_conds.push("e.snippet LIKE ? ESCAPE '\\'");
+    }
+    if !ep_conds.is_empty() {
+        let sql = format!(
+            "SELECT DISTINCT e.show_id FROM episodes e JOIN shows s ON s.id = e.show_id WHERE s.subscribed = 1 AND ({})",
+            ep_conds.join(" OR ")
+        );
+        for id in col::<i64, _>(c, &sql, rusqlite::params_from_iter(ep_conds.iter().map(|_| l.clone())))? {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids.dedup();
+    Ok(ids)
+}

@@ -1,0 +1,239 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: AUTEVICO Mediaverse Podcasts Sync 1.0.0\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: sv_SE\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Domain: mediaverse-podcasts-sync\n"
+
+msgid "Synchronisation"
+msgstr "Synkronisering"
+
+msgid "Settings"
+msgstr "Inställningar"
+
+msgid "The password must have at least 8 characters."
+msgstr "Lösenordet måste ha minst 8 tecken."
+
+msgid "The two passwords are not the same."
+msgstr "De två lösenorden är inte lika."
+
+msgid "Deriving the keys …"
+msgstr "Nycklarna beräknas …"
+
+msgid "This browser cannot derive the keys here. The page must be opened over HTTPS."
+msgstr "Den här webbläsaren kan inte beräkna nycklarna här. Sidan måste öppnas via HTTPS."
+
+msgid "All devices will have to enter the new password. Continue?"
+msgstr "Alla enheter måste ange det nya lösenordet. Fortsätta?"
+
+msgid "Copied"
+msgstr "Kopierat"
+
+msgid "You may not use the synchronisation."
+msgstr "Du får inte använda synkroniseringen."
+
+msgid "You may not do this."
+msgstr "Det får du inte göra."
+
+msgid "The sync password is set. You can now register your devices."
+msgstr "Synkroniseringslösenordet är angivet. Nu kan du registrera dina enheter."
+
+msgid "The sync password was changed. Every device asks for the new password; the data stored so far was deleted and is sent again by the devices."
+msgstr "Synkroniseringslösenordet har ändrats. Varje enhet ber om det nya lösenordet; de data som sparats hittills har raderats och skickas på nytt av enheterna."
+
+msgid "The device is registered and synchronises from now on."
+msgstr "Enheten är registrerad och synkroniseras från och med nu."
+
+msgid "The device was removed. It no longer synchronises; to synchronise it again, register it anew."
+msgstr "Enheten har tagits bort. Den synkroniseras inte längre; registrera den på nytt för att synkronisera den igen."
+
+msgid "Your synchronisation was deleted: devices, data and password."
+msgstr "Din synkronisering har raderats: enheter, data och lösenord."
+
+msgid "Settings saved."
+msgstr "Inställningarna har sparats."
+
+msgid "The synchronisation of the user was deleted."
+msgstr "Användarens synkronisering har raderats."
+
+msgid "This code is not valid. Check it, or create a new one in the app (a code is valid for 15 minutes)."
+msgstr "Koden är ogiltig. Kontrollera den eller skapa en ny i appen (en kod gäller i 15 minuter)."
+
+msgid "Too many wrong attempts. Please wait 15 minutes."
+msgstr "För många felaktiga försök. Vänta 15 minuter."
+
+msgid "The password could not be processed. JavaScript must be on and the page must be opened over HTTPS."
+msgstr "Lösenordet kunde inte behandlas. JavaScript måste vara aktiverat och sidan måste öppnas via HTTPS."
+
+msgid "The address part may only contain lower case letters, digits and hyphens (3 to 40 characters). The other settings were saved."
+msgstr "Adressdelen får bara innehålla små bokstäver, siffror och bindestreck (3 till 40 tecken). De övriga inställningarna har sparats."
+
+msgid "AUTEVICO Mediaverse Podcasts Sync keeps your podcast app the same on all your devices: subscriptions, playback positions, played and saved episodes, \"Up next\" and playlists. The data is encrypted on your devices with your sync password - this website cannot read it."
+msgstr "AUTEVICO Mediaverse Podcasts Sync håller din poddapp likadan på alla dina enheter: prenumerationer, uppspelningspositioner, spelade och sparade avsnitt, ”Nästa” och spellistor. Data krypteras på dina enheter med ditt synkroniseringslösenord – den här webbplatsen kan inte läsa dem."
+
+msgid "Your account may not use the synchronisation. You can change this below under \"Who may synchronise\"."
+msgstr "Ditt konto får inte använda synkroniseringen. Du kan ändra det nedan under ”Vem får synkronisera”."
+
+msgid "Your synchronisation"
+msgstr "Din synkronisering"
+
+msgid "Sync address"
+msgstr "Synkroniseringsadress"
+
+msgid "Copy"
+msgstr "Kopiera"
+
+msgid "Enter this address, your user name and your sync password in the app (Settings → Sync → WordPress)."
+msgstr "Ange den här adressen, ditt användarnamn och ditt synkroniseringslösenord i appen (Inställningar → Synkronisering → WordPress)."
+
+msgid "User name"
+msgstr "Användarnamn"
+
+msgid "Change sync password"
+msgstr "Ändra synkroniseringslösenord"
+
+msgid "Set sync password"
+msgstr "Ange synkroniseringslösenord"
+
+msgid "Use a password of its own for the synchronisation, not your WordPress password. It encrypts your data: without it, nobody can read the data - not even this website. If you forget it, set a new one; your devices then send their data again."
+msgstr "Använd ett eget lösenord för synkroniseringen, inte ditt WordPress-lösenord. Det krypterar dina data: utan det kan ingen läsa dem – inte ens den här webbplatsen. Om du glömmer det anger du ett nytt; dina enheter skickar då sina data igen."
+
+msgid "Password"
+msgstr "Lösenord"
+
+msgid "Repeat password"
+msgstr "Upprepa lösenord"
+
+msgid "Change password"
+msgstr "Ändra lösenord"
+
+msgid "Set password"
+msgstr "Ange lösenord"
+
+msgid "Register a device"
+msgstr "Registrera enhet"
+
+msgid "After you entered the address, user name and password in the app, it shows a registration code. Enter it here - only then does the device synchronise."
+msgstr "När du har angett adress, användarnamn och lösenord i appen visar den en registreringskod. Ange den här – först då synkroniseras enheten."
+
+msgid "Register"
+msgstr "Registrera"
+
+msgid "Registered devices"
+msgstr "Registrerade enheter"
+
+msgid "Delete synchronisation"
+msgstr "Radera synkronisering"
+
+msgid "Deletes all devices, the stored data and the sync password. The data on your devices stays."
+msgstr "Raderar alla enheter, sparade data och synkroniseringslösenordet. Data på dina enheter finns kvar."
+
+msgid "Really delete the synchronisation?"
+msgstr "Vill du verkligen radera synkroniseringen?"
+
+msgid "Delete everything"
+msgstr "Radera allt"
+
+msgid "No device is registered yet."
+msgstr "Ingen enhet är registrerad ännu."
+
+msgid "Device"
+msgstr "Enhet"
+
+msgid "System"
+msgstr "System"
+
+msgid "State"
+msgstr "Status"
+
+msgid "Registered"
+msgstr "Registrerad"
+
+msgid "Last synchronisation"
+msgstr "Senaste synkronisering"
+
+msgid "Data"
+msgstr "Data"
+
+msgid "Waiting for the registration code"
+msgstr "Väntar på registreringskoden"
+
+msgid "Waiting for the new password"
+msgstr "Väntar på det nya lösenordet"
+
+msgid "Active"
+msgstr "Aktiv"
+
+msgid "Remove this device? It will no longer synchronise until it is registered again."
+msgstr "Ta bort den här enheten? Den synkroniseras inte längre förrän den registreras igen."
+
+msgid "Remove"
+msgstr "Ta bort"
+
+msgid "Address"
+msgstr "Adress"
+
+msgid "Address the apps use. If you change it, every device has to be set up with the new address."
+msgstr "Adressen som apparna använder. Om du ändrar den måste varje enhet ställas in med den nya adressen."
+
+msgid "Interval"
+msgstr "Intervall"
+
+msgid "How often each device looks for changes of the other devices and sends its own. A longer interval lowers the load of the server; changes then take longer to arrive."
+msgstr "Hur ofta varje enhet letar efter ändringar från de andra enheterna och skickar sina egna. Ett längre intervall minskar belastningen på servern; ändringar kommer då fram senare."
+
+msgid "Largest data per device"
+msgstr "Största datamängd per enhet"
+
+msgid "The data of one device is usually far below 1 MB, even with many podcasts."
+msgstr "En enhets data ligger oftast långt under 1 MB, även med många poddar."
+
+msgid "Who may synchronise"
+msgstr "Vem får synkronisera"
+
+msgid "Roles"
+msgstr "Roller"
+
+msgid "Users with one of these roles:"
+msgstr "Användare med någon av dessa roller:"
+
+msgid "and in addition these users:"
+msgstr "och dessutom dessa användare:"
+
+msgid "Hold Ctrl (Cmd on a Mac) to choose several users. Users who may no longer synchronise keep their data until you delete it below; their devices stop synchronising."
+msgstr "Håll ned Ctrl (Cmd på Mac) för att välja flera användare. Användare som inte längre får synkronisera behåller sina data tills du raderar dem nedan; deras enheter slutar synkronisera."
+
+msgid "Users who synchronise"
+msgstr "Användare som synkroniserar"
+
+msgid "Nobody uses the synchronisation yet."
+msgstr "Ingen använder synkroniseringen ännu."
+
+msgid "User"
+msgstr "Användare"
+
+msgid "Devices"
+msgstr "Enheter"
+
+msgid "Allowed"
+msgstr "Tillåten"
+
+msgid "Yes"
+msgstr "Ja"
+
+msgid "No"
+msgstr "Nej"
+
+msgid "Delete the synchronisation of this user (devices, data and password)?"
+msgstr "Radera synkroniseringen för den här användaren (enheter, data och lösenord)?"
+
+msgid "Delete"
+msgstr "Radera"
+
+msgid "every minute"
+msgid_plural "every %d minutes"
+msgstr[0] "varje minut"
+msgstr[1] "var %d:e minut"

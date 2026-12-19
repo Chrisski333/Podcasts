@@ -1,0 +1,174 @@
+// End-to-end test of AUTEVICO Mediaverse Podcasts: starts the real program (debug build) through tauri-driver and WebDriver, and checks
+// the main paths through the interface of the UI (window.podcasts) and the visible page:
+//   1. start: UI loaded, version, window title, start view
+//   2. subscribe to two feeds of a local test server; the 'Shows' view lists them; the episodes are in the database
+//   3. covers through the cover protocol (podcasts-art) are loaded and scaled down
+//   4. download of an episode; playback of the downloaded file through the local media server (with seeking); playback position
+//   5. queue and playlists; OPML text of the subscriptions
+//   6. synchronisation through a folder: device A writes its sync file when it quits, device B (own data folder) takes over the
+//      subscriptions and the playback position
+//
+// Requirements (Linux): a debug build (cargo build in src-tauri), tauri-driver (cargo install tauri-driver), WebKitWebDriver (package
+// webkit2gtk-driver) and a display (xvfb-run on a server). Run with: npm run e2e
+import { Builder } from 'selenium-webdriver';
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const exe = path.join(root, 'src-tauri', 'target', 'debug', process.platform === 'win32' ? 'mediaverse-podcasts.exe' : 'mediaverse-podcasts');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'podcasts-e2e-'));
+// (the sync folder as the program stores it after the choice in the settings: the sub folder 'Mediaverse Podcasts Sync' of the chosen one)
+const syncDir = path.join(tmp, 'sync', 'Mediaverse Podcasts Sync');
+fs.mkdirSync(syncDir, { recursive: true });
+
+/* ---------- local test server: feeds, covers, audio ---------- */
+// A short WAV file (2 seconds, 8 kHz, a quiet tone) - playable by every WebView without extra codecs
+function wav(seconds = 2, rate = 8000) {
+  const n = seconds * rate, b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 8) * 2000), 44 + i * 2);
+  return b;
+}
+const AUDIO = wav();
+const COVER = fs.readFileSync(path.join(root, 'src-tauri', 'icons', '128x128@2x.png'));
+let port = 0;
+const feed = (n) => `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+<title>Test podcast ${n}</title><description>Feed ${n} of the test</description><itunes:author>Tester</itunes:author><language>de</language>
+<itunes:category text="Science"/><itunes:image href="http://127.0.0.1:${port}/img/${n}.png"/>
+${[1, 2, 3].map((i) => `<item><title>Episode ${n}.${i}</title><guid>t${n}-e${i}</guid><pubDate>${new Date(Date.now() - i * 864e5).toUTCString()}</pubDate>
+<description>Description of episode ${n}.${i}</description><enclosure url="http://127.0.0.1:${port}/a/${n}-${i}.wav" type="audio/wav" length="${AUDIO.length}"/>
+<itunes:duration>2</itunes:duration></item>`).join('\n')}
+</channel></rss>`;
+const server = http.createServer((req, res) => {
+  let m;
+  if ((m = /^\/f(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed(+m[1])); }
+  else if (/^\/img\/\d+\.png$/.test(req.url)) { res.writeHead(200, { 'content-type': 'image/png' }); res.end(COVER); }
+  else if (/^\/a\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
+  else { res.writeHead(404); res.end(); }
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+port = server.address().port;
+
+/* ---------- program start through tauri-driver ---------- */
+// Starts the program with its own data folder (PODCASTS_DATA) and optional settings; returns the WebDriver session and the end function
+async function launch(name, settings) {
+  const data = path.join(tmp, name);
+  fs.mkdirSync(data, { recursive: true });
+  // (the update at startup and the notice of new versions stay off: the test needs no internet)
+  fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ onStart: false, updateCheck: false, interval: 'never', lang: 'en', ...settings }));
+  const drv = spawn('tauri-driver', [], { env: { ...process.env, PODCASTS_DATA: data }, stdio: ['ignore', 'ignore', 'inherit'] });
+  await new Promise((r) => setTimeout(r, 1500));
+  const caps = { browserName: 'wry', 'tauri:options': { application: exe } };
+  const d = await new Builder().usingServer('http://127.0.0.1:4444/').withCapabilities(caps).build();
+  await d.wait(async () => d.executeScript('return !!(window.podcasts && document.querySelector("#main").children.length)'), 20000);
+  // (errors of the page are collected and reported at the end)
+  await d.executeScript(`window.__errors = []; addEventListener('error', (e) => __errors.push(String(e.message)));
+    addEventListener('unhandledrejection', (e) => __errors.push('promise: ' + String(e.reason && (e.reason.stack || e.reason))));`);
+  return { d, data, async quit() { try { await d.quit(); } catch { /* already gone */ } drv.kill(); await new Promise((r) => setTimeout(r, 1500)); } };
+}
+// Calls the interface of the UI: call(d, 'shows.list') -> window.podcasts.shows.list()
+const call = (d, fn, ...args) => d.executeAsyncScript(`const done = arguments[arguments.length - 1];
+  const f = ${JSON.stringify(fn)}.split('.').reduce((o, k) => o[k], window.podcasts);
+  Promise.resolve(f(...${JSON.stringify(args)})).then((r) => done({ ok: r === undefined ? null : r }), (e) => done({ err: String(e) }));`)
+  .then((r) => { if (r.err) throw new Error(`${fn}: ${r.err}`); return r.ok; });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const step = (t) => console.log('•', t);
+
+let A, B;
+try {
+  /* 1. start */
+  A = await launch('a', { syncDir });
+  step('start');
+  const env = await A.d.executeScript('return window.__PODCASTS__');
+  assert.match(env.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(await A.d.getTitle(), 'AUTEVICO Mediaverse Podcasts');
+
+  /* 2. subscribe */
+  step('subscribe');
+  const r1 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f1.xml`);
+  const r2 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f2.xml`);
+  assert.equal(r1.duplicate, false); assert.equal(r1.title, 'Test podcast 1');
+  assert.equal((await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f1.xml`)).duplicate, true);
+  const shows = await call(A.d, 'shows.list');
+  assert.equal(shows.length, 2);
+  assert.equal(await call(A.d, 'eps.count', { kind: 'show', showId: r1.showId }), 3);
+  assert.equal(await call(A.d, 'eps.count', { kind: 'latest' }), 6);
+  // the 'Shows' view shows both
+  await A.d.executeScript('document.querySelector(\'[data-nav="shows"]\').click()');
+  // (the view follows the change report of the core, which collects changes for a moment)
+  let tiles = '';
+  for (let k = 0; k < 20 && !(tiles.includes('Test podcast 1') && tiles.includes('Test podcast 2')); k++) {
+    await sleep(250); tiles = await A.d.executeScript('return document.querySelector("#main").innerText');
+  }
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'shows.png'), await A.d.takeScreenshot(), 'base64');
+  assert.ok(tiles.includes('Test podcast 1') && tiles.includes('Test podcast 2'), 'shows view lists both podcasts: ' + tiles.slice(0, 300) +
+    JSON.stringify(await A.d.executeScript('return window.__errors')));
+
+  /* 3. covers */
+  step('covers');
+  const img = await A.d.executeAsyncScript(`const done = arguments[0]; const i = new Image();
+    i.onload = () => done([i.naturalWidth, i.naturalHeight]); i.onerror = () => done('error');
+    i.src = window.podcasts.art(${JSON.stringify(`http://127.0.0.1:${port}/img/1.png`)});`);
+  assert.deepEqual(img, [256, 256], 'cover loaded through podcasts-art (smaller than 480 px: kept at its size)');
+
+  /* 4. download and playback */
+  step('download');
+  const eps = await call(A.d, 'eps.range', { kind: 'show', showId: r1.showId }, 0, 10);
+  const ep = eps[0];
+  await call(A.d, 'dl.start', ep.id);
+  let got = null;
+  for (let k = 0; k < 40 && !(got && got.dl_state === 'done'); k++) { await sleep(250); got = await call(A.d, 'eps.get', ep.id); }
+  assert.equal(got.dl_state, 'done', 'download finished');
+  assert.ok(fs.existsSync(got.dl_path), 'downloaded file exists');
+  step('playback from the media server');
+  const media = await A.d.executeAsyncScript(`const done = arguments[0]; const a = new Audio(window.podcasts.mediaUrl(${ep.id}));
+    a.onloadedmetadata = () => { a.currentTime = 1; }; a.onseeked = () => done({ dur: a.duration, t: a.currentTime });
+    a.onerror = () => done({ err: a.error && a.error.code });`);
+  assert.ok(!media.err, 'media server delivers the file: ' + JSON.stringify(media));
+  assert.ok(Math.abs(media.dur - 2) < 0.1 && media.t >= 0.9, 'duration and seeking: ' + JSON.stringify(media));
+  const mediaBad = await A.d.executeAsyncScript(`const done = arguments[0];
+    fetch(window.podcasts.mediaUrl(${ep.id}).replace(/\\/[^/]+\\/(\\d+)$/, '/wrong/$1')).then((r) => done(r.status), () => done('blocked'));`);
+  assert.notEqual(mediaBad, 200, 'media server refuses a wrong secret');
+  await call(A.d, 'eps.progress', ep.id, 1.5, 2);
+  await call(A.d, 'eps.setPlayed', eps[1].id, true);
+
+  /* 5. queue, playlists, OPML */
+  step('queue and playlists');
+  await call(A.d, 'queue.add', eps[1].id); await call(A.d, 'queue.add', eps[2].id);
+  assert.deepEqual(await call(A.d, 'queue.ids'), [eps[1].id, eps[2].id]);
+  const pl = await call(A.d, 'playlists.create', 'My list');
+  await call(A.d, 'playlists.add', pl, ep.id);
+  const lists = await call(A.d, 'playlists.list');
+  assert.equal(lists.length, 1); assert.equal(lists[0].name, 'My list');
+
+  /* 6. folder sync: A quits (writes its sync file), B starts with the same folder */
+  step('sync: device A writes');
+  await sleep(6000); // (one round of the sync engine after the changes)
+  await A.quit(); A = null;
+  const files = fs.readdirSync(syncDir);
+  assert.ok(files.some((f) => f.endsWith('.json.gz') || f.endsWith('.json')), 'sync file written: ' + files.join(', '));
+  step('sync: device B reads');
+  B = await launch('b', { syncDir });
+  let bShows = [];
+  for (let k = 0; k < 40 && bShows.length < 2; k++) { await sleep(500); bShows = await call(B.d, 'shows.list'); }
+  assert.equal(bShows.length, 2, 'device B has the subscriptions of A');
+  const bList = await call(B.d, 'eps.range', { kind: 'latest' }, 0, 10);
+  const bEp = await call(B.d, 'eps.get', bList.find((e) => e.title === ep.title).id);
+  assert.ok(bEp && bEp.position >= 1.4, 'device B has the playback position of A: ' + JSON.stringify(bEp && bEp.position));
+  console.log('\nAll end-to-end tests passed.');
+} catch (e) {
+  console.error('\nFAILED:', e);
+  process.exitCode = 1;
+} finally {
+  if (A) await A.quit();
+  if (B) await B.quit();
+  server.close();
+  if (!process.env.KEEP_E2E) fs.rmSync(tmp, { recursive: true, force: true });
+}

@@ -263,6 +263,8 @@ impl Core {
     /// Brings the main window to the front
     pub fn show_window(&self) {
         if let Some(w) = self.app.get_webview_window("main") {
+            // (restoring a minimised window exists on the desktop only)
+            #[cfg(desktop)]
             let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();

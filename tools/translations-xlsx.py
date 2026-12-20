@@ -12,8 +12,11 @@ Everything is derived from the sources, so a new language or a new text appears 
 Sheets (in German, like the user's working language): "Übersicht" (counts per language, as formulas over the other sheets - Excel
 calculates them when the file is opened), "App-Texte", "Hilfe", "WordPress-Plugin".
 
-The file is written deterministically (fixed dates in the document properties and in the zip archive), so it only changes - and the
-workflow only commits - when a translation changed."""
+The file is only rewritten when its content changes: a fingerprint (SHA-256) of all source data and of this script is stored in the
+document properties (field "description"); if the existing file carries the same fingerprint, it is left alone. (Comparing the bytes
+would not do: the XML that openpyxl writes depends on the installed libraries, e.g. whether lxml is present.) So the workflow only
+commits when a translation changed."""
+import hashlib
 import io
 import json
 import re
@@ -72,6 +75,25 @@ for f in sorted(PO_DIR.glob('*.po')):
         PO['no' if code in ('nb', 'nn') else code] = (m.group(1), dict(parse_po(f)))
 PLUGIN_SRC = parse_po(PO_DIR / 'mediaverse-podcasts-sync.pot')
 PLUGIN_LANGS = [l for l in LANGS if l in PO]
+
+# Fingerprint of everything the workbook is made of (see the docstring)
+FINGERPRINT = hashlib.sha256(json.dumps([data, VERSION, PO, PLUGIN_SRC, Path(__file__).read_text(encoding='utf-8')],
+                                        sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def stored_fingerprint():
+    """The fingerprint in the existing docs/translations.xlsx (None if there is no file or none in it)"""
+    try:
+        with zipfile.ZipFile(OUT) as z:
+            m = re.search(rb'<dc:description[^>]*>([0-9a-f]{64})</dc:description>', z.read('docProps/core.xml'))
+        return m and m.group(1).decode()
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return None
+
+
+if stored_fingerprint() == FINGERPRINT:
+    print(f'{OUT.relative_to(ROOT)} is up to date')
+    raise SystemExit(0)
 
 # ---------- workbook ----------
 FONT = 'Arial'
@@ -179,10 +201,11 @@ ov.cell(row=total + 2, column=1, value='Mehrzahlformen stehen untereinander mit 
 wb.calculation.fullCalcOnLoad = True
 
 # ---------- deterministic file ----------
-# openpyxl stamps the current time into docProps/core.xml and the zip entries; both are replaced by a fixed date, so that the same
-# translations always give the same bytes.
+# openpyxl stamps the current time into docProps/core.xml and the zip entries; both are replaced by a fixed date, so that a rewrite
+# with the same libraries gives the same bytes.
 FIXED = '2020-01-01T00:00:00Z'
 wb.properties.creator = 'tools/translations-xlsx.py'
+wb.properties.description = FINGERPRINT
 buf = io.BytesIO()
 wb.save(buf)
 out = io.BytesIO()
@@ -193,9 +216,5 @@ with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as src, zipfile.ZipFile(out, 'w
             content = re.sub(rb'(<dcterms:(?:created|modified)[^>]*>)[^<]*', lambda m: m.group(1) + FIXED.encode(), content)
         dst.writestr(zipfile.ZipInfo(info.filename, date_time=(2020, 1, 1, 0, 0, 0)), content, zipfile.ZIP_DEFLATED)
 OUT.parent.mkdir(parents=True, exist_ok=True)
-new = out.getvalue()
-if OUT.exists() and OUT.read_bytes() == new:
-    print(f'{OUT.relative_to(ROOT)} is up to date')
-else:
-    OUT.write_bytes(new)
-    print(f'{OUT.relative_to(ROOT)} written: {len(LANGS)} languages, {len(keys)} texts, {topics} help topics, {len(PLUGIN_SRC)} plugin texts')
+OUT.write_bytes(out.getvalue())
+print(f'{OUT.relative_to(ROOT)} written: {len(LANGS)} languages, {len(keys)} texts, {topics} help topics, {len(PLUGIN_SRC)} plugin texts')

@@ -120,6 +120,9 @@ CREATE TABLE IF NOT EXISTS episodes(
   -- Time of the playback up to which the episode is hidden in 'History' (removed from the history by the user; it comes back when it
   -- is heard again, because last_played is then newer)
   hist_hide INTEGER NOT NULL DEFAULT 0,
+  -- Time of the playback up to which the episode is hidden in 'Continue listening' (menu 'Don't show again' in 'Recommendations'; it
+  -- comes back when it is heard again and again not finished, because last_played is then newer). Synchronised across devices.
+  cont_hide INTEGER NOT NULL DEFAULT 0,
   UNIQUE(show_id, guid)
 );
 -- Indexes for the list views (show, latest, downloaded, saved, in progress, history) - partial indexes (WHERE ...) stay small
@@ -252,6 +255,15 @@ END;
 "
         );
     }
+    // (cont_hide is its own time stamp: a change only marks the data as changed for the synchronisation)
+    s += &format!(
+        "CREATE TRIGGER IF NOT EXISTS sync_episodes_cont_hide AFTER UPDATE OF cont_hide ON episodes
+  WHEN NEW.cont_hide IS NOT OLD.cont_hide
+BEGIN
+  UPDATE sync_meta SET v = {NOW_MS} WHERE k = 'dirty';
+END;
+"
+    );
     for op in ["INSERT", "DELETE", "UPDATE"] {
         s += &format!(
             "CREATE TRIGGER IF NOT EXISTS sync_queue_{} AFTER {op} ON queue
@@ -299,12 +311,32 @@ pub struct Db {
     next: AtomicUsize,
 }
 
+/// Brings a database of an older version up to the current schema (columns added later; CREATE TABLE IF NOT EXISTS does not add them)
+fn migrate(c: &Connection) -> Result<()> {
+    let has = |table: &str, col: &str| -> Result<bool> {
+        Ok(col_list(c, &format!("SELECT name FROM pragma_table_info('{table}')"))?.iter().any(|n| n == col))
+    };
+    // 3.0.1: 'Don't show again' in 'Continue listening'
+    if !has("episodes", "cont_hide")? {
+        c.execute_batch("ALTER TABLE episodes ADD COLUMN cont_hide INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
+}
+
+/// The first column of every row of a query as text
+fn col_list(c: &Connection, sql: &str) -> Result<Vec<String>> {
+    let mut st = c.prepare(sql)?;
+    let v = st.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
 impl Db {
     /// Opens (or creates) the database file, creates the schema and the triggers and opens the read-only connections.
     pub fn open(file: &Path) -> Result<Arc<Db>> {
         let w = Connection::open(file)?;
         w.execute_batch(PRAGMAS)?;
         w.execute_batch(SCHEMA)?;
+        migrate(&w)?;
         w.execute_batch(&sync_triggers())?;
         let mut readers = Vec::new();
         for _ in 0..READERS {

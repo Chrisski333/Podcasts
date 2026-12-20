@@ -3,7 +3,7 @@ Tags: podcast, sync, synchronisation, mediaverse, encryption
 Requires at least: 5.6
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -24,7 +24,7 @@ positions, played and saved episodes, "Up next", playlists and (optionally) the 
 * Changing the sync password: every device asks for the new password.
 * Settings (administrators): the address of the interface, the interval (to lower the load of the server), the largest data per device,
   and who may synchronise - by role (default: administrators) and/or single users.
-* Languages: English, German, Danish, French, Irish, Italian, Dutch, Norwegian, Portuguese, Swedish, Spanish.
+* Languages: English, German, Czech, Welsh, Danish, French, Irish, Italian, Dutch, Norwegian, Polish, Portuguese, Slovak, Swedish, Spanish.
 
 == Installation ==
 
@@ -34,6 +34,10 @@ positions, played and saved episodes, "Up next", playlists and (optionally) the 
    password, then enter the registration code the app shows on the page in WordPress.
 
 == Changelog ==
+
+= 1.0.1 =
+* Translations into Czech, Welsh, Polish and Slovak.
+* New icon of AUTEVICO Mediaverse Podcasts on the settings page.
 
 = 1.0.0 =
 * First version.

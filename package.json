@@ -1,7 +1,7 @@
 {
   "name": "mediaverse-podcasts",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "AUTEVICO Mediaverse Podcasts - subscribe to, download and listen to podcasts (audio and video)",
   "license": "GPL-3.0-only",
   "type": "module",

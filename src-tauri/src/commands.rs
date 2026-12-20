@@ -518,6 +518,12 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             }
             Value::Null
         }
+        // Resets the listening statistics (settings, tab 'Other'): deletes the whole listening log - the statistics and the review of the
+        // year start again from zero. Positions, played marks and the history are not touched.
+        "stats:reset" => {
+            wr(core, |c| exec(c, "DELETE FROM listen_log", [])).await?;
+            Value::Null
+        }
         "stats:get" => {
             let p = arg_s(a, 0);
             rd(core, move |c| stats_get(c, &p)).await?
@@ -530,6 +536,13 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         // clearing the whole history (everything heard before now)
         "history:remove" => {
             wr(core, move |c| exec(c, "UPDATE episodes SET hist_hide = COALESCE(last_played, 0) WHERE id=?", [id])).await?;
+            core.data_changed("eps");
+            Value::Null
+        }
+        // 'Don't show again' for an episode in 'Continue listening' (Recommendations): hidden up to its last playback - listening to it
+        // again (and again not finishing it) brings it back (see home.rs)
+        "home:hideCont" => {
+            wr(core, move |c| exec(c, "UPDATE episodes SET cont_hide = MAX(COALESCE(last_played, 0), 1) WHERE id=?", [id])).await?;
             core.data_changed("eps");
             Value::Null
         }

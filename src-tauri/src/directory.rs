@@ -62,11 +62,11 @@ fn genre_by_pi_name(cat: &str) -> Option<i64> {
 
 /// Language of the podcasts of a country (Podcast Index filters its trending list by language, not by country; the charts of 'all
 /// countries' with a language use the Apple storefronts of that language)
-pub const LANG_OF: [(&str, &str); 42] = [
+pub const LANG_OF: [(&str, &str); 43] = [
     ("de", "de"), ("at", "de"), ("ch", "de"), ("us", "en"), ("gb", "en"), ("ie", "en"), ("ca", "en"), ("au", "en"), ("nz", "en"),
     ("in", "en"), ("za", "en"), ("sg", "en"), ("ph", "en"), ("fr", "fr"), ("be", "fr"), ("lu", "fr"), ("it", "it"), ("es", "es"),
     ("mx", "es"), ("ar", "es"), ("cl", "es"), ("co", "es"), ("pt", "pt"), ("br", "pt"), ("nl", "nl"), ("dk", "da"), ("se", "sv"),
-    ("no", "no"), ("fi", "fi"), ("pl", "pl"), ("cz", "cs"), ("hu", "hu"), ("gr", "el"), ("tr", "tr"), ("ro", "ro"), ("jp", "ja"),
+    ("no", "no"), ("fi", "fi"), ("pl", "pl"), ("cz", "cs"), ("sk", "sk"), ("hu", "hu"), ("gr", "el"), ("tr", "tr"), ("ro", "ro"), ("jp", "ja"),
     ("kr", "ko"), ("il", "he"), ("ae", "ar"), ("id", "id"), ("ru", "ru"), ("ua", "uk"),
 ];
 

@@ -203,3 +203,12 @@ es: {
   'set.upd': 'Actualizar podcasts', 'set.updNever': 'Nunca', 'set.upd1h': 'Una vez por hora', 'set.upd6h': 'Cada seis horas', 'set.upd12h': 'Cada doce horas', 'set.upd1d': 'Una vez al día', 'set.upd1w': 'Una vez por semana', 'set.onStart': 'Actualizar podcasts al iniciar el programa', 'set.close': 'Cerrar',
 },
 });
+
+// 3.0.1: reset of the statistics (settings, tab 'Other'), 'Don't show again' in 'Continue listening' (Recommendations)
+[
+  ['nl', { 'home.hideCont': 'Niet meer tonen', 'set.statsReset': 'Statistieken wissen', 'set.statsResetTitle': 'Statistieken wissen?', 'set.statsResetText': 'Alle vastgelegde luistertijden worden verwijderd. De statistieken en het jaaroverzicht beginnen weer bij nul. Afspeelposities, afgespeelde afleveringen en de geschiedenis blijven behouden.', 'set.statsResetDone': 'Statistieken gewist' }],
+  ['no', { 'home.hideCont': 'Ikke vis igjen', 'set.statsReset': 'Nullstill statistikk', 'set.statsResetTitle': 'Nullstille statistikken?', 'set.statsResetText': 'Alle registrerte lyttetider slettes. Statistikken og Året ditt starter på null igjen. Avspillingsposisjoner, avspilte episoder og historikken beholdes.', 'set.statsResetDone': 'Statistikken er nullstilt' }],
+  ['pt', { 'home.hideCont': 'Não mostrar novamente', 'set.statsReset': 'Repor estatísticas', 'set.statsResetTitle': 'Repor as estatísticas?', 'set.statsResetText': 'Todos os tempos de audição registados são eliminados. As estatísticas e a Retrospetiva recomeçam do zero. As posições de reprodução, os episódios ouvidos e o histórico mantêm-se.', 'set.statsResetDone': 'Estatísticas repostas' }],
+  ['sv', { 'home.hideCont': 'Visa inte igen', 'set.statsReset': 'Nollställ statistik', 'set.statsResetTitle': 'Nollställa statistiken?', 'set.statsResetText': 'Alla registrerade lyssningstider raderas. Statistiken och Året som gått börjar om från noll. Uppspelningspositioner, spelade avsnitt och historiken behålls.', 'set.statsResetDone': 'Statistiken har nollställts' }],
+  ['es', { 'home.hideCont': 'No volver a mostrar', 'set.statsReset': 'Restablecer estadísticas', 'set.statsResetTitle': '¿Restablecer las estadísticas?', 'set.statsResetText': 'Se eliminan todos los tiempos de escucha registrados. Las estadísticas y el Resumen del año vuelven a empezar desde cero. Las posiciones de reproducción, los episodios escuchados y el historial se conservan.', 'set.statsResetDone': 'Estadísticas restablecidas' }],
+].forEach(([l, v]) => Object.assign(window.I18N[l], v));

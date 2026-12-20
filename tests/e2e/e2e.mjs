@@ -4,7 +4,8 @@
 //   2. subscribe to two feeds of a local test server; the 'Shows' view lists them; the episodes are in the database
 //   3. covers through the cover protocol (podcasts-art) are loaded and scaled down
 //   4. download of an episode; playback of the downloaded file through the local media server (with seeking); playback position
-//   5. queue and playlists; OPML text of the subscriptions
+//   5. queue and playlists; OPML text of the subscriptions; 'Continue Listening' (hide, comes back when heard again, card menu);
+//      resetting the statistics through the button of the settings; texts of the languages pl, cs, sk, cy (plural forms)
 //   6. synchronisation through a folder: device A writes its sync file when it quits, device B (own data folder) takes over the
 //      subscriptions and the playback position
 //
@@ -147,6 +148,48 @@ try {
   await call(A.d, 'playlists.add', pl, ep.id);
   const lists = await call(A.d, 'playlists.list');
   assert.equal(lists.length, 1); assert.equal(lists[0].name, 'My list');
+
+  /* 5b. 'Continue Listening': hiding an episode (it comes back when it is heard again); resetting the statistics in the settings */
+  step('continue listening: hide and come back');
+  const contIds = async () => ((await call(A.d, 'home.sections', {})).find((s) => s.key === 'continue') || { items: [] }).items.map((x) => x.id);
+  await call(A.d, 'eps.progress', eps[2].id, 30, 600);
+  assert.ok((await contIds()).includes(eps[2].id), 'episode heard in part is in "Continue Listening"');
+  await call(A.d, 'home.hideCont', eps[2].id);
+  assert.ok(!(await contIds()).includes(eps[2].id), '"Don’t show again" hides it');
+  await sleep(20); // (the next playback must be newer than the hiding, which stores the time of the last playback)
+  await call(A.d, 'eps.progress', eps[2].id, 40, 600);
+  assert.ok((await contIds()).includes(eps[2].id), 'listening again brings it back');
+  // the menu of its card in the 'Recommendations' view offers the entry
+  await A.d.executeScript('document.querySelector(\'[data-nav="home"]\').click()');
+  let menuText = '';
+  for (let k = 0; k < 20 && !menuText.includes('Don’t show again'); k++) {
+    await sleep(250);
+    menuText = await A.d.executeScript(`const c = document.querySelector('.card[data-ep="${eps[2].id}"]');
+      if (!c) return ''; c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 50, clientY: 50 }));
+      const m = document.querySelector('.menu'); return m ? m.innerText : '';`);
+  }
+  assert.ok(menuText.includes('Don’t show again'), 'context menu of a "Continue Listening" card: ' + menuText);
+  await A.d.executeScript('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))');
+  step('statistics reset');
+  await call(A.d, 'stats.add', eps[2].id, 120);
+  assert.ok((await call(A.d, 'stats.get', 'all')).seconds >= 120, 'listening time recorded');
+  await A.d.executeScript('openSettings()');
+  await sleep(300);
+  await A.d.executeScript('document.querySelector(\'.tabs [data-tab="misc"], .tabs button:last-child\').click()');
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'settings-misc.png'), await A.d.takeScreenshot(), 'base64');
+  const resetBtn = await A.d.executeScript(`return [...document.querySelectorAll('.set-act button')].map((b) => b.textContent).join('|')`);
+  assert.equal(resetBtn, 'Reset statistics', 'reset button below the statistics option');
+  await A.d.executeScript('document.querySelector(".set-act button").click()');
+  await sleep(200);
+  await A.d.executeScript(`[...document.querySelectorAll('.sheet.confirm .btns .btn')].pop().click()`);
+  let secsAfter = 1;
+  for (let k = 0; k < 20 && secsAfter > 0; k++) { await sleep(150); secsAfter = (await call(A.d, 'stats.get', 'all')).seconds; }
+  assert.equal(secsAfter, 0, 'statistics reset');
+  await A.d.executeScript('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))');
+  step('languages');
+  const langs = await A.d.executeScript(`return ['pl', 'cs', 'sk', 'cy'].map((l) => { setLang(l); applyStatic(); return t('nav.home') + '/' + t('info.epsCount', { n: 3 }); })
+    .concat((setLang('en'), applyStatic(), []))`);
+  assert.deepEqual(langs, ['Polecane/3 odcinki', 'Doporučení/3 epizody', 'Odporúčania/3 epizódy', 'Argymhellion/3 pennod']);
 
   /* 6. folder sync: A quits (writes its sync file), B starts with the same folder */
   step('sync: device A writes');

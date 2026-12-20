@@ -100,15 +100,15 @@ function mediaverse_podcasts_sync_load() {
 }
 
 /**
- * Translations: the languages of the app - German, English, Danish, French, Irish, Italian, Dutch, Norwegian, Portuguese, Swedish and
- * Spanish. The file is chosen by the language of the locale, so regional variants (de_AT, de_CH, de_DE_formal, pt_BR, nn_NO, ...) get it too.
+ * Translations: the languages of the app - German, English, Czech, Welsh, Danish, French, Irish, Italian, Dutch, Norwegian, Polish,
+ * Portuguese, Slovak, Swedish and Spanish. The file is chosen by the language of the locale, so regional variants (de_AT, de_CH, de_DE_formal, pt_BR, nn_NO, ...) get it too.
  */
 function mediaverse_podcasts_sync_load_translations() {
 	$locale = function_exists( 'determine_locale' ) ? determine_locale() : get_locale();
 	$lang   = strtolower( substr( $locale, 0, 2 ) );
 	$files  = array(
-		'de' => 'de_DE', 'da' => 'da_DK', 'fr' => 'fr_FR', 'ga' => 'ga_IE', 'it' => 'it_IT', 'nl' => 'nl_NL',
-		'nb' => 'nb_NO', 'nn' => 'nb_NO', 'no' => 'nb_NO', 'pt' => 'pt_PT', 'sv' => 'sv_SE', 'es' => 'es_ES',
+		'de' => 'de_DE', 'cs' => 'cs_CZ', 'cy' => 'cy', 'da' => 'da_DK', 'fr' => 'fr_FR', 'ga' => 'ga_IE', 'it' => 'it_IT', 'nl' => 'nl_NL',
+		'nb' => 'nb_NO', 'nn' => 'nb_NO', 'no' => 'nb_NO', 'pl' => 'pl_PL', 'pt' => 'pt_PT', 'sk' => 'sk_SK', 'sv' => 'sv_SE', 'es' => 'es_ES',
 	);
 	if ( isset( $files[ $lang ] ) ) {
 		load_textdomain( 'mediaverse-podcasts-sync', MEDIAVERSE_PODCASTS_SYNC_DIR . 'languages/mediaverse-podcasts-sync-' . $files[ $lang ] . '.mo' );

@@ -1,0 +1,241 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: AUTEVICO Mediaverse Podcasts Sync 1.0.1\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: cy\n"
+"Plural-Forms: nplurals=4; plural=(n==1) ? 0 : (n==2) ? 1 : (n != 8 && n != 11) ? 2 : 3;\n"
+"X-Domain: mediaverse-podcasts-sync\n"
+
+msgid "Synchronisation"
+msgstr "Cysoni"
+
+msgid "Settings"
+msgstr "Gosodiadau"
+
+msgid "The password must have at least 8 characters."
+msgstr "Rhaid i’r cyfrinair fod ag o leiaf 8 nod."
+
+msgid "The two passwords are not the same."
+msgstr "Nid yw’r ddau gyfrinair yr un fath."
+
+msgid "Deriving the keys …"
+msgstr "Yn cyfrifo’r allweddi …"
+
+msgid "This browser cannot derive the keys here. The page must be opened over HTTPS."
+msgstr "Nid yw’r porwr hwn yn gallu cyfrifo’r allweddi yma. Rhaid agor y dudalen dros HTTPS."
+
+msgid "All devices will have to enter the new password. Continue?"
+msgstr "Bydd rhaid i bob dyfais roi’r cyfrinair newydd. Parhau?"
+
+msgid "Copied"
+msgstr "Wedi’i gopïo"
+
+msgid "You may not use the synchronisation."
+msgstr "Does gennych chi ddim caniatâd i ddefnyddio’r cysoni."
+
+msgid "You may not do this."
+msgstr "Does gennych chi ddim caniatâd i wneud hyn."
+
+msgid "The sync password is set. You can now register your devices."
+msgstr "Mae’r cyfrinair cysoni wedi’i osod. Gallwch nawr gofrestru eich dyfeisiau."
+
+msgid "The sync password was changed. Every device asks for the new password; the data stored so far was deleted and is sent again by the devices."
+msgstr "Cafodd y cyfrinair cysoni ei newid. Mae pob dyfais yn gofyn am y cyfrinair newydd; cafodd y data a storiwyd hyd yma ei ddileu ac mae’r dyfeisiau’n ei anfon eto."
+
+msgid "The device is registered and synchronises from now on."
+msgstr "Mae’r ddyfais wedi’i chofrestru ac yn cysoni o hyn ymlaen."
+
+msgid "The device was removed. It no longer synchronises; to synchronise it again, register it anew."
+msgstr "Cafodd y ddyfais ei thynnu. Nid yw’n cysoni mwyach; i’w chysoni eto, cofrestrwch hi o’r newydd."
+
+msgid "Your synchronisation was deleted: devices, data and password."
+msgstr "Cafodd eich cysoni ei ddileu: dyfeisiau, data a chyfrinair."
+
+msgid "Settings saved."
+msgstr "Gosodiadau wedi’u cadw."
+
+msgid "The synchronisation of the user was deleted."
+msgstr "Cafodd cysoni’r defnyddiwr ei ddileu."
+
+msgid "This code is not valid. Check it, or create a new one in the app (a code is valid for 15 minutes)."
+msgstr "Nid yw’r cod hwn yn ddilys. Gwiriwch ef, neu crëwch un newydd yn yr ap (mae cod yn ddilys am 15 munud)."
+
+msgid "Too many wrong attempts. Please wait 15 minutes."
+msgstr "Gormod o ymdrechion anghywir. Arhoswch 15 munud."
+
+msgid "The password could not be processed. JavaScript must be on and the page must be opened over HTTPS."
+msgstr "Nid oedd modd prosesu’r cyfrinair. Rhaid i JavaScript fod ymlaen a rhaid agor y dudalen dros HTTPS."
+
+msgid "The address part may only contain lower case letters, digits and hyphens (3 to 40 characters). The other settings were saved."
+msgstr "Dim ond llythrennau bach, digidau a chysylltnodau (3 i 40 nod) all fod yn rhan y cyfeiriad. Cafodd y gosodiadau eraill eu cadw."
+
+msgid "AUTEVICO Mediaverse Podcasts Sync keeps your podcast app the same on all your devices: subscriptions, playback positions, played and saved episodes, \"Up next\" and playlists. The data is encrypted on your devices with your sync password - this website cannot read it."
+msgstr "Mae AUTEVICO Mediaverse Podcasts Sync yn cadw eich ap podlediadau yr un fath ar eich holl ddyfeisiau: tanysgrifiadau, safleoedd chwarae, penodau sydd wedi’u chwarae a’u cadw, “Nesaf” a rhestrau chwarae. Mae’r data’n cael ei amgryptio ar eich dyfeisiau gyda’ch cyfrinair cysoni – nid yw’r wefan hon yn gallu ei ddarllen."
+
+msgid "Your account may not use the synchronisation. You can change this below under \"Who may synchronise\"."
+msgstr "Does gan eich cyfrif ddim caniatâd i ddefnyddio’r cysoni. Gallwch newid hyn isod o dan “Pwy all gysoni”."
+
+msgid "Your synchronisation"
+msgstr "Eich cysoni"
+
+msgid "Sync address"
+msgstr "Cyfeiriad cysoni"
+
+msgid "Copy"
+msgstr "Copïo"
+
+msgid "Enter this address, your user name and your sync password in the app (Settings → Sync → WordPress)."
+msgstr "Rhowch y cyfeiriad hwn, eich enw defnyddiwr a’ch cyfrinair cysoni yn yr ap (Gosodiadau → Cysoni → WordPress)."
+
+msgid "User name"
+msgstr "Enw defnyddiwr"
+
+msgid "Change sync password"
+msgstr "Newid y cyfrinair cysoni"
+
+msgid "Set sync password"
+msgstr "Gosod cyfrinair cysoni"
+
+msgid "Use a password of its own for the synchronisation, not your WordPress password. It encrypts your data: without it, nobody can read the data - not even this website. If you forget it, set a new one; your devices then send their data again."
+msgstr "Defnyddiwch gyfrinair ar wahân ar gyfer y cysoni, nid eich cyfrinair WordPress. Mae’n amgryptio eich data: hebddo, does neb yn gallu darllen y data – nid hyd yn oed y wefan hon. Os byddwch chi’n ei anghofio, gosodwch un newydd; bydd eich dyfeisiau wedyn yn anfon eu data eto."
+
+msgid "Password"
+msgstr "Cyfrinair"
+
+msgid "Repeat password"
+msgstr "Ailadrodd y cyfrinair"
+
+msgid "Change password"
+msgstr "Newid y cyfrinair"
+
+msgid "Set password"
+msgstr "Gosod cyfrinair"
+
+msgid "Register a device"
+msgstr "Cofrestru dyfais"
+
+msgid "After you entered the address, user name and password in the app, it shows a registration code. Enter it here - only then does the device synchronise."
+msgstr "Ar ôl i chi roi’r cyfeiriad, yr enw defnyddiwr a’r cyfrinair yn yr ap, mae’n dangos cod cofrestru. Rhowch ef yma – dim ond wedyn y bydd y ddyfais yn cysoni."
+
+msgid "Register"
+msgstr "Cofrestru"
+
+msgid "Registered devices"
+msgstr "Dyfeisiau cofrestredig"
+
+msgid "Delete synchronisation"
+msgstr "Dileu’r cysoni"
+
+msgid "Deletes all devices, the stored data and the sync password. The data on your devices stays."
+msgstr "Yn dileu pob dyfais, y data a storiwyd a’r cyfrinair cysoni. Mae’r data ar eich dyfeisiau’n aros."
+
+msgid "Really delete the synchronisation?"
+msgstr "Dileu’r cysoni go iawn?"
+
+msgid "Delete everything"
+msgstr "Dileu’r cyfan"
+
+msgid "No device is registered yet."
+msgstr "Does dim dyfais wedi’i chofrestru eto."
+
+msgid "Device"
+msgstr "Dyfais"
+
+msgid "System"
+msgstr "System"
+
+msgid "State"
+msgstr "Cyflwr"
+
+msgid "Registered"
+msgstr "Cofrestrwyd"
+
+msgid "Last synchronisation"
+msgstr "Cysoni diwethaf"
+
+msgid "Data"
+msgstr "Data"
+
+msgid "Waiting for the registration code"
+msgstr "Yn aros am y cod cofrestru"
+
+msgid "Waiting for the new password"
+msgstr "Yn aros am y cyfrinair newydd"
+
+msgid "Active"
+msgstr "Gweithredol"
+
+msgid "Remove this device? It will no longer synchronise until it is registered again."
+msgstr "Tynnu’r ddyfais hon? Ni fydd yn cysoni nes iddi gael ei chofrestru eto."
+
+msgid "Remove"
+msgstr "Tynnu"
+
+msgid "Address"
+msgstr "Cyfeiriad"
+
+msgid "Address the apps use. If you change it, every device has to be set up with the new address."
+msgstr "Y cyfeiriad y mae’r apiau’n ei ddefnyddio. Os byddwch chi’n ei newid, rhaid gosod pob dyfais gyda’r cyfeiriad newydd."
+
+msgid "Interval"
+msgstr "Cyfwng"
+
+msgid "How often each device looks for changes of the other devices and sends its own. A longer interval lowers the load of the server; changes then take longer to arrive."
+msgstr "Pa mor aml mae pob dyfais yn chwilio am newidiadau’r dyfeisiau eraill ac yn anfon ei rhai ei hun. Mae cyfwng hirach yn lleihau llwyth y gweinydd; mae newidiadau wedyn yn cymryd mwy o amser i gyrraedd."
+
+msgid "Largest data per device"
+msgstr "Y data mwyaf fesul dyfais"
+
+msgid "The data of one device is usually far below 1 MB, even with many podcasts."
+msgstr "Mae data un ddyfais fel arfer ymhell o dan 1 MB, hyd yn oed gyda llawer o bodlediadau."
+
+msgid "Who may synchronise"
+msgstr "Pwy all gysoni"
+
+msgid "Roles"
+msgstr "Rolau"
+
+msgid "Users with one of these roles:"
+msgstr "Defnyddwyr ag un o’r rolau hyn:"
+
+msgid "and in addition these users:"
+msgstr "a’r defnyddwyr hyn hefyd:"
+
+msgid "Hold Ctrl (Cmd on a Mac) to choose several users. Users who may no longer synchronise keep their data until you delete it below; their devices stop synchronising."
+msgstr "Daliwch Ctrl (Cmd ar Mac) i ddewis sawl defnyddiwr. Mae defnyddwyr nad ydynt yn cael cysoni mwyach yn cadw eu data nes i chi ei ddileu isod; mae eu dyfeisiau’n rhoi’r gorau i gysoni."
+
+msgid "Users who synchronise"
+msgstr "Defnyddwyr sy’n cysoni"
+
+msgid "Nobody uses the synchronisation yet."
+msgstr "Does neb yn defnyddio’r cysoni eto."
+
+msgid "User"
+msgstr "Defnyddiwr"
+
+msgid "Devices"
+msgstr "Dyfeisiau"
+
+msgid "Allowed"
+msgstr "Caniateir"
+
+msgid "Yes"
+msgstr "Ie"
+
+msgid "No"
+msgstr "Na"
+
+msgid "Delete the synchronisation of this user (devices, data and password)?"
+msgstr "Dileu cysoni’r defnyddiwr hwn (dyfeisiau, data a chyfrinair)?"
+
+msgid "Delete"
+msgstr "Dileu"
+
+msgid "every minute"
+msgid_plural "every %d minutes"
+msgstr[0] "bob munud"
+msgstr[1] "bob %d funud"
+msgstr[2] "bob %d munud"
+msgstr[3] "bob %d munud"

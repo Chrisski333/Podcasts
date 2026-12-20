@@ -3,7 +3,7 @@
 //   Helpers · Language · Virtual list · State · Navigation · Episode row · Menus · Show filter · Views · Player · Queue ·
 //   Events from the core · Sidebar buttons · OPML import/export · Search · Add a feed · Podcast information · Statistics · Settings · Initialisation
 // There is no framework: the UI is built from DOM elements with the small function h(). All data comes via
-// window.podcasts (bridge.js) from the program core (Rust, src-tauri/src). Texts are not in the code but in the translation files i18n-a.js / i18n-b.js and
+// window.podcasts (bridge.js) from the program core (Rust, src-tauri/src). Texts are not in the code but in the translation files i18n-a.js / i18n-b.js / i18n-c.js and
 // are retrieved with t('key').
 'use strict';
 const routeName = () => { try { return state.route.name; } catch { return 'start'; } };
@@ -64,6 +64,8 @@ const ICONS = {
   shrink: `<path ${S} d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/>`,
   full: `<path ${S} d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>`,
   close: `<path ${S} d="M6 6l12 12M18 6L6 18"/>`,
+  // eye crossed out ('Don't show again')
+  hide: `<path ${S} d="M3 12s3.5-6.5 9-6.5 9 6.5 9 6.5-3.5 6.5-9 6.5S3 12 3 12z"/><circle ${S} cx="12" cy="12" r="2.8"/><path ${S} d="M4 4l16 16"/>`,
   chapters: `<path ${S} d="M9 6h11M9 12h11M9 18h11"/><circle fill="currentColor" cx="4.5" cy="6" r="1.5"/><circle fill="currentColor" cx="4.5" cy="12" r="1.5"/><circle fill="currentColor" cx="4.5" cy="18" r="1.5"/>`,
   transcript: `<path ${S} d="M5 4h14a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-8l-4 3.5V17H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path ${S} d="M8 8.5h8M8 12.5h5"/>`,
   nowplaying: `<path ${S} d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/>`,
@@ -108,10 +110,10 @@ function cover(url, extra) {
 }
 
 /* ================= Language ================= */
-// Multilingual UI: window.I18N (from i18n-a.js/i18n-b.js) holds one dictionary { key: text } per language
+// Multilingual UI: window.I18N (from i18n-a.js/i18n-b.js/i18n-c.js) holds one dictionary { key: text } per language
 const I18N = window.I18N;
 // Order of the languages in the selection; at the same time the list of supported languages
-const LANG_ORDER = ['de', 'en', 'da', 'fr', 'ga', 'it', 'nl', 'no', 'pt', 'sv', 'es'];
+const LANG_ORDER = ['de', 'en', 'cs', 'cy', 'da', 'fr', 'ga', 'it', 'nl', 'no', 'pl', 'pt', 'sk', 'sv', 'es'];
 // LANG = active language, LOC = matching locale code for Intl formatting (Norwegian: 'nb'),
 // dateFmt/rtf/numFmt = formatters for dates, 'today/yesterday' and numbers in this language
 // plural = Intl.PluralRules of the language (decides between the singular and plural form of a text, see t())
@@ -948,9 +950,9 @@ const DISC_GENRES = [1301, 1321, 1303, 1304, 1483, 1511, 1487, 1512, 1305, 1502,
 // [id, translated name] pairs for a list of genre ids, sorted by name
 const genreOpts = (ids) => ids.map((g) => [g, t('genre.' + g)]).sort((x, y) => x[1].localeCompare(y[1], LOC));
 // Countries offered for charts and search (stores of the Apple directory); the system country is added if it is not in the list
-const DISC_COUNTRIES = ['de', 'at', 'ch', 'us', 'gb', 'ie', 'ca', 'au', 'nz', 'fr', 'be', 'lu', 'it', 'es', 'pt', 'nl', 'dk', 'se', 'no', 'fi', 'pl', 'cz', 'hu', 'gr', 'tr', 'ro', 'jp', 'kr', 'br', 'mx', 'ar', 'cl', 'co', 'in', 'za', 'il', 'sg', 'ae', 'ph', 'id'];
+const DISC_COUNTRIES = ['de', 'at', 'ch', 'us', 'gb', 'ie', 'ca', 'au', 'nz', 'fr', 'be', 'lu', 'it', 'es', 'pt', 'nl', 'dk', 'se', 'no', 'fi', 'pl', 'cz', 'sk', 'hu', 'gr', 'tr', 'ro', 'jp', 'kr', 'br', 'mx', 'ar', 'cl', 'co', 'in', 'za', 'il', 'sg', 'ae', 'ph', 'id'];
 // Languages of the filter of the charts of all countries (the languages of the countries above)
-const DISC_LANGS = ['de', 'en', 'fr', 'it', 'es', 'pt', 'nl', 'da', 'sv', 'no', 'fi', 'pl', 'cs', 'hu', 'el', 'tr', 'ro', 'ja', 'ko', 'he', 'ar', 'id'];
+const DISC_LANGS = ['de', 'en', 'fr', 'it', 'es', 'pt', 'nl', 'da', 'sv', 'no', 'fi', 'pl', 'cs', 'sk', 'hu', 'el', 'tr', 'ro', 'ja', 'ko', 'he', 'ar', 'id'];
 // Name of a country in the UI language (e.g. 'de' -> 'Germany')
 function regionName(c) { try { return new Intl.DisplayNames([LOC], { type: 'region' }).of(c.toUpperCase()) || c; } catch { return c; } }
 // Sort orders of the Discover results ('released' = date of the newest episode, 'rank' = position in the chart / search result)
@@ -1080,11 +1082,13 @@ function podCard(r) {
   return card;
 }
 // Card of an episode: cover (click plays, a started episode shows its progress), title (click opens the details), podcast and length;
-// right click opens the episode menu
-function homeCard(e) {
+// right click opens the episode menu. key = the section of the card: in 'Continue listening' the menu also offers 'Don't show again' (the
+// episode stays hidden there until it is heard again and again not finished, see home.rs)
+function homeCard(e, key) {
+  const extra = key === 'continue' ? [{ label: t('home.hideCont'), icon: 'hide', run: () => api.home.hideCont(e.id) }] : undefined;
   const started = e.position > 5 && e.duration && !e.played;
   const len = e.duration ? (started ? t('ep.left', { t: fmtMin(Math.max(0, e.duration - e.position)) }) : fmtMin(e.duration)) : '';
-  return h('div', { class: 'card', 'data-ep': e.id, oncontextmenu: (ev) => { ev.preventDefault(); epMenu(e, ev.clientX, ev.clientY); } },
+  return h('div', { class: 'card', 'data-ep': e.id, oncontextmenu: (ev) => { ev.preventDefault(); epMenu(e, ev.clientX, ev.clientY, extra); } },
     h('div', { class: 'cwrap', title: t('ep.play'), onclick: () => playEpisode(e.id) }, cover(e.image_url || e.show_image), h('div', { class: 'pl', html: icon('play', 34) }),
       started ? h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, (e.position / e.duration) * 100)}%` })) : null),
     h('div', { class: 't', title: e.title, onclick: () => openEpisode(e.id) }, e.title),
@@ -1094,7 +1098,7 @@ function homeCard(e) {
 // The arrows scroll by the visible width; they are disabled at the start/end of the row and hidden if everything fits.
 function homeRow(sec) {
   const def = HOME_SECS[sec.key] || { title: () => sec.key };
-  const row = h('div', { class: 'hscroll' }, sec.items.map(def.podcasts ? podCard : homeCard));
+  const row = h('div', { class: 'hscroll' }, sec.items.map((x) => (def.podcasts ? podCard(x) : homeCard(x, sec.key))));
   const prev = h('button', { class: 'icon-btn', title: t('home.prev'), html: icon('chevron', 16), onclick: () => row.scrollBy({ left: -row.clientWidth * 0.9, behavior: 'smooth' }) });
   const next = h('button', { class: 'icon-btn flip', title: t('home.next'), html: icon('chevron', 16), onclick: () => row.scrollBy({ left: row.clientWidth * 0.9, behavior: 'smooth' }) });
   const arrows = h('div', { class: 'arrows' }, prev, next);
@@ -2958,6 +2962,12 @@ async function openSettings() {
       row(t('set.skipFwd'), sel(SET.skipFwd, SKIP_OPTS.map((n) => [n, t('set.sec', { n })]), async (v) => { await saveSetting({ skipFwd: +v }); updateSkipUI(); })),
       outputRow(row),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.stats !== false ? { checked: '' } : {}), onchange: async (ev) => { await saveSetting({ stats: ev.target.checked }); applyStatsUI(); } }), t('set.stats')),
+      // Reset the statistics (after a confirmation): the listening log is deleted, statistics and review of the year start from zero
+      h('div', { class: 'set-act' }, h('button', { class: 'btn sec', onclick: async () => {
+        if (!(await askConfirm(t('set.statsResetTitle'), t('set.statsResetText'), t('set.statsReset')))) return;
+        try { await api.stats.reset(); toast(t('set.statsResetDone')); } catch (err) { toast(errText(err)); }
+        loadReview();
+      } }, t('set.statsReset'))),
       updateSection()),
     // Tab 'Sync': synchronisation across devices (folder) and with podcast apps (gpodder)
     panel('sync', await syncSection(), await wordpressSection(), await gpodderSection()),

@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 /// Supported UI languages (codes as in ui/i18n-*.js)
-pub const LANGS: [&str; 11] = ["de", "en", "da", "fr", "ga", "it", "nl", "no", "pt", "sv", "es"];
+pub const LANGS: [&str; 15] = ["de", "en", "cs", "cy", "da", "fr", "ga", "it", "nl", "no", "pl", "pt", "sk", "sv", "es"];
 /// Selectable color schemes (the actual colors are in ui/styles.css); 'petrol' = the colors of the app icon
 pub const ACCENTS: [&str; 8] = ["petrol", "red", "orange", "green", "blue", "purple", "pink", "gray"];
 /// Update intervals: name -> milliseconds ('never' = 0 = no automatic update)

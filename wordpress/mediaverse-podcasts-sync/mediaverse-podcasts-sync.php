@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       AUTEVICO Mediaverse Podcasts Sync
  * Description:       Synchronises podcast subscriptions, playback positions, saved episodes, "Up next" and playlists between the devices of each user (AUTEVICO Mediaverse Podcasts). End-to-end encrypted: WordPress only stores data it cannot read.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Plugin URI:        https://github.com/Chrisski333/Podcasts
  * Requires at least: 5.6
  * Requires PHP:      7.4
@@ -26,7 +26,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'MEDIAVERSE_PODCASTS_SYNC_VERSION', '1.0.0' );
+define( 'MEDIAVERSE_PODCASTS_SYNC_VERSION', '1.0.1' );
 define( 'MEDIAVERSE_PODCASTS_SYNC_FILE', __FILE__ );
 define( 'MEDIAVERSE_PODCASTS_SYNC_DIR', plugin_dir_path( __FILE__ ) );
 

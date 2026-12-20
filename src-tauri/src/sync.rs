@@ -28,7 +28,7 @@
 //!
 //! File format (JSON, gzip): { format: 1, app, version, device: { id, name, platform }, written,
 //!   shows: [[feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts]],
-//!   eps:   [[show index, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts]],
+//!   eps:   [[show index, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide]],
 //!   queue: { ts, items: [[show index, guid]] },
 //!   playlists: [[uid, name, ts, [[show index, guid]]]], plGone: [[uid, ts]],
 //!   settings: { values: { key: value }, ts: { key: ms } } (only if the device synchronises its settings) }
@@ -639,7 +639,7 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
         c,
         "SELECT id, feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts FROM shows
          WHERE sub_ts > 0 OR auto_ts > 0 OR notify_ts > 0
-           OR id IN (SELECT show_id FROM episodes WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0)
+           OR id IN (SELECT show_id FROM episodes WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0)
            OR id IN (SELECT e.show_id FROM queue q JOIN episodes e ON e.id = q.episode_id)
            OR id IN (SELECT e.show_id FROM playlist_items i JOIN episodes e ON e.id = i.episode_id) ORDER BY id",
         [],
@@ -648,13 +648,14 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
     let ix = |r: &Value| idx.get(&i(r, "show_id")).copied();
     let eps: Vec<Value> = rows(
         c,
-        "SELECT show_id, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts FROM episodes WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0",
+        "SELECT show_id, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide FROM episodes
+         WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0",
         [],
     )?
     .iter()
     .filter_map(|e| {
         Some(json!([ix(e)?, s(e, "guid"), e["position"].as_f64().unwrap_or(0.0).round() as i64, i(e, "pos_ts"), i(e, "last_played"), i(e, "played"),
-            i(e, "played_ts"), i(e, "saved"), i(e, "saved_at"), i(e, "saved_ts")]))
+            i(e, "played_ts"), i(e, "saved"), i(e, "saved_at"), i(e, "saved_ts"), i(e, "cont_hide")]))
     })
     .collect();
     let items: Vec<Value> =
@@ -775,10 +776,12 @@ const SET_POS: &str = "UPDATE episodes SET position=?, pos_ts=?, last_played=MAX
 const SET_PLAYED: &str =
     "UPDATE episodes SET played=?, played_ts=?, last_played=CASE WHEN ? > 0 THEN MAX(COALESCE(last_played, 0), ?) ELSE last_played END WHERE id=? AND played_ts < ?";
 const SET_SAVED: &str = "UPDATE episodes SET saved=?, saved_at=?, saved_ts=? WHERE id=? AND saved_ts < ?";
+// ('Don't show again' in 'Continue listening': the later time wins)
+const SET_CONT_HIDE: &str = "UPDATE episodes SET cont_hide=? WHERE id=? AND cont_hide < ?";
 
-/// Local episode (id, position, pos_ts, played, played_ts, saved, saved_ts) of a show by guid
+/// Local episode (id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide) of a show by guid
 fn get_ep(c: &Connection, show: i64, guid: &str) -> Result<Option<Value>> {
-    crate::db::row(c, "SELECT id, position, pos_ts, played, played_ts, saved, saved_ts FROM episodes WHERE show_id=? AND guid=?", params![show, guid])
+    crate::db::row(c, "SELECT id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide FROM episodes WHERE show_id=? AND guid=?", params![show, guid])
 }
 
 /// Takes over the newer values of all files. So that the program never waits long for the database, the comparison of the episodes happens
@@ -800,7 +803,7 @@ async fn merge(core: &Arc<Core>, docs: Arc<Vec<Value>>, aliases: Arc<HashMap<Str
                 for e in doc["eps"].as_array().into_iter().flatten() {
                     let Some(Some(sid)) = doc_ids[di].get(n(&e[0]) as usize) else { continue };
                     let Some(l) = get_ep(c, *sid, &guid_of(&e[1]))? else {
-                        if n(&e[3]).max(n(&e[6])).max(n(&e[9])) > 0 {
+                        if n(&e[3]).max(n(&e[6])).max(n(&e[9])).max(n(&e[10])) > 0 {
                             missing.insert(*sid);
                         }
                         continue;
@@ -824,6 +827,10 @@ async fn merge(core: &Arc<Core>, docs: Arc<Vec<Value>>, aliases: Arc<HashMap<Str
                         let sv = (n(&e[7]) != 0) as i64;
                         let at = if sv == 1 { V::Integer(if n(&e[8]) > 0 { n(&e[8]) } else { now_ms() }) } else { V::Null };
                         ops.push((SET_SAVED, vec![V::Integer(sv), at, V::Integer(n(&e[9])), V::Integer(id), V::Integer(n(&e[9]))], id, false));
+                    }
+                    // (files of version 3.0.0 have no element 10: n() of a missing value is 0)
+                    if n(&e[10]) > i(&l, "cont_hide") {
+                        ops.push((SET_CONT_HIDE, vec![V::Integer(n(&e[10])), V::Integer(id), V::Integer(n(&e[10]))], id, false));
                     }
                 }
             }

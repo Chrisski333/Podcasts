@@ -107,7 +107,8 @@ pub fn build(c: &Connection, opts: &Value) -> Result<Vec<Value>> {
     };
     let mut x = Ctx { c, sw, sp, used: HashSet::new(), sections: vec![] };
 
-    let l = x.eps("WHERE e.position > 5 AND e.played = 0{sw} ORDER BY e.last_played DESC LIMIT 50", vec![])?;
+    // (without the episodes hidden with 'Don't show again' - until they are heard again: last_played is then newer than cont_hide)
+    let l = x.eps("WHERE e.position > 5 AND e.played = 0 AND COALESCE(e.last_played, 0) > e.cont_hide{sw} ORDER BY e.last_played DESC LIMIT 50", vec![])?;
     let t = x.take(l, 0);
     x.add("continue", t, None);
     let l = x.eps("JOIN queue qu ON qu.episode_id = e.id WHERE 1{sw} ORDER BY qu.ord LIMIT 40", vec![])?;
@@ -277,4 +278,42 @@ pub fn build(c: &Connection, opts: &Value) -> Result<Vec<Value>> {
         x.add("newSubs", t, None);
     }
     Ok(x.sections)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::exec;
+
+    /// 'Don't show again' in 'Continue listening': hidden until the episode is heard again; an old database gets the column (migration)
+    #[test]
+    fn continue_hide() {
+        let dir = std::env::temp_dir().join(format!("podcasts-home-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("h.db");
+        // a database of version 3.0.0: the current schema without the column cont_hide (and its trigger)
+        {
+            drop(crate::db::Db::open(&file).unwrap());
+            let c = Connection::open(&file).unwrap();
+            c.execute_batch("DROP TRIGGER sync_episodes_cont_hide; ALTER TABLE episodes DROP COLUMN cont_hide;").unwrap();
+        }
+        let db = crate::db::Db::open(&file).unwrap();
+        let cont = |db: &crate::db::Db| -> Vec<i64> {
+            db.r(|c| build(c, &json!({}))).unwrap().iter().filter(|s| s["key"] == "continue").flat_map(|s| s["items"].as_array().unwrap().iter().map(|e| e["id"].as_i64().unwrap()).collect::<Vec<_>>()).collect()
+        };
+        db.w(|c| {
+            exec(c, "INSERT INTO shows(id, feed_url, title, subscribed, added_at) VALUES(1, 'https://x.org/feed', 'X', 1, 1)", [])?;
+            exec(c, "INSERT INTO episodes(id, show_id, guid, title, audio_url, pub_date, duration, position, last_played) VALUES(7, 1, 'g', 't', 'https://x.org/a.mp3', 1, 1800, 120, 1000)", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(cont(&db), vec![7]);
+        db.w(|c| exec(c, "UPDATE episodes SET cont_hide = MAX(COALESCE(last_played, 0), 1) WHERE id=7", [])).unwrap();
+        assert!(cont(&db).is_empty(), "hidden");
+        // heard again (and again not finished): back in the section
+        db.w(|c| exec(c, "UPDATE episodes SET position=300, last_played=2000 WHERE id=7", [])).unwrap();
+        assert_eq!(cont(&db), vec![7]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

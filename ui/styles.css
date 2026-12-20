@@ -15,9 +15,9 @@
   /* Background of the top bar of the main area while scrolled: translucent, the content below stays visible blurred */
   --bar: rgba(255,255,255,.72);
   --radius: 8px; --radius-in: 6px;
-  /* App logo (the P with the broadcast tower and its sound waves of the app icon ui/icon.svg, without background and frame) as a mask for the
-     cover placeholder */
-  --logo: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='1496%202503%207001%205001'%20fill-rule='evenodd'%3E%3Cpath%20d='M7058.7%202503.8c793.91,0%201437.5,643.59%201437.5,1437.5%200,793.91%20-643.59,1437.5%20-1437.5,1437.5l-937.5%200%200%202125%20-750%200%200%20-2125%200%20-750%200%20-1375%200%20-750%20750%200%20937.5%200zm0%202125c379.7,0%20687.5,-307.81%20687.5,-687.5%200,-379.69%20-307.8,-687.5%20-687.5,-687.5l-937.5%200%200%201375%20937.5%200z'/%3E%3Cpath%20d='M3058.7%202503.8c862.95,0%201562.5,699.56%201562.5,1562.5%200,661.36%20-410.91,1226.74%20-991.35,1454.8l-118.01%20-236.02c494.53,-183.94%20846.86,-660.19%20846.86,-1218.78%200,-717.97%20-582.030,-1300%20-1300,-1300%20-717.97,0%20-1300,582.03%20-1300,1300%200,558.59%20352.33,1034.84%20846.86,1218.78l-118.01%20236.02c-580.44,-228.06%20-991.35,-793.44%20-991.35,-1454.8%200,-862.94%20699.55,-1562.5%201562.5,-1562.5z'/%3E%3Cpath%20d='M3058.7%203078.8c545.38,0%20987.5,442.12%20987.5,987.5%200,436.24%20-282.9,806.37%20-675.23,937.05l-141.88%20-283.76c290.29,-75.51%20504.61,-339.36%20504.61,-653.29%200,-372.79%20-302.21,-675%20-675,-675%20-372.79,0%20-675,302.21%20-675,675%200,313.93%20214.32,577.78%20504.61,653.29l-141.88%20283.76c-392.33,-130.68%20-675.23,-500.81%20-675.23,-937.05%200,-545.38%20442.12,-987.5%20987.5,-987.5z'/%3E%3Ccircle%20cx='3058.7'%20cy='4066.3'%20r='312.5'/%3E%3Cpolygon%20points='3058.7,4378.81%203839.95,5941.3%204621.2,7503.81%204308.7,7503.81%203683.7,6253.8%203058.7,5003.81%202433.7,6253.8%201808.7,7503.81%201496.2,7503.81%202277.45,5941.3'/%3E%3Cpolygon%20points='3058.7,5628.81%203527.45,6566.3%203996.2,7503.81%203058.7,7503.81%202121.2,7503.81%202589.95,6566.3'/%3E%3C/svg%3E");
+  /* White parts of the cover placeholder as a mask: the square frame and the logo of the app icon (the P with the broadcast tower and its
+     sound waves). Generated from ui/icon.svg by tools/make-icons.mjs (npm run icons) - do not edit by hand */
+  --logo: url("data:image/svg+xml,%3Csvg%20xmlns='http%3A//www.w3.org/2000/svg'%20viewBox='-1.47%201.47%2015000%2015000'%20fill-rule='evenodd'%3E%3Cpath%20d='M1998.53%202001.46h11000v11000h-11000zm500%20500.01h10000v10000h-10000z'/%3E%3Cg%20transform='translate(2500%202500)'%3E%3Cpath%20d='M7546.2%202503.8c800.81,0%201450,649.19%201450,1450%200,800.81%20-649.19,1450%20-1450,1450l-0.8%20-0.01%20-1249.2%200%200%202100.01%20-800%200%200%20-2100.01%200%20-800%200%20-1300%200%20-799.99%200%20-0.01%202050%200%200%200.01zm-0.8%202099.99l0.8%200%200%200.01c358.98,0%20650,-291.01%20650,-650%200,-358.99%20-291.02,-650%20-650,-650l-1250%200%200%201299.99%201249.2%200z'/%3E%20%3Cpath%20d='M2746.2%202503.8c966.5,0%201750,783.51%201750,1750%200,932.92%20-730.04,1695.25%20-1650,1747.09l0%20-250.48c781.79,-51.48%201400,-701.79%201400,-1496.61%200,-828.43%20-671.57,-1500%20-1500,-1500%20-828.43,0%20-1500,671.57%20-1500,1500%200,794.82%20618.21,1445.13%201400,1496.61l0%20250.48c-919.96,-51.84%20-1650,-814.17%20-1650,-1747.09%200,-966.49%20783.5,-1750%201750,-1750z'/%3E%20%3Cpath%20d='M2746.2%203003.8c690.35,0%201250,559.65%201250,1250%200,656.68%20-506.42,1195.06%20-1150,1246.02l0%20-250.98c505.32,-50.18%20900,-476.51%20900,-995.04%200,-552.28%20-447.72,-1000%20-1000,-1000%20-552.28,0%20-1000,447.72%20-1000,1000%200,518.53%20394.68,944.86%20900,995.04l0%20250.98c-643.58,-50.96%20-1150,-589.34%20-1150,-1246.02%200,-690.35%20559.65,-1250%201250,-1250z'/%3E%20%3Cpath%20d='M2746.2%203503.8c414.22,0%20750,335.79%20750,750%200,380.3%20-283.07,694.44%20-650,743.34l0%20-253.35c228.22,-46.33%20400,-248.1%20400,-489.99%200,-276.14%20-223.86,-500%20-500,-500%20-276.15,0%20-500,223.86%20-500,500%200,241.89%20171.77,443.66%20400,489.99l0%20253.35c-366.93,-48.9%20-650,-363.04%20-650,-743.34%200,-414.21%20335.78,-750%20750,-750z'/%3E%20%3Cpolygon%20points='2746.2,6103.81%203621.2,6803.8%204496.2,7503.81%204246.2,7503.81%203496.2,6903.82%202746.2,6303.81%201996.2,6903.82%201246.2,7503.81%20996.2,7503.81%201871.2,6803.8'/%3E%20%3Cpolygon%20points='2746.2,6503.81%203371.2,7003.81%203996.2,7503.81%202746.2,7503.81%201496.2,7503.81%202121.2,7003.81'/%3E%20%3Cpath%20d='M2746.2%204003.8c138.07,0%20250,111.93%20250,250l0%202050%20-0.01%200%20-149.99%20-119.99%200%20-1700.83%200%20-229.18c0,-55.23%20-44.78,-100%20-100,-100%20-55.22,0%20-100,44.77%20-100,100l0%20229.18%200%201700.83%20-149.99%20119.99%20-0.01%200%200%20-2050c0,-138.07%20111.92,-250%20250,-250z'/%3E%3C/g%3E%3C/svg%3E");
   color-scheme: light dark;
 }
 /* Dark mode: overrides the variables */
@@ -104,13 +104,13 @@ h2.sec { font-size: 19px; margin: 26px 0 12px; display: flex; align-items: cente
 .vhost > * { position: absolute; }
 .tile { cursor: pointer; }
 .tile .cover, .cover { width: 100%; aspect-ratio: 1; border-radius: var(--radius); object-fit: cover; box-shadow: 0 1px 4px rgba(0,0,0,.2); display: block; position: relative; overflow: hidden; }
-/* Placeholder while there is no cover (none in the feed, still loading or not loadable): the gradient of the color scheme (--c1 -> --c2) */
-/* with the logo of the app icon in white - with the default scheme it looks like the app icon. The logo (::before) lies under the image; */
-/* the image is positioned so that it covers it. */
-/* The top left corner is clearly lighter so that the warning sign of a failed update (in the full button color, see .tile .warn) stands out there. */
+/* Placeholder while there is no cover (none in the feed, still loading or not loadable), after the placeholder template of the app: */
+/* the gradient of the color scheme (--c1 dark at the top left -> --c2 at the bottom right) with a white square frame and the logo of */
+/* the app icon in it (both in the mask --logo, generated from ui/icon.svg by tools/make-icons.mjs) - with every color scheme it */
+/* matches the app icon in that scheme's colors. The white parts (::before) lie under the image; the image covers them once loaded. */
 .cover, .np-art { background: linear-gradient(135deg, var(--c1), var(--c2)); }
-.cover::before, .np-art::before { content: ""; position: absolute; inset: 18%; background: #fff; opacity: .92;
-  -webkit-mask: var(--logo) center / contain no-repeat; mask: var(--logo) center / contain no-repeat; }
+.cover::before, .np-art::before { content: ""; position: absolute; inset: 0; background: #fff;
+  -webkit-mask: var(--logo) center / 100% 100% no-repeat; mask: var(--logo) center / 100% 100% no-repeat; }
 .cover img, .np-art img { position: relative; width: 100%; height: 100%; object-fit: cover; display: block; }
 .tile:hover .cover { filter: brightness(.94); }
 .tile .t { font-weight: 600; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -316,6 +316,8 @@ input[type=range]:hover::-webkit-slider-thumb { opacity: 1; }
 /* Option that belongs to the one above it (indented; dimmed while that one is off) */
 .set-check.sub { padding-left: 26px; border-top: 0; padding-top: 4px; }
 .set-check.off { opacity: .45; cursor: default; }
+/* A button below a setting (e.g. 'Reset statistics' below the statistics switch), indented like the text of the checkbox */
+.set-act { padding: 6px 0 4px 26px; }
 .set-ver { margin-top: 14px; font-size: 12px; color: var(--fg2); text-align: right; }
 
 /* Color schemes: each is based on two colors (--c1 -> --c2, the gradient of the app icon, of the cover placeholders and the playlist covers); */

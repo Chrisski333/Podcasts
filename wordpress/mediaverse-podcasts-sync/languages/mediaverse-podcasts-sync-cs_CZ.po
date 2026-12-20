@@ -1,0 +1,240 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: AUTEVICO Mediaverse Podcasts Sync 1.0.1\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: cs_CZ\n"
+"Plural-Forms: nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;\n"
+"X-Domain: mediaverse-podcasts-sync\n"
+
+msgid "Synchronisation"
+msgstr "Synchronizace"
+
+msgid "Settings"
+msgstr "Nastavení"
+
+msgid "The password must have at least 8 characters."
+msgstr "Heslo musí mít alespoň 8 znaků."
+
+msgid "The two passwords are not the same."
+msgstr "Obě hesla nejsou stejná."
+
+msgid "Deriving the keys …"
+msgstr "Počítají se klíče …"
+
+msgid "This browser cannot derive the keys here. The page must be opened over HTTPS."
+msgstr "Tento prohlížeč zde nemůže vypočítat klíče. Stránka musí být otevřena přes HTTPS."
+
+msgid "All devices will have to enter the new password. Continue?"
+msgstr "Všechna zařízení budou muset zadat nové heslo. Pokračovat?"
+
+msgid "Copied"
+msgstr "Zkopírováno"
+
+msgid "You may not use the synchronisation."
+msgstr "Synchronizaci nesmíte používat."
+
+msgid "You may not do this."
+msgstr "Toto nesmíte udělat."
+
+msgid "The sync password is set. You can now register your devices."
+msgstr "Heslo pro synchronizaci je nastaveno. Nyní můžete zaregistrovat svá zařízení."
+
+msgid "The sync password was changed. Every device asks for the new password; the data stored so far was deleted and is sent again by the devices."
+msgstr "Heslo pro synchronizaci bylo změněno. Každé zařízení si vyžádá nové heslo; dosud uložená data byla smazána a zařízení je odešlou znovu."
+
+msgid "The device is registered and synchronises from now on."
+msgstr "Zařízení je zaregistrováno a od teď se synchronizuje."
+
+msgid "The device was removed. It no longer synchronises; to synchronise it again, register it anew."
+msgstr "Zařízení bylo odebráno. Už se nesynchronizuje; chcete-li ho znovu synchronizovat, zaregistrujte ho znovu."
+
+msgid "Your synchronisation was deleted: devices, data and password."
+msgstr "Vaše synchronizace byla smazána: zařízení, data i heslo."
+
+msgid "Settings saved."
+msgstr "Nastavení uloženo."
+
+msgid "The synchronisation of the user was deleted."
+msgstr "Synchronizace uživatele byla smazána."
+
+msgid "This code is not valid. Check it, or create a new one in the app (a code is valid for 15 minutes)."
+msgstr "Tento kód není platný. Zkontrolujte ho nebo v aplikaci vytvořte nový (kód platí 15 minut)."
+
+msgid "Too many wrong attempts. Please wait 15 minutes."
+msgstr "Příliš mnoho chybných pokusů. Počkejte 15 minut."
+
+msgid "The password could not be processed. JavaScript must be on and the page must be opened over HTTPS."
+msgstr "Heslo se nepodařilo zpracovat. JavaScript musí být zapnutý a stránka otevřená přes HTTPS."
+
+msgid "The address part may only contain lower case letters, digits and hyphens (3 to 40 characters). The other settings were saved."
+msgstr "Část adresy smí obsahovat jen malá písmena, číslice a pomlčky (3 až 40 znaků). Ostatní nastavení byla uložena."
+
+msgid "AUTEVICO Mediaverse Podcasts Sync keeps your podcast app the same on all your devices: subscriptions, playback positions, played and saved episodes, \"Up next\" and playlists. The data is encrypted on your devices with your sync password - this website cannot read it."
+msgstr "AUTEVICO Mediaverse Podcasts Sync udržuje vaši podcastovou aplikaci stejnou na všech vašich zařízeních: odběry, pozice přehrávání, přehrané a uložené epizody, „Další na řadě“ a playlisty. Data se šifrují na vašich zařízeních vaším heslem pro synchronizaci – tento web je nemůže přečíst."
+
+msgid "Your account may not use the synchronisation. You can change this below under \"Who may synchronise\"."
+msgstr "Váš účet nesmí používat synchronizaci. Můžete to změnit níže v části „Kdo smí synchronizovat“."
+
+msgid "Your synchronisation"
+msgstr "Vaše synchronizace"
+
+msgid "Sync address"
+msgstr "Adresa pro synchronizaci"
+
+msgid "Copy"
+msgstr "Kopírovat"
+
+msgid "Enter this address, your user name and your sync password in the app (Settings → Sync → WordPress)."
+msgstr "Zadejte tuto adresu, své uživatelské jméno a heslo pro synchronizaci v aplikaci (Nastavení → Synchronizace → WordPress)."
+
+msgid "User name"
+msgstr "Uživatelské jméno"
+
+msgid "Change sync password"
+msgstr "Změnit heslo pro synchronizaci"
+
+msgid "Set sync password"
+msgstr "Nastavit heslo pro synchronizaci"
+
+msgid "Use a password of its own for the synchronisation, not your WordPress password. It encrypts your data: without it, nobody can read the data - not even this website. If you forget it, set a new one; your devices then send their data again."
+msgstr "Pro synchronizaci použijte vlastní heslo, ne heslo k WordPressu. Šifruje vaše data: bez něj je nikdo nepřečte – ani tento web. Pokud ho zapomenete, nastavte nové; vaše zařízení pak odešlou data znovu."
+
+msgid "Password"
+msgstr "Heslo"
+
+msgid "Repeat password"
+msgstr "Zopakovat heslo"
+
+msgid "Change password"
+msgstr "Změnit heslo"
+
+msgid "Set password"
+msgstr "Nastavit heslo"
+
+msgid "Register a device"
+msgstr "Zaregistrovat zařízení"
+
+msgid "After you entered the address, user name and password in the app, it shows a registration code. Enter it here - only then does the device synchronise."
+msgstr "Jakmile v aplikaci zadáte adresu, uživatelské jméno a heslo, zobrazí registrační kód. Zadejte ho sem – teprve pak se zařízení začne synchronizovat."
+
+msgid "Register"
+msgstr "Zaregistrovat"
+
+msgid "Registered devices"
+msgstr "Zaregistrovaná zařízení"
+
+msgid "Delete synchronisation"
+msgstr "Smazat synchronizaci"
+
+msgid "Deletes all devices, the stored data and the sync password. The data on your devices stays."
+msgstr "Smaže všechna zařízení, uložená data a heslo pro synchronizaci. Data na vašich zařízeních zůstanou."
+
+msgid "Really delete the synchronisation?"
+msgstr "Opravdu smazat synchronizaci?"
+
+msgid "Delete everything"
+msgstr "Smazat vše"
+
+msgid "No device is registered yet."
+msgstr "Zatím není zaregistrováno žádné zařízení."
+
+msgid "Device"
+msgstr "Zařízení"
+
+msgid "System"
+msgstr "Systém"
+
+msgid "State"
+msgstr "Stav"
+
+msgid "Registered"
+msgstr "Zaregistrováno"
+
+msgid "Last synchronisation"
+msgstr "Poslední synchronizace"
+
+msgid "Data"
+msgstr "Data"
+
+msgid "Waiting for the registration code"
+msgstr "Čeká se na registrační kód"
+
+msgid "Waiting for the new password"
+msgstr "Čeká se na nové heslo"
+
+msgid "Active"
+msgstr "Aktivní"
+
+msgid "Remove this device? It will no longer synchronise until it is registered again."
+msgstr "Odebrat toto zařízení? Nebude se synchronizovat, dokud ho znovu nezaregistrujete."
+
+msgid "Remove"
+msgstr "Odebrat"
+
+msgid "Address"
+msgstr "Adresa"
+
+msgid "Address the apps use. If you change it, every device has to be set up with the new address."
+msgstr "Adresa, kterou používají aplikace. Pokud ji změníte, musí se každé zařízení nastavit s novou adresou."
+
+msgid "Interval"
+msgstr "Interval"
+
+msgid "How often each device looks for changes of the other devices and sends its own. A longer interval lowers the load of the server; changes then take longer to arrive."
+msgstr "Jak často každé zařízení hledá změny ostatních zařízení a odesílá své vlastní. Delší interval snižuje zatížení serveru; změny pak dorazí později."
+
+msgid "Largest data per device"
+msgstr "Největší objem dat na zařízení"
+
+msgid "The data of one device is usually far below 1 MB, even with many podcasts."
+msgstr "Data jednoho zařízení mají obvykle mnohem méně než 1 MB, i při mnoha podcastech."
+
+msgid "Who may synchronise"
+msgstr "Kdo smí synchronizovat"
+
+msgid "Roles"
+msgstr "Role"
+
+msgid "Users with one of these roles:"
+msgstr "Uživatelé s jednou z těchto rolí:"
+
+msgid "and in addition these users:"
+msgstr "a navíc tito uživatelé:"
+
+msgid "Hold Ctrl (Cmd on a Mac) to choose several users. Users who may no longer synchronise keep their data until you delete it below; their devices stop synchronising."
+msgstr "Podržením Ctrl (Cmd na Macu) vyberete více uživatelů. Uživatelé, kteří už nesmí synchronizovat, si ponechají svá data, dokud je níže nesmažete; jejich zařízení se přestanou synchronizovat."
+
+msgid "Users who synchronise"
+msgstr "Uživatelé, kteří synchronizují"
+
+msgid "Nobody uses the synchronisation yet."
+msgstr "Synchronizaci zatím nikdo nepoužívá."
+
+msgid "User"
+msgstr "Uživatel"
+
+msgid "Devices"
+msgstr "Zařízení"
+
+msgid "Allowed"
+msgstr "Povoleno"
+
+msgid "Yes"
+msgstr "Ano"
+
+msgid "No"
+msgstr "Ne"
+
+msgid "Delete the synchronisation of this user (devices, data and password)?"
+msgstr "Smazat synchronizaci tohoto uživatele (zařízení, data a heslo)?"
+
+msgid "Delete"
+msgstr "Smazat"
+
+msgid "every minute"
+msgid_plural "every %d minutes"
+msgstr[0] "každou minutu"
+msgstr[1] "každé %d minuty"
+msgstr[2] "každých %d minut"

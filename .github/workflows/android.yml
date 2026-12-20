@@ -1,0 +1,129 @@
+# Android test version: builds an installable APK (64-bit ARM, which nearly all current phones use) and publishes it as the pre-release
+# 'android-test' (replaced by every build) and as an artifact of the run.
+#
+# Runs on demand (Actions → Android → Run workflow) and on pushes to main whose commit message contains [android] or [build].
+#
+# The Android project (src-tauri/gen/android) is not part of the repository: it is generated here by 'tauri android init' from
+# tauri.conf.json and then adjusted (icons, plain-HTTP access - see below).
+#
+# Signing: Android only installs signed packages. With the repository secrets ANDROID_KEYSTORE (the keystore file as base64),
+# ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS the APK is signed with that key, so that later versions install as updates over it.
+# Without them a new test key is created for every build - then the previous test version has to be uninstalled before installing a new
+# one (Android refuses updates signed with a different key).
+name: Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: android
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[android]') || contains(github.event.head_commit.message, '[build]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      # Gradle (the Android build) needs a Java development kit
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      # Rust with the target of 64-bit ARM Android
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: android
+      - run: npm ci
+      # Key of the Podcast Index directory (as in build.yml)
+      - env:
+          PI_KEY: ${{ secrets.PODCASTINDEX_API_KEY || vars.PODCASTINDEX_API_KEY }}
+          PI_SECRET: ${{ secrets.PODCASTINDEX_API_SECRET || vars.PODCASTINDEX_API_SECRET }}
+        run: |
+          if [ -n "$PI_KEY" ] && [ -n "$PI_SECRET" ]; then
+            node -e "require('fs').writeFileSync('src-tauri/pikey.json', JSON.stringify({ key: process.env.PI_KEY, secret: process.env.PI_SECRET }))"
+            echo "Podcast Index key written"
+          else
+            echo "::warning::No Podcast Index key - built without Podcast Index"
+          fi
+      # Generate the Android project. The runner has the Android SDK and NDK installed (ANDROID_HOME, ANDROID_NDK_LATEST_HOME).
+      - name: Generate the Android project
+        run: |
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android init --ci
+      # Adjust the generated project:
+      # - icons: the launcher icons made by tools/make-icons.mjs (adaptive icon with background, foreground and monochrome layer)
+      # - plain HTTP: the WebView plays downloaded episodes from the program's own media server at http://127.0.0.1, and some feeds and
+      #   media files are only available over http://. The generated project only allows this in debug builds
+      #   (usesCleartextTraffic is a placeholder in the manifest that build.gradle.kts sets per build type), so it is switched on for
+      #   the release build too.
+      - name: Adjust the Android project
+        run: |
+          res=src-tauri/gen/android/app/src/main/res
+          cp -r src-tauri/icons/android/. "$res/"
+          gradle=src-tauri/gen/android/app/build.gradle.kts
+          manifest=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          if grep -q 'usesCleartextTraffic' "$gradle"; then
+            sed -i -E 's/(manifestPlaceholders\["usesCleartextTraffic"\] = )"false"/\1"true"/' "$gradle"
+            grep -n 'usesCleartextTraffic' "$gradle"
+          else
+            sed -i -E 's/android:usesCleartextTraffic="[^"]*"/android:usesCleartextTraffic="true"/' "$manifest"
+            grep -q 'usesCleartextTraffic="true"' "$manifest" || sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$manifest"
+          fi
+          grep -n 'usesCleartextTraffic\|<uses-permission' "$manifest"
+      - name: Build the APK
+        run: npx tauri android build --apk --target aarch64 --ci
+      # Sign the APK (see the top of this file) and publish it
+      - name: Sign and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)
+          [ -n "$apk" ] || { echo "no APK found"; find src-tauri/gen/android/app/build/outputs -type f; exit 1; }
+          echo "APK: $apk"
+          bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          ks="$RUNNER_TEMP/release.jks"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$ks"
+            echo "Signing with the key from the repository secrets"
+          else
+            KS_PASS=$(openssl rand -hex 16); KS_ALIAS=test
+            keytool -genkeypair -keystore "$ks" -storepass "$KS_PASS" -keypass "$KS_PASS" -alias "$KS_ALIAS" -keyalg RSA -keysize 3072 \
+              -validity 3650 -dname "CN=AUTEVICO Mediaverse Podcasts test"
+            echo "::notice::Signed with a new test key - uninstall an earlier test version before installing this one"
+          fi
+          mkdir -p out
+          out="out/Mediaverse-Podcasts-$v-android-arm64.apk"
+          "$bt/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" sign --ks "$ks" --ks-pass "pass:$KS_PASS" --ks-key-alias "$KS_ALIAS" --key-pass "pass:$KS_PASS" --out "$out" "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" verify "$out"
+          rm -f "$ks"
+          ls -la out
+          # Pre-release 'android-test': created once, its APK is replaced by every build
+          if ! gh release view android-test >/dev/null 2>&1; then
+            gh release create android-test --prerelease --target "$GITHUB_SHA" --title "Android test version" \
+              --notes "Test version of AUTEVICO Mediaverse Podcasts for Android (64-bit ARM). Download the .apk on the phone and open it; Android asks once to allow installing apps from this source. This version is replaced by every new test build."
+          fi
+          gh release view android-test --json assets --jq '.assets[].name' | grep '\.apk$' | while read -r a; do gh release delete-asset android-test "$a" -y; done
+          gh release upload android-test "$out" --clobber
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-apk
+          path: out/*.apk

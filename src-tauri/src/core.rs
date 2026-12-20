@@ -83,6 +83,16 @@ pub struct Core {
     pub extras: crate::extras::Extras,
 }
 
+/// Common settings of the HTTP clients: user agent and connection timeout. Certificates: on the desktop the certificate check of the
+/// system (rustls-platform-verifier); on Android the built-in root certificates of Mozilla (webpki-root-certs), because the check of the
+/// system needs the Java environment of the app there, which the verifier would have to be given at start-up.
+fn http_client(ua: &str) -> reqwest::ClientBuilder {
+    let b = reqwest::Client::builder().user_agent(ua.to_string()).connect_timeout(Duration::from_secs(20));
+    #[cfg(target_os = "android")]
+    let b = b.tls_certs_only(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().filter_map(|c| reqwest::Certificate::from_der(c).ok()));
+    b
+}
+
 impl Core {
     /// Creates the core: opens the database, loads the settings and builds the HTTP clients
     pub fn new(app: AppHandle, data: PathBuf) -> anyhow::Result<Arc<Core>> {
@@ -95,16 +105,8 @@ impl Core {
         let ua = format!("AUTEVICO-Mediaverse-Podcasts/{version} (+podcast client)");
         let settings = Settings::load(data.join("settings.json"));
         let db = Db::open(&data.join("podcasts.db"))?;
-        let http = reqwest::Client::builder()
-            .user_agent(ua.clone())
-            .connect_timeout(Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .build()?;
-        let http_feed = reqwest::Client::builder()
-            .user_agent(ua.clone())
-            .connect_timeout(Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let http = http_client(&ua).redirect(reqwest::redirect::Policy::limited(10)).build()?;
+        let http_feed = http_client(&ua).redirect(reqwest::redirect::Policy::none()).build()?;
         let core = Arc::new(Core {
             app,
             db,

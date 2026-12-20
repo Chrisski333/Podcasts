@@ -21,6 +21,9 @@ const api = window.podcasts;
 const $ = (s, r = document) => r.querySelector(s);
 // On macOS there is a title bar with embedded window buttons: the class 'mac' makes room for it (see styles.css)
 if (api.platform === 'darwin') document.documentElement.classList.add('mac');
+// Phones and tablets (Android, iOS): the class 'mobile' switches styles.css to the touch layout (sidebar as a drawer, two-line player)
+const MOBILE = api.platform === 'android' || api.platform === 'ios';
+if (MOBILE) document.documentElement.classList.add('mobile');
 
 /* ================= Helpers ================= */
 // h(): creates a DOM element. props: class, html (innerHTML), on<event> (event function), otherwise attributes (false/null are skipped).
@@ -88,6 +91,7 @@ const ICONS = {
   // placeholder, which has the same color) and a white exclamation mark
   warn: '<path d="M12 2.6 22.8 21.4H1.2Z" fill="currentColor" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="M12 9v5.8" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="12" cy="18.1" r="1.5" fill="#fff"/>',
   sliders: `<path ${S} d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle ${S} cx="15" cy="7" r="2"/><circle ${S} cx="9" cy="17" r="2"/>`,
+  menu: `<path ${S} d="M4 6.5h16M4 12h16M4 17.5h16"/>`,
   gear: `<path ${S} d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle ${S} cx="12" cy="12" r="3"/>`,
 };
 // SVG text of an icon in the desired size
@@ -456,7 +460,12 @@ async function go(route, { replace = false, keepStage = false } = {}) {
   if (route.name === 'queue') route = { name: 'nowplaying' };
   if (!viewOn(route.name)) route = { name: viewOn('home') ? 'home' : 'shows' };
   if (!keepStage && state.stageMode === 'big') setStageMode('mini');
-  if (!replace && state.route) state.history.push(state.route);
+  if (!replace && state.route) {
+    state.history.push(state.route);
+    // Phones: one entry in the WebView history per view, so that the system back button (which goes back in the WebView history)
+    // leads back here instead of closing the program (see the 'popstate' handler under 'Phones')
+    if (MOBILE) history.pushState({ v: state.history.length }, '');
+  }
   state.route = route;
   disposeView();
   highlightNav();
@@ -3299,6 +3308,26 @@ main.addEventListener('scroll', paintTopbar, { passive: true });
 placeTopbar();
 // The gear at the top right opens the settings, the question mark next to it the help
 $('#btn-settings').onclick = openSettings;
+
+/* ================= Phones (Android, iOS) ================= */
+// The sidebar is a drawer there: the button at the top left opens it; choosing a view or a function in it, or a tap beside it, closes it
+// again. The system back button first closes an open menu or window (and the drawer), otherwise it returns to the previous view.
+if (MOBILE) {
+  const root = document.documentElement;
+  setIcon('#btn-menu', 'menu', 22);
+  $('#btn-menu').onclick = (e) => { e.stopPropagation(); root.classList.toggle('nav-open'); };
+  document.addEventListener('click', (e) => {
+    if (root.classList.contains('nav-open') && (!e.target.closest('#sidebar') || e.target.closest('.nav-i, .link'))) root.classList.remove('nav-open');
+  }, true);
+  window.addEventListener('popstate', () => {
+    if (overlay.childElementCount || root.classList.contains('nav-open')) {
+      // Only something on top was closed: the view stays, so its history entry is put back
+      closeOverlay();
+      root.classList.remove('nav-open');
+      history.pushState({ v: state.history.length }, '');
+    } else back();
+  });
+}
 setIcon('#btn-help', 'help', 20);
 $('#btn-help').onclick = () => openHelp();
 // Help window: the topics of window.HELP (help.js) in the UI language (otherwise English) - a list of topics on the left, the text on the

@@ -4,12 +4,17 @@
 //! Playback controls outside the window (media keys, the media overlay of Windows, 'Now Playing' of macOS, MPRIS on Linux) come from the
 //! Media Session API of the WebView, which the UI fills (navigator.mediaSession in app.js) - no code of its own is needed here.
 
-use crate::core::{APP_NAME, Core, lock};
+#[cfg(desktop)]
+use crate::core::APP_NAME;
+use crate::core::{Core, lock};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
+// Menu bar and taskbar progress exist on the desktop only (Android/iOS have neither)
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+#[cfg(desktop)]
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri_plugin_dialog::DialogExt;
 
@@ -54,18 +59,24 @@ impl Default for MenuState {
 #[derive(Default)]
 pub struct Platform {
     menu: Mutex<MenuState>,
-    /// Active while an episode plays or downloads run (see keep_awake)
+    /// Active while an episode plays or downloads run (see keep_awake; desktop only - on Android the media playback of the WebView
+    /// keeps the device from sleeping while audio plays)
+    #[cfg(desktop)]
     awake: Mutex<Option<keepawake::KeepAwake>>,
 }
 
 /// true if the program builds its own menu bar: always on macOS (which always shows one); PODCASTS_MAC_MENU=1 builds it on other systems
 /// too (for testing only)
 pub fn mac_menu() -> bool {
-    cfg!(target_os = "macos") || std::env::var("PODCASTS_MAC_MENU").is_ok_and(|v| v == "1")
+    cfg!(desktop) && (cfg!(target_os = "macos") || std::env::var("PODCASTS_MAC_MENU").is_ok_and(|v| v == "1"))
 }
 
 /// Progress of all running downloads on the taskbar button (Windows), the Dock icon (macOS) or the launcher (Linux, where supported):
 /// share of the received bytes; 'indeterminate' while sizes are unknown; removed when nothing is downloading any more
+/// (no-op on Android/iOS, which have no taskbar)
+#[cfg(mobile)]
+pub fn show_dl_progress(_core: &Arc<Core>) {}
+#[cfg(desktop)]
 pub fn show_dl_progress(core: &Arc<Core>) {
     let Some(w) = core.app.get_webview_window("main") else { return };
     let (mut rec, mut tot, mut unknown) = (0u64, 0u64, false);
@@ -92,7 +103,10 @@ pub fn show_dl_progress(core: &Arc<Core>) {
 }
 
 /// While an episode plays or downloads are running, the computer must not go to sleep (the screen may still turn off). Whether an episode
-/// plays is reported by the UI ('app:playing').
+/// plays is reported by the UI ('app:playing'). On Android/iOS this is a no-op (see Platform::awake).
+#[cfg(mobile)]
+pub fn keep_awake(_core: &Arc<Core>) {}
+#[cfg(desktop)]
 pub fn keep_awake(core: &Arc<Core>) {
     let need = lock(&core.misc).playing || !lock(&core.dl.active).is_empty();
     let mut a = lock(&core.platform.awake);
@@ -153,6 +167,10 @@ pub fn set_menu_labels(core: &Arc<Core>, d: &Value) {
 
 /// Builds the menu bar (macOS): its texts come from the UI. A click sends 'menu:cmd' with the command name to the UI, which carries it
 /// out like the matching button (see the menu event handler in lib.rs).
+/// (no-op on Android/iOS: mac_menu() is always false there, so it is never called; it only exists so that the callers compile)
+#[cfg(mobile)]
+pub fn build_menu(_core: &Arc<Core>) {}
+#[cfg(desktop)]
 pub fn build_menu(core: &Arc<Core>) {
     let m = lock(&core.platform.menu).clone();
     let app = &core.app;
@@ -254,7 +272,10 @@ async fn dialog_result(f: impl FnOnce(tokio::sync::oneshot::Sender<Option<PathBu
 
 /// File dialog bound to the main window
 fn file_dialog(core: &Arc<Core>) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    #[allow(unused_mut)]
     let mut b = core.app.dialog().file();
+    // (a parent window exists on the desktop only)
+    #[cfg(desktop)]
     if let Some(w) = core.app.get_webview_window("main") {
         b = b.set_parent(&w);
     }
@@ -279,7 +300,14 @@ pub async fn save_file(core: &Arc<Core>, title: &str, dir: Option<PathBuf>, name
     dialog_result(|tx| b.save_file(move |p| _ = tx.send(p.and_then(|p| p.into_path().ok())))).await
 }
 
+/// Lets the user choose a folder: not possible on Android/iOS (the system offers no folder dialog that yields a file system path), so
+/// the downloads stay in the program's own data folder there
+#[cfg(mobile)]
+pub async fn pick_folder(_core: &Arc<Core>, _title: &str, _start: Option<PathBuf>) -> Option<PathBuf> {
+    None
+}
 /// Lets the user choose a folder (new folders can be created in the dialog)
+#[cfg(desktop)]
 pub async fn pick_folder(core: &Arc<Core>, title: &str, start: Option<PathBuf>) -> Option<PathBuf> {
     let mut b = file_dialog(core).set_can_create_directories(true);
     if !title.is_empty() {

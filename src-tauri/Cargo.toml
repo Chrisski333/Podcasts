@@ -53,6 +53,11 @@ keepawake = "0.6.1"
 keyring = "4.2.0"
 tauri-plugin-single-instance = "2.5.5"
 
+# Only on Android: the root certificates of Mozilla for HTTPS (the certificate check of the system needs a Java bridge there that this
+# program does not set up, see http_client in core.rs)
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1.0.12"
+
 [build-dependencies]
 tauri-build = { version = "2.8.1", features = [] }
 

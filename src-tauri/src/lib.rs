@@ -41,7 +41,7 @@ pub mod updater;
 pub mod util;
 pub mod wpsync;
 
-use crate::core::{APP_NAME, Core, lock};
+use crate::core::{Core, lock};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -134,9 +134,6 @@ fn create_window(app: &tauri::AppHandle, core: &Arc<Core>) -> tauri::Result<()> 
     let c2 = core.clone();
     #[allow(unused_mut)]
     let mut b = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title(APP_NAME)
-        .inner_size(1280.0, 820.0)
-        .min_inner_size(900.0, 600.0)
         .initialization_script(&init)
         .on_navigation(move |url| {
             let own = own_url(url);
@@ -145,6 +142,11 @@ fn create_window(app: &tauri::AppHandle, core: &Arc<Core>) -> tauri::Result<()> 
             }
             own
         });
+    // Title and size exist on the desktop only (on Android/iOS the WebView fills the screen)
+    #[cfg(desktop)]
+    {
+        b = b.title(crate::core::APP_NAME).inner_size(1280.0, 820.0).min_inner_size(900.0, 600.0);
+    }
     #[cfg(target_os = "macos")]
     {
         // The window content reaches up into the title bar (the UI leaves room for the window buttons on the left)
@@ -179,6 +181,15 @@ pub fn run() {
             }
         }));
     }
+    // Clicks in the menu bar (macOS; the menu exists on the desktop only)
+    #[cfg(desktop)]
+    {
+        builder = builder.on_menu_event(|app, event| {
+            if let Some(core) = app.try_state::<Arc<Core>>() {
+                platform::menu_event(core.inner(), event.id().as_ref());
+            }
+        });
+    }
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -192,11 +203,6 @@ pub fn run() {
             };
             let uri = request.uri().to_string();
             tauri::async_runtime::spawn(async move { responder.respond(media::art_response(&core, &uri).await) });
-        })
-        .on_menu_event(|app, event| {
-            if let Some(core) = app.try_state::<Arc<Core>>() {
-                platform::menu_event(core.inner(), event.id().as_ref());
-            }
         })
         .setup(|app| {
             let handle = app.handle().clone();

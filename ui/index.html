@@ -40,7 +40,8 @@
   <aside id="panel"></aside>
   <!-- Bar at the top of the main area (like Apple Podcasts): once the view is scrolled it gets a translucent, blurred background and shows
        the title of the view; the gear on its right opens the settings (the icon is inserted by app.js). Placed by app.js (placeTopbar). -->
-  <header id="topbar"><div id="topbar-title"></div><button id="btn-help" class="icon-btn" data-title="help.title"></button><button id="btn-settings" class="icon-btn" data-title="settings"></button></header>
+  <!-- (#btn-menu: only on phones, see 'Phones' in app.js - opens the sidebar as a drawer) -->
+  <header id="topbar"><button id="btn-menu" class="icon-btn"></button><div id="topbar-title"></div><button id="btn-help" class="icon-btn" data-title="help.title"></button><button id="btn-settings" class="icon-btn" data-title="settings"></button></header>
 
   <!-- Video stage for video podcasts (floating; size/full screen/hide in the title bar of the stage) -->
   <div id="stage" class="hidden">

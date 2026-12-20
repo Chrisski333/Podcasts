@@ -10,6 +10,7 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "icons": "node tools/make-icons.mjs",
+    "translations": "python3 tools/translations-xlsx.py",
     "e2e": "node tests/e2e/e2e.mjs"
   },
   "devDependencies": {

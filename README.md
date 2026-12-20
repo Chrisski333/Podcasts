@@ -14,6 +14,11 @@ The installable packages of every version are on the [releases page](https://git
 Windows (installer `.exe` and `.msi`), macOS (`.dmg`, one universal app for Apple silicon and Intel) and Linux (`.AppImage`, `.deb`,
 `.rpm`). The WordPress plugin for the synchronisation is attached to every release as `mediaverse-podcasts-sync.zip`.
 
+Android (test version): the pre-release [android-test](https://github.com/Chrisski333/Podcasts/releases/tag/android-test) holds an
+`.apk` for phones with 64-bit ARM (nearly all current ones). Open it on the phone; Android asks once to allow installing apps from that
+source. It is a test version: the layout is adapted to phones (the sidebar opens with the button at the top left, the back button goes
+back through the views), but choosing a download folder and the folder synchronisation are not available there.
+
 ## Build it yourself
 
 Requirements:
@@ -51,6 +56,12 @@ Signing: without signing certificates the packages are unsigned (macOS: right-cl
 asks once). With an Apple developer account, the repository secrets `APPLE_CERTIFICATE` (the Developer ID Application certificate as
 base64 .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (app-specific password) and
 `APPLE_TEAM_ID` make the workflow sign and notarise the macOS app.
+
+Android: the workflow `.github/workflows/android.yml` generates the Android project (`tauri android init`, not part of the
+repository), allows plain HTTP for the local media server, builds the APK for 64-bit ARM, signs it and replaces the APK of the
+pre-release `android-test`. It runs from the Actions tab ("Android" -> "Run workflow") or for a push with `[android]` or `[build]` in
+the commit message. Without the repository secrets `ANDROID_KEYSTORE` (keystore as base64), `ANDROID_KEYSTORE_PASSWORD` and
+`ANDROID_KEY_ALIAS` every build gets a new test key, so an installed test version has to be uninstalled before installing a newer one.
 
 ### Tests
 

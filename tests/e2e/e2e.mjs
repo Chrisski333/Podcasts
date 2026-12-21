@@ -6,6 +6,8 @@
 //   4. download of an episode; playback of the downloaded file through the local media server (with seeking); playback position
 //   5. queue and playlists; OPML text of the subscriptions; 'Continue Listening' (hide, comes back when heard again, card menu);
 //      resetting the statistics through the button of the settings; texts of the languages pl, cs, sk, cy (plural forms)
+//   5c. seasons and trailer of a feed; a faulty transcript (no header, no blank lines, times without fraction, served as text) is
+//       repaired and lands in the transcript search; the Transcripts view, the cast button and the device search answer
 //   6. synchronisation through a folder: device A writes its sync file when it quits, device B (own data folder) takes over the
 //      subscriptions and the playback position
 //
@@ -47,9 +49,23 @@ ${[1, 2, 3].map((i) => `<item><title>Episode ${n}.${i}</title><guid>t${n}-e${i}<
 <description>Description of episode ${n}.${i}</description><enclosure url="http://127.0.0.1:${port}/a/${n}-${i}.wav" type="audio/wav" length="${AUDIO.length}"/>
 <itunes:duration>2</itunes:duration></item>`).join('\n')}
 </channel></rss>`;
+// Feed 3: seasons (itunes:season / podcast:season with a name), a trailer and a transcript
+const feed3 = () => `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
+<title>Test podcast 3</title><description>Seasons</description><itunes:author>Tester</itunes:author><language>en</language>
+${[['Trailer 3', 'trailer', null, null, 5], ['S1 E1', 'full', 1, 1, 4], ['S1 E2', 'full', 1, 2, 3], ['S2 E1', 'full', 2, 1, 2]].map(([t, type, se, no, d], i) => `<item>
+<title>${t}</title><guid>t3-e${i}</guid><pubDate>${new Date(Date.now() - d * 864e5).toUTCString()}</pubDate><itunes:episodeType>${type}</itunes:episodeType>
+${se === 2 ? '<podcast:season name="Second">2</podcast:season><podcast:episode>1</podcast:episode>' : se ? `<itunes:season>${se}</itunes:season><itunes:episode>${no}</itunes:episode>` : ''}
+${i === 1 ? `<podcast:transcript url="http://127.0.0.1:${port}/t/3.vtt" type="text/vtt"/>` : ''}
+<enclosure url="http://127.0.0.1:${port}/a/3-${i}.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>2</itunes:duration></item>`).join('\n')}
+</channel></rss>`;
+// A faulty WebVTT file: no header, no blank lines between the cues, times without fraction - and served as plain text
+const BROKEN_VTT = '1\n00:00:01 --> 00:00:03\nHello zebra world\n2\n00:00:03 --> 00:00:05\nSecond line\n';
 const server = http.createServer((req, res) => {
   let m;
-  if ((m = /^\/f(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed(+m[1])); }
+  if (req.url === '/f3.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed3()); }
+  else if (req.url === '/t/3.vtt') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(BROKEN_VTT); }
+  else if ((m = /^\/f(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed(+m[1])); }
   else if (/^\/img\/\d+\.png$/.test(req.url)) { res.writeHead(200, { 'content-type': 'image/png' }); res.end(COVER); }
   else if (/^\/a\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
   else { res.writeHead(404); res.end(); }
@@ -190,6 +206,34 @@ try {
   const langs = await A.d.executeScript(`return ['pl', 'cs', 'sk', 'cy'].map((l) => { setLang(l); applyStatic(); return t('nav.home') + '/' + t('info.epsCount', { n: 3 }); })
     .concat((setLang('en'), applyStatic(), []))`);
   assert.deepEqual(langs, ['Polecane/3 odcinki', 'Doporučení/3 epizody', 'Odporúčania/3 epizódy', 'Argymhellion/3 pennod']);
+
+  /* 5c. seasons, trailer, transcript repair and search, cast */
+  step('seasons and trailer');
+  const r3 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f3.xml`);
+  const se = await call(A.d, 'shows.seasons', r3.showId);
+  assert.deepEqual(se.seasons.map((x) => [x.season, x.name || null, x.n]), [[1, null, 2], [2, 'Second', 1]], 'seasons: ' + JSON.stringify(se.seasons));
+  assert.equal(se.trailer && se.trailer.title, 'Trailer 3', 'trailer of the show');
+  assert.equal(se.trailer.ep_type, 'trailer');
+  const s1 = await call(A.d, 'eps.range', { kind: 'show', showId: r3.showId, season: 1 }, 0, 10);
+  assert.deepEqual(s1.map((e) => e.title), ['S1 E1', 'S1 E2'], 'season 1 in the order of the episode numbers');
+  step('transcript repair and search');
+  const tr = await call(A.d, 'eps.transcript', s1[0].id);
+  assert.ok(tr && tr.timed && tr.repaired, 'faulty transcript read as timed and marked repaired: ' + JSON.stringify(tr));
+  // (short cues are joined into readable sections)
+  assert.deepEqual(tr.segments.map((x) => [x.start, x.text]), [[1, 'Hello zebra world Second line']]);
+  assert.equal(await call(A.d, 'eps.count', { kind: 'transcripts', q: 'zebra' }), 1, 'transcript search finds the episode');
+  const hits = await call(A.d, 'eps.range', { kind: 'transcripts', q: 'zebra' }, 0, 10);
+  assert.ok(hits[0].tr_hit && parseFloat(hits[0].tr_hit.split('\x1f')[0]) === 1 && hits[0].tr_hit.includes('\x02zebra\x03'), 'hit with its time: ' + JSON.stringify(hits[0].tr_hit));
+  assert.equal(await call(A.d, 'eps.count', { kind: 'latest', q: 'zebra', fields: { tr: true } }), 1, 'normal search includes transcripts');
+  await A.d.executeScript(`go({ name: 'transcripts', q: 'zebra' })`);
+  let trText = '';
+  for (let k = 0; k < 20 && !trText.includes('zebra'); k++) { await sleep(250); trText = await A.d.executeScript('return document.querySelector("#main").innerText'); }
+  assert.ok(trText.includes('S1 E1') && trText.includes('zebra'), 'Transcripts view shows the hit: ' + trText.slice(0, 300));
+  step('cast');
+  assert.ok(await A.d.executeScript('return !!document.querySelector("#p-cast svg")'), 'cast button in the player');
+  const disc = await call(A.d, 'cast.discover');
+  assert.ok(Array.isArray(disc.devices) && disc.active === null, 'device search answers: ' + JSON.stringify(disc));
+  await call(A.d, 'shows.unsubscribe', r3.showId);
 
   /* 6. folder sync: A quits (writes its sync file), B starts with the same folder */
   step('sync: device A writes');

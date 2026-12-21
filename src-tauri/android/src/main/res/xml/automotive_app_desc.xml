@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto: the program offers media (see PlaybackService.kt, browse lists and media session) -->
+<automotiveApp>
+  <uses name="media"/>
+</automotiveApp>

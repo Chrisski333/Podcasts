@@ -17,7 +17,8 @@ Windows (installer `.exe` and `.msi`), macOS (`.dmg`, one universal app for Appl
 Android (test version): the pre-release [android-test](https://github.com/Chrisski333/Podcasts/releases/tag/android-test) holds an
 `.apk` for phones with 64-bit ARM (nearly all current ones). Open it on the phone; Android asks once to allow installing apps from that
 source. It is a test version: the layout is adapted to phones (the sidebar opens with the button at the top left, the back button goes
-back through the views), but choosing a download folder and the folder synchronisation are not available there.
+back through the views), but choosing a download folder and the folder synchronisation are not available there. Playback goes on with
+the screen off; a notification, the lock screen, headset buttons, a home screen widget and Android Auto control it (see "Android" below).
 
 ## Build it yourself
 
@@ -81,7 +82,8 @@ program, so a change in `ui/` needs a new build.
 - **Search**: the search field in the sidebar only searches - what it searches depends on the current view: Discover = the whole Apple podcast
   directory, Shows = the subscribed shows, Latest episodes / Up next / Saved / Downloads / Recommendations = the episodes of that view, show page = the
   episodes of that show. The placeholder names the searched area. The filters of the view still apply. The button in the search field chooses the searched fields: podcast names,
-  episode titles and podcast descriptions (all three by default, at least one stays selected)
+  episode titles, podcast descriptions and transcripts (all four by default, at least one stays selected; transcripts only find
+  episodes already in the transcript search index)
 - **Add feed**: "Add feed…" in the sidebar (above "Import OPML…") subscribes to a podcast by its feed URL - also when Discover is switched off
 - **Discover**: top charts (per country and category, up to 200) and search in the Apple directory and/or Podcast Index (settings, tab
   "Podcasts", default both: the lists are merged alternately, the same podcast appears once; Podcast Index adds its trending podcasts of
@@ -162,6 +164,28 @@ program, so a change in `ui/` needs a new build.
 - **Transcripts** (`<podcast:transcript>`: JSON, WebVTT, SRT, HTML, text): shown in the side panel, follow the playback (current section
   marked and kept in view), searchable, a click plays from there; word-by-word files are joined into readable sections. Chapter and
   transcript files are loaded only when needed and kept for 30 days (`src-tauri/src/extras.rs`).
+  **Faulty transcripts are repaired** (`src-tauri/src/transcript.rs`): the format is recognised by the content, not by the declared type
+  (WebVTT served as text or HTML, JSON as text); the character encoding is detected (BOM, UTF-8, UTF-16, the server's charset, Windows-1252);
+  timestamps in many spellings (without fraction, with comma, frames, minutes above 59, `[mm:ss]`, plain seconds); missing or extra blank
+  lines, cue numbers in odd places, NOTE/STYLE blocks, HTML entities, stray `<`; unsorted cues are sorted, the repeated lines of rolling live
+  captions removed; JSON with other key names, string times, milliseconds, word lists or trailing commas; text and HTML with time marks
+  (`00:01:23 …`, `[01:23]`, `Name (00:01:23):`) become timed sections; speaker prefixes (`NAME:`, `[Name]`) are recognised. A repaired
+  transcript says so in the panel.
+- **Transcript search** (view "Transcripts", `src-tauri/src/trindex.rs`): searches the transcripts of the subscribed podcasts; every hit shows
+  the passage with its time, a click plays from there. The normal search can include transcripts too (search options). The search index
+  (SQLite FTS5) is filled in the background: the transcripts of the episodes of the last year, ten per minute, not over metered
+  connections (settings, tab "Other").
+- **Seasons and trailers** (`<itunes:season>`, `<itunes:episode>`, `<itunes:episodeType>`, `<podcast:season>`, `<podcast:episode>`): the show page
+  offers a choice of seasons (the episodes of a season in their order) and shows the trailer at the top; episodes show season and number,
+  trailers and bonus episodes are marked.
+- **Chromecast and AirPlay** (button in the player, `src-tauri/src/cast.rs`): the devices with Google Cast in the network are found by mDNS;
+  the program talks to them directly (Cast protocol over TLS, Default Media Receiver). The player controls the device as if it played
+  locally (pause, skipping, speed, chapters, Up Next); "This device" goes on locally at the same point. The device loads the episode from
+  its address in the feed. On macOS the same menu offers AirPlay (the system's device picker).
+- **Android** (`src-tauri/src/mobile.rs`, native part in `src-tauri/android`, added to the generated project by `tools/android-extras.mjs`):
+  a foreground service keeps the playback running with the screen off (with wake and Wi-Fi locks while playing); media session with
+  notification, lock screen controls and headset/Bluetooth buttons; home screen widget; Android Auto (Up Next, Continue listening, latest
+  episodes - the program has to be open on the phone; test versions need "Unknown sources" in the developer settings of Android Auto).
 - **People** (`<podcast:person>`): hosts on the show page, hosts and guests in the episode details; a click opens the person with their
   podcasts and the episodes in which they appear. People, transcripts and chapters are read also if a feed binds the Podcasting 2.0 /
   Podlove namespace to another prefix. (Apple Podcasts shows its own, automatically created transcripts and the people entered in Apple
@@ -291,7 +315,11 @@ src-tauri/src/
   netkind.rs          kind of the internet connection (metered or not)
   directory.rs        Apple directory and Podcast Index (charts, search, trends)
   home.rs             the sections of 'Recommendations'
-  extras.rs           chapters and transcripts (JSON, ID3, WebVTT, SRT, HTML)
+  extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
+  transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)
+  trindex.rs          search index of the transcripts (background loading, FTS5)
+  cast.rs             Chromecast (mDNS search, Cast protocol)
+  mobile.rs           bridge to the native Android part
   media.rs            covers (protocol podcasts-art) and the local media server
   opml.rs             OPML import and export
   platform.rs         macOS menu, dialogs, notifications, taskbar progress, keeping the computer awake
@@ -305,8 +333,9 @@ src-tauri/src/
   cleaner.rs          clean-up at the start
   util.rs             small helpers
 src-tauri/icons/      icon files of every platform (generated by npm run icons)
+src-tauri/android/    native part of the Android version (Kotlin: plugin, playback service, widget; resources)
 tests/e2e/            end-to-end test
-tools/                make-icons.mjs (icons), po2mo.py (translations of the WordPress plugin), translations-xlsx.py (overview of
+tools/                make-icons.mjs (icons), android-extras.mjs (native Android part into the generated project), po2mo.py (translations of the WordPress plugin), translations-xlsx.py (overview of
                       all translations)
 docs/translations.xlsx  overview of all translations; kept up to date by the workflow .github/workflows/translations.yml on every
                       push to main that changes a translation

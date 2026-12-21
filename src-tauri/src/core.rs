@@ -81,6 +81,8 @@ pub struct Core {
     pub platform: crate::platform::Platform,
     pub directory: crate::directory::Directory,
     pub extras: crate::extras::Extras,
+    /// Chromecast: found devices and the running cast session (see cast.rs)
+    pub cast: crate::cast::Cast,
 }
 
 /// Common settings of the HTTP clients: user agent and connection timeout. Certificates: on the desktop the certificate check of the
@@ -130,6 +132,7 @@ impl Core {
             platform: Default::default(),
             directory: crate::directory::Directory::new(),
             extras: Default::default(),
+            cast: Default::default(),
         });
         // A random id of this device (for the synchronisation across devices)
         if core.set().s("deviceId").is_empty() {
@@ -180,6 +183,7 @@ impl Core {
             }
             let kinds: Vec<String> = lock(&me.changed).drain().collect();
             if !kinds.is_empty() {
+                crate::mobile::data_changed(&me, &kinds);
                 me.emit("data:changed", json!(kinds));
             }
         });

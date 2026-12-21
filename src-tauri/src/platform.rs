@@ -19,7 +19,7 @@ use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri_plugin_dialog::DialogExt;
 
 /// English texts of the menu (used until the UI sends the texts of the chosen language, see 'menu:labels')
-const MENU_EN: [(&str, &str); 44] = [
+const MENU_EN: [(&str, &str); 45] = [
     ("about", "About AUTEVICO Mediaverse Podcasts"), ("settings", "Settings…"), ("hide", "Hide Podcasts"), ("hideOthers", "Hide Others"),
     ("showAll", "Show All"), ("quit", "Quit Podcasts"), ("file", "File"), ("addFeed", "Add Feed…"), ("import", "Import OPML…"),
     ("export", "Export OPML…"), ("refresh", "Refresh All"), ("close", "Close Window"), ("edit", "Edit"), ("undo", "Undo"), ("redo", "Redo"),
@@ -28,7 +28,7 @@ const MENU_EN: [(&str, &str); 44] = [
     ("saved", "Saved"), ("downloads", "Downloads"), ("history", "History"), ("review", "Year in Review"), ("search", "Search"),
     ("stats", "Statistics"), ("fullscreen", "Enter Full Screen"), ("playback", "Playback"), ("playPause", "Play/Pause"), ("back", "Skip Back"),
     ("fwd", "Skip Forward"), ("window", "Window"), ("minimize", "Minimize"), ("zoom", "Zoom"), ("front", "Bring All to Front"), ("help", "Help"),
-    ("helpItem", "AUTEVICO Mediaverse Podcasts Help"), ("services", "Services"),
+    ("helpItem", "AUTEVICO Mediaverse Podcasts Help"), ("services", "Services"), ("transcripts", "Transcripts"),
 ];
 
 /// State of the menu: texts and the switches that show or hide entries
@@ -215,14 +215,15 @@ pub fn build_menu(core: &Arc<Core>) {
             .item(&PredefinedMenuItem::paste(app, Some(&l("paste")))?)
             .item(&PredefinedMenuItem::select_all(app, Some(&l("selectAll")))?)
             .build()?;
-        let views: Vec<&str> = ["nowplaying", "home", "discover", "shows", "latest", "playlists", "saved", "downloads", "history"]
+        let views: Vec<&str> = ["nowplaying", "home", "discover", "shows", "latest", "playlists", "saved", "downloads", "history", "transcripts"]
             .into_iter()
             .filter(|v| (*v != "discover" || m.discover_on) && (*v != "home" || m.home_on) && (*v != "history" || m.history_on))
             .collect();
         let mut view = SubmenuBuilder::new(app, l("view"));
+        // (Cmd+1 ... Cmd+9 for the first nine views; there is no key for a tenth)
         for (i, v) in views.iter().enumerate() {
             let acc = format!("CmdOrCtrl+{}", i + 1);
-            view = view.item(&item(&format!("nav:{v}"), l(v), Some(&acc))?);
+            view = view.item(&item(&format!("nav:{v}"), l(v), (i < 9).then_some(acc.as_str()))?);
         }
         view = view.item(&sep()?).item(&item("search", l("search"), Some("CmdOrCtrl+F"))?);
         if m.stats {

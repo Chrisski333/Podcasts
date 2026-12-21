@@ -91,6 +91,9 @@ CREATE TABLE IF NOT EXISTS episodes(
   image_url TEXT,
   season INTEGER,
   episode_no INTEGER,
+  -- Name of the season (<podcast:season name>) and kind of episode ('trailer', 'bonus' or '' for a normal one) - see the show page
+  season_name TEXT,
+  ep_type TEXT NOT NULL DEFAULT '',
   -- 1 = played
   played INTEGER NOT NULL DEFAULT 0,
   -- Playback position in seconds
@@ -223,6 +226,16 @@ CREATE TABLE IF NOT EXISTS sync_meta(
   v INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO sync_meta(k, v) VALUES('queue_ts', 0), ('dirty', 0), ('queue_playlist', 0);
+
+-- Search index of the transcripts (see trindex.rs): one row per transcript section (text, episode, start in seconds or NULL).
+-- Full-text index (FTS5) whose words are compared without case and accents ('Muller' finds 'Müller').
+CREATE VIRTUAL TABLE IF NOT EXISTS tr_fts USING fts5(text, ep_id UNINDEXED, start UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');
+-- Episodes whose transcripts were put into the index (ok = 1) or could not be loaded (ok = 0, tried again after a week), with the time
+CREATE TABLE IF NOT EXISTS tr_indexed(
+  ep_id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL,
+  ok INTEGER NOT NULL
+);
 "#;
 
 /// Current time in ms since 1970, in SQL (for the triggers below)
@@ -319,6 +332,13 @@ fn migrate(c: &Connection) -> Result<()> {
     // 3.0.1: 'Don't show again' in 'Continue listening'
     if !has("episodes", "cont_hide")? {
         c.execute_batch("ALTER TABLE episodes ADD COLUMN cont_hide INTEGER NOT NULL DEFAULT 0")?;
+    }
+    // 3.0.2: seasons and trailers (the feeds are read anew once, see PARSER_VERSION in feedparse.rs, which fills them)
+    if !has("episodes", "season_name")? {
+        c.execute_batch("ALTER TABLE episodes ADD COLUMN season_name TEXT")?;
+    }
+    if !has("episodes", "ep_type")? {
+        c.execute_batch("ALTER TABLE episodes ADD COLUMN ep_type TEXT NOT NULL DEFAULT ''")?;
     }
     Ok(())
 }
@@ -483,7 +503,8 @@ pub fn cats_of(cats: &str) -> Vec<String> {
 /// Columns that are enough for episode lists. Long texts (description) are deliberately NOT loaded - that keeps lists with thousands of
 /// episodes fast.
 pub const LIGHT: &str = "e.id, e.show_id, e.title, e.snippet, e.pub_date, e.duration, e.is_video, e.played, e.position,
-  e.saved, e.dl_state, e.dl_keep, e.image_url, e.last_played, s.title AS show_title, s.image_url AS show_image";
+  e.saved, e.dl_state, e.dl_keep, e.image_url, e.last_played, e.season, e.episode_no, e.season_name, e.ep_type, s.title AS show_title,
+  s.image_url AS show_image";
 
 /// Sort orders of the 'downloads' view (the value of sc.sort selects one; the keys are the ones used by the UI)
 fn dl_sort(k: &str) -> &'static str {
@@ -515,9 +536,10 @@ fn like(q: &str) -> String {
     s
 }
 
-/// Search condition for the text `q` in the fields chosen by the user. fields = { name, eps, desc } (missing = all three):
+/// Search condition for the text `q` in the fields chosen by the user. fields = { name, eps, desc, tr } (missing = all):
 ///   name = podcast name (show title), eps = episode title, desc = podcast description (show description and the start of the episode
-///   description, the 'snippet' - the full episode descriptions are deliberately not searched because that would be slow in large libraries).
+///   description, the 'snippet' - the full episode descriptions are deliberately not searched because that would be slow in large libraries),
+///   tr = the transcripts in the search index (all words, as starts of words - see trindex.rs).
 /// Returns (sql, parameters) or None if there is no search text. If no field is chosen, nothing can match ('0').
 pub fn search_cond(q: &str, fields: &Value) -> Option<(String, Vec<SqlValue>)> {
     let q = q.trim();
@@ -536,10 +558,17 @@ pub fn search_cond(q: &str, fields: &Value) -> Option<(String, Vec<SqlValue>)> {
         parts.push("s.description LIKE ? ESCAPE '\\'");
         parts.push("e.snippet LIKE ? ESCAPE '\\'");
     }
+    let mut params: Vec<SqlValue> = parts.iter().map(|_| SqlValue::Text(l.clone())).collect();
+    // the transcripts (search index, see trindex.rs)
+    if field_on(fields, "tr")
+        && let Some(fq) = crate::trindex::fts_query(q)
+    {
+        parts.push("e.id IN (SELECT ep_id FROM tr_fts WHERE tr_fts MATCH ?)");
+        params.push(SqlValue::Text(fq));
+    }
     if parts.is_empty() {
         return Some(("0".into(), vec![]));
     }
-    let params = parts.iter().map(|_| SqlValue::Text(l.clone())).collect();
     Some((format!("({})", parts.join(" OR ")), params))
 }
 
@@ -552,7 +581,7 @@ struct Scope {
 }
 
 /// Translates the description of a view into SQL parts. sc.kind selects the view:
-///   show        all episodes of a show (sc.showId)
+///   show        all episodes of a show (sc.showId); with sc.season only that season, in the order of the episode numbers
 ///   latest      newest episodes of all subscriptions, published at sc.since or later (the period chosen in the settings; 0 = all)
 ///   downloads   running/waiting downloads first, then the downloaded episodes in the order sc.sort (default: most recently downloaded first)
 ///   saved       saved episodes
@@ -561,6 +590,7 @@ struct Scope {
 ///   history     the episodes heard, most recently heard first (heard after sc.after, the time the history was cleared; without the ones
 ///               the user removed from it, see hist_hide). Playbacks on other devices count too: the synchronisation sets last_played.
 ///   person      episodes in which a person appears (sc.person = name_key, see the table people)
+///   transcripts episodes whose transcript contains the search text sc.q (search index, see trindex.rs)
 /// sc.q / sc.fields: optional search text and the fields it is searched in (see search_cond).
 /// sc.showIds / sc.langs / sc.cats / sc.played: optional filters (lists of podcast ids, language codes, category names, and 'played' /
 /// 'unplayed').
@@ -573,6 +603,12 @@ fn scope(sc: &Value) -> Scope {
         "show" => {
             wh.push("e.show_id = ?".into());
             params.push(SqlValue::Integer(i(sc, "showId")));
+            // one season (sc.season): in the order of the episode numbers, from the first episode on
+            if let Some(n) = sc.get("season").and_then(Value::as_i64) {
+                wh.push("e.season = ?".into());
+                params.push(SqlValue::Integer(n));
+                order = "(e.episode_no IS NULL), e.episode_no, e.pub_date, e.id".into();
+            }
         }
         "latest" => {
             wh.push("s.subscribed = 1".into());
@@ -601,6 +637,14 @@ fn scope(sc: &Value) -> Scope {
             wh.push("e.id IN (SELECT episode_id FROM people WHERE name_key = ? AND episode_id IS NOT NULL)".into());
             params.push(SqlValue::Text(s(sc, "person").to_string()));
         }
+        // Transcript search over all episodes in the index (the search text sc.q only searches the transcripts here)
+        "transcripts" => match crate::trindex::fts_query(s(sc, "q")) {
+            Some(fq) => {
+                wh.push("e.id IN (SELECT ep_id FROM tr_fts WHERE tr_fts MATCH ?)".into());
+                params.push(SqlValue::Text(fq));
+            }
+            None => wh.push("0".into()),
+        },
         // (the queue drives the query - CROSS JOIN fixes the order; otherwise SQLite may scan all episodes and look each one up in the
         // queue, which with a search text is very slow in large libraries)
         "queue" => {
@@ -637,7 +681,9 @@ fn scope(sc: &Value) -> Scope {
         wh.push(format!("EXISTS (SELECT 1 FROM json_each(s.cats) WHERE value IN ({}))", vec!["?"; cats.len()].join(",")));
         params.extend(cats.into_iter().map(SqlValue::Text));
     }
-    if let Some((sql, p)) = search_cond(s(sc, "q"), sc.get("fields").unwrap_or(&Value::Null)) {
+    if s(sc, "kind") != "transcripts"
+        && let Some((sql, p)) = search_cond(s(sc, "q"), sc.get("fields").unwrap_or(&Value::Null))
+    {
         wh.push(sql);
         params.extend(p);
     }
@@ -652,11 +698,16 @@ pub fn count(c: &Connection, sc: &Value) -> Result<i64> {
     Ok(one::<i64, _>(c, &sql, rusqlite::params_from_iter(s.params))?.unwrap_or(0))
 }
 
-/// One section (offset/limit) of a view - the UI only loads the currently visible pages on demand (virtual list)
+/// One section (offset/limit) of a view - the UI only loads the currently visible pages on demand (virtual list). While the transcripts
+/// are searched, every episode also gets its best hit in the transcript (column tr_hit, see trindex::HIT_SQL).
 pub fn range(c: &Connection, sc: &Value, offset: i64, limit: i64) -> Result<Vec<Value>> {
-    let s = scope(sc);
-    let sql = format!("SELECT {LIGHT} {} {} ORDER BY {} LIMIT ? OFFSET ?", s.from, s.where_, s.order);
-    let mut p = s.params;
+    let sco = scope(sc);
+    let hit = crate::trindex::fts_query(s(sc, "q"))
+        .filter(|_| s(sc, "kind") == "transcripts" || field_on(sc.get("fields").unwrap_or(&Value::Null), "tr"));
+    let hit_col = if hit.is_some() { format!(", {}", crate::trindex::HIT_SQL) } else { String::new() };
+    let sql = format!("SELECT {LIGHT}{hit_col} {} {} ORDER BY {} LIMIT ? OFFSET ?", sco.from, sco.where_, sco.order);
+    let mut p: Vec<SqlValue> = hit.into_iter().map(SqlValue::Text).collect();
+    p.extend(sco.params);
     p.push(SqlValue::Integer(limit.max(0)));
     p.push(SqlValue::Integer(offset.max(0)));
     rows(c, &sql, rusqlite::params_from_iter(p))
@@ -690,12 +741,19 @@ pub fn search_shows(c: &Connection, q: &str, fields: &Value) -> Result<Vec<i64>>
     if field_on(fields, "desc") {
         ep_conds.push("e.snippet LIKE ? ESCAPE '\\'");
     }
+    let mut ep_params: Vec<SqlValue> = ep_conds.iter().map(|_| SqlValue::Text(l.clone())).collect();
+    if field_on(fields, "tr")
+        && let Some(fq) = crate::trindex::fts_query(q)
+    {
+        ep_conds.push("e.id IN (SELECT ep_id FROM tr_fts WHERE tr_fts MATCH ?)");
+        ep_params.push(SqlValue::Text(fq));
+    }
     if !ep_conds.is_empty() {
         let sql = format!(
             "SELECT DISTINCT e.show_id FROM episodes e JOIN shows s ON s.id = e.show_id WHERE s.subscribed = 1 AND ({})",
             ep_conds.join(" OR ")
         );
-        for id in col::<i64, _>(c, &sql, rusqlite::params_from_iter(ep_conds.iter().map(|_| l.clone())))? {
+        for id in col::<i64, _>(c, &sql, rusqlite::params_from_iter(ep_params))? {
             if !ids.contains(&id) {
                 ids.push(id);
             }

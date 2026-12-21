@@ -55,6 +55,7 @@ pub async fn run(core: &Arc<Core>) {
     }
     let _ = tokio::task::spawn_blocking(move || dirs.iter().map(|d| delete_parts(d, started)).sum::<usize>()).await;
     crate::extras::cleanup(core).await;
+    let _ = core.db.write(crate::trindex::cleanup).await;
     let sync_on = core.sync.active(core);
     // (first the candidates are read - reading never blocks -, then they are deleted in small transactions with a pause in between)
     let ids = core

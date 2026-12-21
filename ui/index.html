@@ -53,7 +53,7 @@
       <button id="stage-close" data-title="stage.close"></button>
     </div>
     <!-- The only media element: plays audio and video (preload=metadata: only preloads the header data) -->
-    <video id="media" playsinline preload="metadata"></video>
+    <video id="media" playsinline preload="metadata" x-webkit-airplay="allow"></video>
   </div>
 
   <!-- Player bar: skip buttons and play on the left, cover/title/progress in the middle, speed, sleep timer, video, queue, volume on the right -->
@@ -86,6 +86,8 @@
       <button id="p-queue" class="icon-btn" data-title="p.queue"></button>
       <!-- output device (menu with the devices, see 'Audio output device' in app.js) -->
       <button id="p-output" class="icon-btn" data-title="set.output"></button>
+      <!-- Chromecast / AirPlay (menu with the devices, see 'Chromecast and AirPlay' in app.js) -->
+      <button id="p-cast" class="icon-btn" data-title="cast.title"></button>
       <span id="ico-vol"></span>
       <input id="vol" type="range" min="0" max="1" step="0.01" value="1">
     </div>

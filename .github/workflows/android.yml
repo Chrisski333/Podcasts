@@ -4,7 +4,7 @@
 # Runs on demand (Actions → Android → Run workflow) and on pushes to main whose commit message contains [android] or [build].
 #
 # The Android project (src-tauri/gen/android) is not part of the repository: it is generated here by 'tauri android init' from
-# tauri.conf.json and then adjusted (icons, plain-HTTP access - see below).
+# tauri.conf.json and then adjusted (icons, plain-HTTP access - see below) and given the native part (tools/android-extras.mjs).
 #
 # Signing: Android only installs signed packages. With the repository secrets ANDROID_KEYSTORE (the keystore file as base64),
 # ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS the APK is signed with that key, so that later versions install as updates over it.
@@ -84,6 +84,13 @@ jobs:
             grep -q 'usesCleartextTraffic="true"' "$manifest" || sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$manifest"
           fi
           grep -n 'usesCleartextTraffic\|<uses-permission' "$manifest"
+      # The native part of the Android version (playback service, notification and lock screen, Android Auto, widget, multicast for
+      # Chromecast - see src-tauri/android and src-tauri/src/mobile.rs)
+      - name: Add the native Android part
+        run: |
+          node tools/android-extras.mjs
+          grep -n 'uses-permission\|PlaybackService\|PlayerWidget\|gms.car' src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          grep -n 'androidx.media' src-tauri/gen/android/app/build.gradle.kts
       - name: Build the APK
         run: npx tauri android build --apk --target aarch64 --ci
       # Sign the APK (see the top of this file) and publish it

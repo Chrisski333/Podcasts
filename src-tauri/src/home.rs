@@ -52,10 +52,10 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    /// Runs an episode query: SELECT <LIGHT>, season, episode_no FROM episodes e JOIN shows s ... <tail>; `{sw}` in the tail is replaced by
+    /// Runs an episode query: SELECT <LIGHT> (which includes season and episode_no) FROM episodes e JOIN shows s ... <tail>; `{sw}` in the tail is replaced by
     /// the search condition, whose parameters follow the given ones
     fn eps(&self, tail: &str, p: Vec<SqlValue>) -> Result<Vec<Value>> {
-        let sql = format!("SELECT {LIGHT}, e.season, e.episode_no FROM episodes e JOIN shows s ON s.id = e.show_id {}", tail.replace("{sw}", &self.sw));
+        let sql = format!("SELECT {LIGHT} FROM episodes e JOIN shows s ON s.id = e.show_id {}", tail.replace("{sw}", &self.sw));
         let mut all = p;
         all.extend(self.sp.iter().cloned());
         rows(self.c, &sql, rusqlite::params_from_iter(all))

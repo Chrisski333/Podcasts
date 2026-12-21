@@ -1,7 +1,7 @@
 // (large json! literals, such as the public settings in core.rs, need a deeper macro recursion than the default 128)
 #![recursion_limit = "512"]
 
-//! AUTEVICO Mediaverse Podcasts - a podcast player for the desktop (Windows, macOS, Linux), part of the AUTEVICO Mediaverse.
+//! AUTEVICO Mediaverse Podcasts - a podcast player for the desktop (Windows, macOS, Linux) and Android, part of the AUTEVICO Mediaverse.
 //!
 //! Structure: the UI (folder ui/, plain HTML/CSS/JavaScript) runs in the WebView of the system; everything else runs here in Rust:
 //! - core.rs: central state (database, settings, HTTP clients, folders); commands.rs: the interface to the UI (one command, 'call')
@@ -9,6 +9,8 @@
 //! - feedparse.rs: reading RSS/Atom feeds and OPML; feeds.rs: loading and storing feeds; updater.rs: updating podcasts
 //! - downloads.rs: downloads and download rules; netkind.rs: kind of network connection (metered or not)
 //! - directory.rs: Apple directory and Podcast Index; home.rs: the 'Recommendations' view; extras.rs: chapters and transcripts
+//! - transcript.rs: reading and repairing transcripts; trindex.rs: search index of the transcripts (loaded in the background)
+//! - cast.rs: Chromecast (device search, Cast protocol); mobile.rs: bridge to the native Android part (src-tauri/android)
 //! - opml.rs: OPML import and export; media.rs: covers (podcasts-art protocol) and the local media server
 //! - platform.rs: menu, dialogs, notifications, taskbar progress, keeping the computer awake
 //! - sync.rs: synchronisation across devices (folder / WordPress); wpsync.rs: storage on a WordPress website
@@ -17,6 +19,7 @@
 //! - update.rs: notice of a newer version; cleaner.rs: clean-up at the start; util.rs: small helpers
 
 pub mod candidates;
+pub mod cast;
 pub mod cleaner;
 pub mod commands;
 pub mod core;
@@ -29,6 +32,7 @@ pub mod feeds;
 pub mod gpodder;
 pub mod home;
 pub mod media;
+pub mod mobile;
 pub mod netkind;
 pub mod opml;
 pub mod platform;
@@ -36,6 +40,8 @@ pub mod secrets;
 pub mod settings;
 pub mod sync;
 pub mod syncctl;
+pub mod transcript;
+pub mod trindex;
 pub mod update;
 pub mod updater;
 pub mod util;
@@ -194,6 +200,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        // Native Android part: media session, notification, Android Auto, widget, multicast (see mobile.rs; nothing on the desktop)
+        .plugin(mobile::init())
         .invoke_handler(tauri::generate_handler![commands::call])
         // podcasts-art://localhost/?u=<image address>: the cached cover (loaded and resized on demand, see media.rs)
         .register_asynchronous_uri_scheme_protocol("podcasts-art", |ctx, request, responder| {
@@ -217,6 +225,7 @@ pub fn run() {
                 platform::build_menu(&core);
             }
             create_window(&handle, &core)?;
+            mobile::start(&core);
             platform::apply_theme(&core);
             // At the latest 15 seconds after the start the work of the start begins, even if the UI did not report (see after_ui)
             later(&core, 15, |c| async move { after_ui(&c) });
@@ -231,6 +240,10 @@ pub fn run() {
             every(&core, 60, |c| async move { downloads::pump_pending(&c).await });
             // gpodder: checked every minute whether a round is due
             every(&core, 60, |c| async move { c.sync.gp.tick(&c).await });
+            // Transcripts for the search: loaded in the background, first 90 seconds after the start, then every minute (see trindex.rs)
+            later(&core, 90, |c| async move {
+                every(&c, 60, |c| async move { trindex::tick(&c).await });
+            });
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -387,6 +387,25 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         }
         // One show with its episode count (detail page)
         "shows:get" => rd(core, move |c| row(c, "SELECT s.*, (SELECT COUNT(*) FROM episodes WHERE show_id=s.id) AS ep_count FROM shows s WHERE id=?", [id])).await?.unwrap_or(Value::Null),
+        // Seasons and trailer of a show (show page): seasons = [{ season, name, n }] (only if the feed numbers its episodes by seasons),
+        // trailer = the newest episode marked as trailer (<itunes:episodeType>trailer</itunes:episodeType>) or null
+        "shows:seasons" => {
+            rd(core, move |c| {
+                let seasons = rows(
+                    c,
+                    "SELECT season, MAX(season_name) AS name, COUNT(*) AS n FROM episodes WHERE show_id=? AND season IS NOT NULL AND season >= 0
+                     GROUP BY season ORDER BY season",
+                    [id],
+                )?;
+                let trailer = row(
+                    c,
+                    &format!("SELECT {} FROM episodes e JOIN shows s ON s.id=e.show_id WHERE e.show_id=? AND e.ep_type='trailer' ORDER BY e.pub_date DESC LIMIT 1", crate::db::LIGHT),
+                    [id],
+                )?;
+                Ok(json!({ "seasons": seasons, "trailer": trailer }))
+            })
+            .await?
+        }
         // Preview of a show by feed address (without subscribing); if it is already subscribed, the existing one is opened
         "shows:preview" => {
             let url = arg_s(a, 0);
@@ -632,6 +651,28 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         }
         "eps:chapters" => json!(crate::extras::chapters(core, id).await),
         "eps:transcript" => crate::extras::transcript(core, id).await,
+        // State of the transcript search index (see trindex.rs): { indexed, pending }
+        "trindex:status" => rd(core, crate::trindex::status).await?,
+
+        /* ---------- Chromecast (see cast.rs) ---------- */
+        // Starts a search of 8 seconds (results also arrive as the event 'cast:devices') and returns what is known so far
+        "cast:discover" => crate::cast::discover(core),
+        // Connects to a device (id from the list) and starts the receiver app on it; the state arrives as the event 'cast:status'
+        "cast:connect" => crate::cast::connect(core, &arg_s(a, 0)).await?,
+        // load / play / pause / seek / rate / stop with an argument (see cast::command)
+        "cast:cmd" => {
+            crate::cast::command(core, &arg_s(a, 0), arg(a, 1))?;
+            Value::Null
+        }
+        // The device of the running session or null
+        "cast:active" => crate::cast::active(core),
+
+        /* ---------- Android (see mobile.rs; does nothing on the desktop) ---------- */
+        // Player state for the notification, the lock screen, the widget and Android Auto
+        "media:state" => {
+            crate::mobile::state(core, arg(a, 0).clone());
+            Value::Null
+        }
         // One episode with details of its show
         "eps:get" => rd(core, move |c| {
             row(c, "SELECT e.*, s.title AS show_title, s.image_url AS show_image, s.author AS show_author FROM episodes e JOIN shows s ON s.id=e.show_id WHERE e.id=?", [id])

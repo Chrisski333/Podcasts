@@ -1,6 +1,6 @@
 [package]
 name = "mediaverse-podcasts"
-version = "3.0.1"
+version = "3.0.2"
 description = "AUTEVICO Mediaverse Podcasts - podcast player, part of the AUTEVICO Mediaverse"
 authors = ["AUTEVICO"]
 license = "GPL-3.0-only"
@@ -25,6 +25,10 @@ futures-util = "0.3.34"
 gethostname = "1.1.0"
 hex = "0.4.3"
 hmac = "0.13.0"
+# Chromecast (see cast.rs): finding the devices in the local network (mDNS) and the encrypted connection to them
+mdns-sd = "0.23.1"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 notify = "9.0.1"
 pbkdf2 = "0.13.0"

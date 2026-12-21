@@ -74,6 +74,9 @@ const ICONS = {
   nowplaying: `<path ${S} d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/>`,
   playlist: `<path ${S} d="M4 6h11M4 11h11M4 16h6"/><circle ${S} cx="16" cy="17" r="2.5"/><path ${S} d="M18.5 17V8l3-1"/>`,
   help: `<circle ${S} cx="12" cy="12" r="9"/><path ${S} d="M9.5 9.5a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.2-2.5 3.9M12 17.3v.01"/>`,
+  // Chromecast (screen with radio waves in the lower left corner) and AirPlay (screen with a triangle at the bottom)
+  cast: `<path ${S} d="M3.5 9V6a1.5 1.5 0 0 1 1.5-1.5h14A1.5 1.5 0 0 1 20.5 6v12a1.5 1.5 0 0 1-1.5 1.5h-5.5"/><path ${S} d="M3.5 12.5a7 7 0 0 1 7 7M3.5 16a3.5 3.5 0 0 1 3.5 3.5"/><circle fill="currentColor" cx="3.8" cy="19.2" r="1"/>`,
+  airplay: `<path ${S} d="M7 17H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h14A1.5 1.5 0 0 1 20.5 5v10.5A1.5 1.5 0 0 1 19 17h-2"/><path fill="currentColor" d="M12 13.5l5 6.5H7z"/>`,
   output: `<rect ${S} x="5.5" y="2.5" width="13" height="19" rx="2.5"/><circle ${S} cx="12" cy="14.5" r="3.6"/><circle fill="currentColor" cx="12" cy="7.2" r="1.5"/>`,
   person: `<circle ${S} cx="12" cy="8" r="4"/><path ${S} d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/>`,
   link: `<path ${S} d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>`,
@@ -416,6 +419,7 @@ const NAV = [
   { id: 'saved', label: 'nav.saved', icon: 'bookmark' },
   { id: 'downloads', label: 'nav.downloads', icon: 'download' },
   { id: 'history', label: 'nav.history', icon: 'history' },
+  { id: 'transcripts', label: 'nav.transcripts', icon: 'transcript' },
 ];
 // Rebuilds the sidebar in the current language
 // Views that can be switched off in the settings: 'Recommendations' (homeOn), 'Discover' (discoverOn) and 'History' (historyOn); the
@@ -581,14 +585,17 @@ function episodeRow(e, i, opts = {}) {
   const [pi, pl] = playLabel(e);
   const prog = e.position > 5 && e.duration && !e.played ? h('div', { class: 'prog' }, h('i', { style: `width:${Math.min(100, (e.position / e.duration) * 100)}%` })) : null;
   const dls = (state.dl.get(e.id) || {}).state || e.dl_state; // running downloads are labelled in the meta line
-  const meta = [opts.heard && e.last_played ? fmtHeard(e.last_played) : fmtDate(e.pub_date), opts.showName ? e.show_title : null, dls === 'queued' ? t('dl.queued') : dls === 'downloading' ? t('dl.running') : null].filter(Boolean).join(' · ');
+  // season and number of the episode ('Season 2 · Episode 5'; the name of the season if the feed gives one)
+  const seNo = [e.season != null && e.season >= 0 ? (e.season_name || t('ep.season', { s: e.season })) : null, e.episode_no != null && e.episode_no >= 0 ? t('ep.no', { n: e.episode_no }) : null].filter(Boolean).join(' · ');
+  const meta = [opts.heard && e.last_played ? fmtHeard(e.last_played) : fmtDate(e.pub_date), opts.showName ? e.show_title : null, seNo || null, dls === 'queued' ? t('dl.queued') : dls === 'downloading' ? t('dl.running') : null].filter(Boolean).join(' · ');
+  const kind = e.ep_type === 'trailer' || e.ep_type === 'bonus' ? h('span', { class: 'ep-kind' }, t('ep.' + e.ep_type)) : null;
   const row = h('div', { class: 'ep' + (now ? ' now' : '') + (e.played ? ' played' : ''), 'data-ep': e.id, oncontextmenu: (ev) => { ev.preventDefault(); epMenu(e, ev.clientX, ev.clientY); } },
     h('div', { style: 'position:relative;flex:none;cursor:pointer', onclick: () => play(e) },
       cover(e.image_url || e.show_image), h('div', { class: 'pl', html: icon(now && !media.paused ? 'pause' : 'play', 30) })),
     h('div', { class: 'body' },
-      h('div', { class: 'm' }, e.is_video ? '▣ ' : '', meta),
+      h('div', { class: 'm' }, e.is_video ? '▣ ' : '', meta, kind),
       h('div', { class: 'tt', onclick: () => openEpisode(e.id) }, e.title),
-      fitSnippet(h('div', { class: 'sn' }), e.snippet || ''),
+      e.tr_hit ? trHit(e) : fitSnippet(h('div', { class: 'sn' }), e.snippet || ''),
       h('div', { class: 'ft' },
         h('button', { class: 'pill', onclick: () => play(e) }, ic(pi, 14), pl), prog)),
     h('div', { class: 'act' },
@@ -598,6 +605,21 @@ function episodeRow(e, i, opts = {}) {
   if (opts.menu || opts.play) row.oncontextmenu = (ev) => { ev.preventDefault(); epMenu(e, ev.clientX, ev.clientY, opts.menu && opts.menu(e), opts.play); };
   if (opts.reorder) dndRow(row, e, i, opts.reorder);
   return row;
+}
+// Hit of the transcript search in an episode row (column tr_hit, see trindex.rs: '<start>\x1f<snippet>' with the found words between
+// \x02 and \x03): the time and the place in the text with the words marked - built from text nodes, never as HTML. A click plays from
+// there (transcripts without times: opens the transcript).
+function trHit(e) {
+  const [start, snip] = String(e.tr_hit).split('\x1f');
+  const at = start === '' ? null : Number(start);
+  const parts = [];
+  for (const [k, piece] of (snip || '').split('\x02').entries()) {
+    if (k === 0) { parts.push(piece); continue; }
+    const [hit, rest] = piece.split('\x03');
+    parts.push(h('mark', null, hit), rest || '');
+  }
+  return h('div', { class: 'trhit', title: t('trs.playAt'), onclick: () => (at !== null && Number.isFinite(at) ? playAt(e.id, at) : openPanel('transcript', e.id)) },
+    at !== null && Number.isFinite(at) ? h('span', { class: 'trhit-t' }, ic('play', 11), fmtStamp(at)) : ic('transcript', 13), h('span', { class: 'trhit-x' }, ...parts));
 }
 // Drag and drop of episode rows ('Up next', playlists): a row is dragged onto another one; a line above or below it shows where it lands.
 // reorder.move(episode id, new index) does the move (the core writes the new order and reports the change, the list is reloaded);
@@ -1228,6 +1250,17 @@ const VIEWS = {
   },
   // Review of the year (see reviewView)
   async review() { await reviewView(); },
+  // Transcript search: the search field searches the transcripts of all episodes in the search index (see trindex.rs); every hit shows
+  // the place with its time - a click plays from there. Without a search text the view explains itself and shows the state of the index.
+  async transcripts(route) {
+    const q = ((route && route.q) || '').trim();
+    const st = await api.eps.trIndex().catch(() => ({ indexed: 0, pending: 0 }));
+    const status = h('div', { class: 'set-hint' }, t('trs.status', { n: st.indexed }) + (st.pending && SET.trIndex !== false ? ' ' + t('trs.pending', { n: st.pending }) : '') + (SET.trIndex === false ? ' ' + t('trs.off') : ''));
+    const body = q
+      ? episodeList({ kind: 'transcripts', q }, { empty: h('div', { class: 'empty' }, ic('search', 40), h('h3', null, t('search.none', { q })), t('trs.noneSub')) })
+      : h('div', { class: 'empty' }, ic('transcript', 40), h('h3', null, t('trs.title')), t('trs.intro'));
+    main.append(h('div', { class: 'page' }, pageHead(t('nav.transcripts'), searchSub(q)), status, body));
+  },
   // Saved episodes
   async saved(route) {
     const { q, fields } = searchOf(route);
@@ -1424,7 +1457,24 @@ const VIEWS = {
     const desc = h('div', { class: 'desc' }, sanitize(s.description));
     const more = h('button', { class: 'more', onclick: () => { desc.classList.toggle('open'); more.textContent = desc.classList.contains('open') ? t('show.less') : t('show.more'); } }, t('show.more'));
     const listHost = h('div');
-    const draw = () => { disposeView(); listHost.replaceChildren(episodeList({ kind: 'show', showId: s.id, q, fields }, { showName: false, empty: q ? noHits(q) : undefined })); };
+    // Seasons (only if the feed numbers its episodes by seasons, at least two): a row of chips 'All seasons', 'Season 1' (or the name
+    // the feed gives the season) ... above the list; a season lists its episodes from the first one on. The choice is part of the route.
+    const season = Number.isInteger(route.season) ? route.season : null;
+    const draw = () => { disposeView(); listHost.replaceChildren(episodeList({ kind: 'show', showId: s.id, q, fields, ...(season !== null ? { season } : {}) }, { showName: false, empty: q ? noHits(q) : undefined })); };
+    const seasonHost = h('div');
+    const trailerHost = h('div');
+    api.shows.seasons(s.id).then(({ seasons, trailer }) => {
+      if (!seasonHost.isConnected) return;
+      if (seasons.length >= 2) {
+        const pick = (n) => go({ ...route, season: n === null ? undefined : n }, { replace: true });
+        seasonHost.append(h('div', { class: 'season-bar' },
+          h('button', { class: 'chip' + (season === null ? ' on' : ''), onclick: () => pick(null) }, t('show.allSeasons')),
+          seasons.map((x) => h('button', { class: 'chip' + (season === x.season ? ' on' : ''), title: t('show.seasonEps', { n: x.n }), onclick: () => pick(x.season) },
+            x.name || t('show.season', { n: x.season })))));
+      }
+      // Trailer: the newest trailer of the show as its own row above the episodes (not while searching or inside a season)
+      if (trailer && !q && season === null) trailerHost.append(h('h2', { class: 'sec' }, t('show.trailer')), h('div', { class: 'list' }, episodeRow(trailer, 0, { showName: false })));
+    });
     const subBtn = h('button', { class: 'btn' + (subscribed ? ' sec' : '') }, subscribed ? t('show.subscribed') : t('show.subscribe'));
     subBtn.onclick = async () => {
       if (subscribed) { if (await unsubscribe(s.id, s.title)) go({ name: 'show', id: s.id }, { replace: true }); return; }
@@ -1446,9 +1496,9 @@ const VIEWS = {
             h('button', { class: 'btn sec', onclick: async () => { toast(t('show.refreshing')); try { await api.shows.refresh(s.id); toast(t('show.refreshed')); } catch (e) { toast(t('show.error', { e: errText(e) })); } } }, ic('refresh', 16), t('show.refresh')),
             subscribed ? auto : null,
             subscribed ? h('button', { class: 'btn sec', onclick: async () => { await api.shows.markAllPlayed(s.id); } }, t('show.markAll')) : null))),
-      peopleHost,
+      peopleHost, trailerHost,
       h('div', { class: 'page-h', style: 'margin-top:8px' }, h('h2', { class: 'sec', style: 'margin:0' }, t('show.eps', { n: s.ep_count })), q ? h('span', { class: 'sub' }, searchSub(q)) : null),
-      listHost);
+      seasonHost, listHost);
     main.append(page);
     draw();
   },
@@ -1747,6 +1797,7 @@ function watchStart(retried) {
   const ep = state.ep, t0 = media.currentTime;
   startWatch = setTimeout(() => {
     if (!state.wantPlay || state.ep !== ep) return;
+    if (cast.on) return; // (a cast device loads and reports by itself, see 'Chromecast and AirPlay')
     if (!media.paused && media.currentTime > t0 + 0.3) return; // it plays
     if (retried) { toast(t('play.noConn')); return; }
     reloadSource(true, true);
@@ -2106,15 +2157,19 @@ function transcriptView(tr, id) {
   });
   // Search: marks the hits (as text nodes, never as HTML) and counts them; Enter goes to the next hit, Shift+Enter back
   let st2;
+  // (matched case-insensitively on the original text - lower-casing first can change the length of a text, e.g. 'İ', and the marks
+  // would then be shifted)
   const search = () => {
-    const q = input.value.trim().toLocaleLowerCase(LOC);
+    const q = input.value.trim();
+    const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu') : null;
     w.hits = []; w.hit = -1;
     for (const sgm of w.segs) {
       const txt = sgm.sg.text;
       if (!q) { sgm.text.textContent = txt; continue; }
-      const low = txt.toLocaleLowerCase(LOC); let pos = 0, at;
+      let pos = 0, m;
       const parts = [];
-      while ((at = low.indexOf(q, pos)) >= 0) { parts.push(txt.slice(pos, at), h('mark', null, txt.slice(at, at + q.length))); pos = at + q.length; }
+      re.lastIndex = 0;
+      while ((m = re.exec(txt))) { parts.push(txt.slice(pos, m.index), h('mark', null, m[0])); pos = m.index + m[0].length; }
       if (parts.length) { parts.push(txt.slice(pos)); sgm.text.replaceChildren(...parts); w.hits.push(...sgm.text.querySelectorAll('mark')); }
       else sgm.text.textContent = txt;
     }
@@ -2149,7 +2204,9 @@ function transcriptView(tr, id) {
     const row = w.segs[i].row; row.classList.add('on');
     if (performance.now() - w.userScroll > 4000) center(row, !jump);
   };
-  w.el = h('div', { class: 'tr-wrap' }, ...[h('div', { class: 'tr-bar' }, input, count), tr.timed ? null : h('div', { class: 'tr-note' }, t('tr.untimed')), list].filter(Boolean));
+  // notes: text without times; errors of the file that were corrected automatically (see transcript.rs)
+  w.el = h('div', { class: 'tr-wrap' }, ...[h('div', { class: 'tr-bar' }, input, count), tr.timed ? null : h('div', { class: 'tr-note' }, t('tr.untimed')),
+    tr.repaired ? h('div', { class: 'tr-note' }, t('tr.repaired')) : null, list].filter(Boolean));
   liveTranscripts.add(w);
   // (after it is on screen: jump to the current section)
   requestAnimationFrame(() => { if (state.ep && state.ep.id === id) w.follow(true); });
@@ -2503,13 +2560,17 @@ $('#btn-import').onclick = startImport;
 //   Shows               the subscribed shows
 //   Latest episodes, Up next, Saved, Downloads   the episodes of that view
 //   show page           the episodes of that show
+//   Transcripts         the transcripts of all episodes in the search index
 // The filters of a view (show filter, download filter, country/category of Discover) still apply to the results. The search text is part
 // of the route (route.q); switching to another view clears it. Independent of the view the user chooses which fields are searched:
-// podcast names, episode titles and podcast descriptions (all three by default, at least one stays selected; remembered in the browser storage).
-state.searchFields = { name: true, eps: true, desc: true };
+// podcast names, episode titles, podcast descriptions and transcripts (all by default, at least one stays selected; remembered in the
+// browser storage). The view 'Transcripts' always searches the transcripts of all episodes.
+// The transcripts (field 'tr', search index - see trindex.rs) are a fourth field; a hit there shows the place in the transcript in the
+// episode row.
+state.searchFields = { name: true, eps: true, desc: true, tr: true };
 try { const f = JSON.parse(localStorage.getItem('searchFields') || 'null'); if (f) Object.assign(state.searchFields, f); } catch {}
-if (!state.searchFields.name && !state.searchFields.eps && !state.searchFields.desc) state.searchFields = { name: true, eps: true, desc: true };
-const SEARCH_FIELDS = [['name', 'search.name'], ['eps', 'search.eps'], ['desc', 'search.desc']];
+if (!state.searchFields.name && !state.searchFields.eps && !state.searchFields.desc && !state.searchFields.tr) state.searchFields = { name: true, eps: true, desc: true, tr: true };
+const SEARCH_FIELDS = [['name', 'search.name'], ['eps', 'search.eps'], ['desc', 'search.desc'], ['tr', 'search.tr']];
 // Search text and fields of a route, as used by the views and the database (q = '' means: no search)
 const searchOf = (route) => ({ q: ((route && route.q) || '').trim(), fields: { ...state.searchFields } });
 // Extra text for the page header while a search is active ('' without a search)
@@ -2792,7 +2853,7 @@ function updateMenu() {
     view: k('view'), search: k('search'), stats: t('stats.open'), fullscreen: k('fullscreen'),
     playback: k('playback'), playPause: k('playPause'), back: t('p.back', { n: SET.skipBack }), fwd: t('p.fwd', { n: SET.skipFwd }),
     window: k('window'), minimize: k('minimize'), zoom: k('zoom'), front: k('front') };
-  for (const v of ['nowplaying', 'home', 'discover', 'shows', 'latest', 'playlists', 'saved', 'downloads', 'history', 'review']) labels[v] = t('nav.' + v);
+  for (const v of ['nowplaying', 'home', 'discover', 'shows', 'latest', 'playlists', 'saved', 'downloads', 'history', 'transcripts', 'review']) labels[v] = t('nav.' + v);
   labels.help = k('help'); labels.helpItem = t('help.item');
   api.setMenu({ labels, discoverOn: viewOn('discover'), homeOn: viewOn('home'), historyOn: viewOn('history'), stats: SET.stats !== false, review: !!state.review });
 }
@@ -2977,6 +3038,9 @@ async function openSettings() {
         try { await api.stats.reset(); toast(t('set.statsResetDone')); } catch (err) { toast(errText(err)); }
         loadReview();
       } }, t('set.statsReset'))),
+      // Transcripts for the search (see trindex.rs)
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.trIndex !== false ? { checked: '' } : {}), onchange: (ev) => saveSetting({ trIndex: ev.target.checked }) }), t('set.trIndex')),
+      h('div', { class: 'set-hint' }, t('set.trIndexHint')),
       updateSection()),
     // Tab 'Sync': synchronisation across devices (folder) and with podcast apps (gpodder)
     panel('sync', await syncSection(), await wordpressSection(), await gpodderSection()),
@@ -3023,6 +3087,218 @@ outBtn.onclick = async () => {
   // (above the button)
   m.style.top = Math.max(8, r.top - m.getBoundingClientRect().height - 6) + 'px';
 };
+/* ================= Chromecast and AirPlay ================= */
+// Chromecast: the core finds the devices in the network (mDNS) and talks to them (see cast.rs); the device itself loads the episode from
+// its address in the feed (a download on this computer cannot be reached by the device). AirPlay (macOS only): the WebView of macOS has
+// the system's own device picker (webkitShowPlaybackTargetPicker) - the media element then plays on the AirPlay device by itself.
+//
+// While casting, the player keeps working unchanged: the properties and methods of the media element that the player uses (currentTime,
+// duration, paused, play, pause, src, playbackRate, error, networkState, readyState) are replaced on the element itself by ones that work
+// on the cast device, and the events the player listens to (play, pause, playing, timeupdate, durationchange, loadedmetadata, ended,
+// error, seeking, seeked) are sent by this section. The real events of the (now silent) element are held back meanwhile. When casting
+// ends, the replacements are removed and the episode goes on locally where the device stopped.
+const cast = {
+  on: false, device: null, // device = { id, name } of the running session
+  paused: true, time: 0, wall: 0, rate: 1, duration: NaN, // state of the device; time was reported at wall (performance.now())
+  url: '', loaded: false, ended: false, err: false, buffering: false,
+  pending: null, // a load that is about to be sent: { autoplay } (play() right after setting src makes it start playing)
+  ticker: null, devices: [], searching: false,
+};
+const castBtn = $('#p-cast');
+const AIRPLAY = typeof media.webkitShowPlaybackTargetPicker === 'function';
+setIcon(castBtn, 'cast', 20);
+// Current position on the device: the last reported one, carried forward while it plays
+const castNow = () => (cast.paused || cast.buffering ? cast.time : cast.time + ((performance.now() - cast.wall) / 1000) * cast.rate);
+const fire = (type) => media.dispatchEvent(new Event(type));
+// Real events of the media element are held back while casting (listeners on the element itself in the capture phase run first)
+for (const type of ['play', 'pause', 'playing', 'timeupdate', 'durationchange', 'loadedmetadata', 'ended', 'error', 'seeking', 'seeked', 'waiting', 'ratechange']) {
+  media.addEventListener(type, (ev) => { if (cast.on && ev.isTrusted) ev.stopImmediatePropagation(); }, true);
+}
+// Source of an episode on the cast device: always the address from the feed
+const castUrl = (e) => (e && e.audio_url) || '';
+// Sends the episode to the device (start = position, autoplay = start playing at once)
+function castLoad(autoplay, start) {
+  const e = state.ep; if (!e || !cast.on) return;
+  cast.loaded = false; cast.ended = false; cast.err = false; cast.duration = e.duration || NaN;
+  cast.time = start; cast.wall = performance.now(); cast.paused = !autoplay; cast.buffering = autoplay;
+  const art = e.image_url || e.show_image || '';
+  api.cast.cmd('load', { url: cast.url, mime: e.mime || '', title: e.title, show: e.show_title || '', art, start, rate: state.speed, autoplay, duration: e.duration || 0 })
+    .catch((err) => toast(t('cast.failed', { e: err.message || err })));
+}
+// The replacements on the media element (see the top of this section)
+const castProps = {
+  currentTime: {
+    get: () => castNow(),
+    set: (v) => {
+      v = Math.max(0, +v || 0);
+      if (cast.pending) { cast.pending.start = v; return; } // (the load is about to go out: it starts there)
+      cast.time = v; cast.wall = performance.now(); fire('seeking');
+      api.cast.cmd('seek', v).catch(() => {});
+      fire('seeked'); fire('timeupdate');
+    },
+  },
+  duration: { get: () => cast.duration },
+  paused: { get: () => cast.paused },
+  ended: { get: () => cast.ended },
+  error: { get: () => (cast.err ? { code: 2, message: 'cast' } : null) },
+  networkState: { get: () => (cast.url ? HTMLMediaElement.NETWORK_IDLE : HTMLMediaElement.NETWORK_NO_SOURCE) },
+  readyState: { get: () => (cast.loaded ? HTMLMediaElement.HAVE_ENOUGH_DATA : HTMLMediaElement.HAVE_NOTHING) },
+  playbackRate: { get: () => cast.rate, set: (v) => { cast.rate = +v || 1; if (cast.loaded) api.cast.cmd('rate', cast.rate).catch(() => {}); } },
+  src: {
+    get: () => cast.url,
+    // A new source: the load goes out a moment later, so that a play() right after it (see playEpisode) can still make it start playing
+    set: () => {
+      const e = state.ep;
+      cast.url = castUrl(e);
+      const start = e && !e.played ? Math.max(0, (e.position || 0) - (e.position > 10 ? 2 : 0)) : 0;
+      cast.pending = { autoplay: false, start };
+      setTimeout(() => { const p = cast.pending; cast.pending = null; if (p) castLoad(p.autoplay, p.start); }, 0);
+    },
+  },
+  play: {
+    value: () => {
+      if (cast.pending) { cast.pending.autoplay = true; }
+      else if (!cast.loaded || cast.ended || cast.err) castLoad(true, cast.ended ? 0 : castNow());
+      else api.cast.cmd('play').catch(() => {});
+      if (cast.paused) { cast.paused = false; cast.wall = performance.now(); fire('play'); }
+      return Promise.resolve();
+    },
+  },
+  pause: {
+    value: () => {
+      if (cast.pending) cast.pending.autoplay = false;
+      else api.cast.cmd('pause').catch(() => {});
+      if (!cast.paused) { cast.time = castNow(); cast.wall = performance.now(); cast.paused = true; fire('pause'); }
+    },
+  },
+};
+// Starts casting to a device: the local playback stops, the episode goes on on the device at the same position
+async function castStart(d) {
+  try {
+    toast(t('cast.connecting', { d: d.name }));
+    const dev = await api.cast.connect(d.id);
+    const wasPlaying = !media.paused, at = media.currentTime || (state.ep && state.ep.position) || 0;
+    if (wasPlaying) { state.wantPlay = true; HTMLMediaElement.prototype.pause.call(media); }
+    for (const [k, v] of Object.entries(castProps)) Object.defineProperty(media, k, { configurable: true, ...v });
+    Object.assign(cast, { on: true, device: dev, paused: true, time: at, wall: performance.now(), rate: state.speed, loaded: false, ended: false, err: false });
+    castBtn.classList.add('on');
+    document.documentElement.classList.add('casting');
+    clearInterval(cast.ticker);
+    cast.ticker = setInterval(() => { if (cast.on && !cast.paused) fire('timeupdate'); }, 1000);
+    if (state.ep) { cast.url = castUrl(state.ep); castLoad(wasPlaying, at); }
+    toast(t('cast.on', { d: dev.name }));
+  } catch (err) { toast(t('cast.failed', { e: err.message || err })); }
+}
+// Ends casting (stop = also stop the device; false if the connection was lost anyway) and goes on locally at the device's position
+function castEnd(stop, error) {
+  if (!cast.on) return;
+  const at = castNow(), wasPlaying = !cast.paused;
+  if (wasPlaying) { cast.time = at; cast.paused = true; fire('pause'); }
+  cast.on = false;
+  clearInterval(cast.ticker);
+  if (stop) api.cast.cmd('stop').catch(() => {});
+  for (const k of Object.keys(castProps)) delete media[k];
+  castBtn.classList.remove('on');
+  document.documentElement.classList.remove('casting');
+  toast(error ? t('cast.lost', { d: cast.device ? cast.device.name : '' }) : t('cast.off'));
+  cast.device = null;
+  // local playback at the same position (the source of the element may still be the one of an earlier episode)
+  if (!state.ep) return;
+  const src = mediaSrc(state.ep);
+  if (media.src !== src) { media.src = src; media.playbackRate = state.speed; }
+  const go = () => { if (Number.isFinite(media.duration)) media.currentTime = Math.min(at, media.duration); if (wasPlaying) togglePlay(); };
+  if (media.readyState >= 1) go(); else media.addEventListener('loadedmetadata', go, { once: true });
+}
+// State reports of the device (see run in cast.rs)
+api.on('cast:status', (s) => {
+  if (!cast.on) return;
+  if (s.state === 'ENDED') { castEnd(false, !!s.error); return; }
+  if (s.state === 'ERROR') { cast.err = true; cast.paused = true; fire('error'); return; }
+  if (typeof s.time === 'number') { cast.time = s.time; cast.wall = performance.now(); }
+  if (typeof s.rate === 'number' && s.rate > 0) cast.rate = s.rate;
+  if (typeof s.duration === 'number' && s.duration > 0 && s.duration !== cast.duration) { cast.duration = s.duration; fire('durationchange'); }
+  if (!cast.loaded && (s.state === 'PLAYING' || s.state === 'PAUSED' || s.state === 'BUFFERING')) { cast.loaded = true; fire('loadedmetadata'); }
+  cast.buffering = s.state === 'BUFFERING';
+  if (s.state === 'PLAYING' && cast.paused) { cast.paused = false; fire('play'); fire('playing'); }
+  else if (s.state === 'PLAYING') fire('playing');
+  else if (s.state === 'PAUSED' && !cast.paused) { cast.paused = true; fire('pause'); }
+  else if (s.state === 'IDLE' && cast.loaded) {
+    // the episode has run to its end on the device (other idle reasons: stopped on the device, error)
+    const wasPaused = cast.paused;
+    cast.paused = true; cast.loaded = false;
+    if (s.idle === 'FINISHED') { cast.ended = true; if (!wasPaused) fire('pause'); fire('ended'); }
+    else if (s.idle === 'ERROR') { cast.err = true; fire('error'); }
+    else if (!wasPaused) fire('pause');
+  }
+  fire('timeupdate');
+});
+api.on('cast:devices', (d) => { cast.devices = d.devices || []; cast.searching = !!d.searching; if (castPaint) castPaint(); });
+let castPaint = null;
+// Button of the player: menu with 'This device', the Chromecast devices found (a search starts when it is opened) and AirPlay on macOS
+castBtn.onclick = async () => {
+  try { const r = await api.cast.discover(); cast.devices = r.devices || []; cast.searching = r.searching; } catch { /* not available */ }
+  const r = castBtn.getBoundingClientRect();
+  const paint = () => {
+    const items = [
+      { label: t('cast.local'), icon: cast.on ? null : 'check', run: () => castEnd(true) },
+      ...cast.devices.map((d) => ({ label: d.name, icon: cast.on && cast.device && cast.device.id === d.id ? 'check' : 'cast', run: () => { if (!(cast.on && cast.device.id === d.id)) castStart(d); } })),
+    ];
+    if (cast.searching) items.push({ label: t('cast.searching'), run: () => {} });
+    else if (!cast.devices.length) items.push({ label: t('cast.none'), run: () => {} });
+    if (AIRPLAY) items.push('-', { label: t('cast.airplay'), icon: 'airplay', run: () => { if (cast.on) castEnd(true); media.webkitShowPlaybackTargetPicker(); } });
+    const m = popup(r.left, r.top, items);
+    m.classList.add('out-menu');
+    m.style.top = Math.max(8, r.top - m.getBoundingClientRect().height - 6) + 'px';
+    return m;
+  };
+  let m = paint();
+  // (the menu is drawn again when the search finds something - as long as it is open)
+  castPaint = () => { if (m.isConnected) m = paint(); else castPaint = null; };
+};
+// AirPlay: the button shows that the episode plays on an AirPlay device
+if (AIRPLAY) media.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => castBtn.classList.toggle('on', !!media.webkitCurrentPlaybackTargetIsWireless || cast.on));
+// A session that still runs after a reload of the UI is ended (the UI has lost its state)
+api.cast.active().then((a) => { if (a) api.cast.cmd('stop').catch(() => {}); }).catch(() => {});
+
+/* ================= Android: notification, lock screen, widget, Android Auto ================= */
+// The native part of the Android version (see mobile.rs and src-tauri/android) shows the playing episode in a notification, on the lock
+// screen, in the home screen widget and in Android Auto, and keeps the program running while the screen is off. The UI reports the state
+// to it; its buttons arrive as 'media:remote'.
+if (api.platform === 'android') {
+  let lastReport = 0;
+  const report = (force) => {
+    const n = performance.now();
+    if (!force && n - lastReport < 5000) return;
+    lastReport = n;
+    const e = state.ep;
+    api.mediaState({
+      playing: !!e && !media.paused, id: e ? e.id : 0, title: e ? e.title : '', show: e ? e.show_title || '' : '',
+      art: e ? e.image_url || e.show_image || '' : '', position: e ? media.currentTime || 0 : 0,
+      duration: e ? (Number.isFinite(media.duration) ? media.duration : e.duration || 0) : 0, rate: state.speed,
+      hasNext: state.queueIds.size > 0, skipBack: SET.skipBack, skipFwd: SET.skipFwd,
+      labels: { app: 'Podcasts', play: t('ep.play'), pause: t('ep.pause'), back: t('p.back', { n: SET.skipBack }), forward: t('p.fwd', { n: SET.skipFwd }),
+        next: t('cast.next'), upNext: t('nav.queue'), continue: t('v.continue'), latest: t('nav.latest'), nothing: t('cast.nothing') },
+    }).catch(() => {});
+  };
+  for (const type of ['play', 'pause', 'ended', 'loadedmetadata', 'seeked', 'ratechange']) media.addEventListener(type, () => report(true));
+  media.addEventListener('timeupdate', () => report(false));
+  api.on('data:changed', () => report(true));
+  // Buttons of the notification, the lock screen, headsets, the widget and Android Auto
+  api.on('media:remote', async (r) => {
+    switch (r.action) {
+      case 'play': if (media.paused) togglePlay(); else report(true); break;
+      case 'pause': if (!media.paused) togglePlay(); else report(true); break;
+      case 'toggle': togglePlay(); break;
+      case 'back': seekBy(-SET.skipBack); break;
+      case 'forward': seekBy(SET.skipFwd); break;
+      case 'seek': if (Number.isFinite(media.duration)) media.currentTime = Math.max(0, Math.min(+r.pos || 0, media.duration)); break;
+      case 'next': { const next = await api.queue.pop(); if (next) { state.queueIds.delete(next); state.ep = null; await playEpisode(next); } break; }
+      case 'playId': if (r.id) { if (state.ep && state.ep.id === r.id) { if (media.paused) togglePlay(); } else await playEpisode(+r.id); } break;
+      case 'state': report(true); break;
+    }
+  });
+  report(true);
+}
 // Row 'Output device' of the settings: system default and the devices found; a chosen device that is not connected stays in the list (marked)
 // Download rules in the settings (see apply_rules in downloads.rs): delete played downloads (never, at once, after days), number of
 // downloads per podcast, storage limit (with the used storage), and for automatic downloads: not over metered connections, only within

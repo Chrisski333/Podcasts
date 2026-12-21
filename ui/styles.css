@@ -654,3 +654,14 @@ select.inp { height: 32px; padding: 0 8px; max-width: none; }
 .mobile .grid, .mobile .pl-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 16px 12px; }
 .mobile .two, .mobile .stat-grid { grid-template-columns: 1fr; }
 .mobile #toast { bottom: 160px; max-width: 90vw; }
+
+/* Seasons on the show page (chips above the episode list) and the kind of an episode (trailer / bonus) in its meta line */
+.season-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.ep-kind { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 10.5px; font-weight: 600; line-height: 16px;
+  text-transform: uppercase; letter-spacing: .03em; color: var(--accent); border: 1px solid var(--accent); vertical-align: 1px; }
+/* Hit of the transcript search in an episode row: time and the place in the text (found words marked); a click plays from there */
+.trhit { display: flex; gap: 8px; align-items: baseline; margin: 3px 0 6px; font-size: 13px; color: var(--fg2); cursor: pointer; border-radius: var(--radius-in); padding: 3px 6px; background: var(--card); }
+.trhit:hover { color: var(--fg); }
+.trhit-t { flex: none; display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
+.trhit-x { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.trhit mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 2px; }

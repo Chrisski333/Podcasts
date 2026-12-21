@@ -17,7 +17,9 @@
   const inv = (ch) => (...args) => T.core.invoke('call', { ch, args: args.map((a) => (a === undefined ? null : a)) });
   // Events the UI may receive (all others are ignored)
   const EVENTS = new Set(['data:changed', 'dl:state', 'dl:progress', 'refresh:state', 'opml:progress', 'menu:cmd', 'notify:new', 'sync:status',
-    'sync:applied', 'settings:changed', 'update:state', 'gp:status', 'wp:status']);
+    'sync:applied', 'settings:changed', 'update:state', 'gp:status', 'wp:status',
+    // Chromecast (see cast.rs) and the buttons of the Android notification, lock screen, widget and Android Auto (see mobile.rs)
+    'cast:devices', 'cast:status', 'media:remote']);
 
   window.podcasts = {
     platform: env.platform,
@@ -31,12 +33,13 @@
       subscribeId: inv('shows:subscribeId'), unsubscribe: inv('shows:unsubscribe'), setAuto: inv('shows:setAuto'),
       refresh: inv('shows:refresh'), latestEp: inv('shows:latestEp'), info: inv('shows:info'), update: inv('shows:update'),
       resetInfo: inv('shows:resetInfo'), markAllPlayed: inv('shows:markAllPlayed'), search: inv('shows:search'),
+      seasons: inv('shows:seasons'),
     },
     search: { query: inv('search:query'), top: inv('search:top') },
     eps: {
       count: inv('eps:count'), range: inv('eps:range'), get: inv('eps:get'), progress: inv('eps:progress'), setPlayed: inv('eps:setPlayed'),
       setSaved: inv('eps:setSaved'), setKeep: inv('eps:setKeep'), extras: inv('eps:extras'), chapters: inv('eps:chapters'),
-      transcript: inv('eps:transcript'),
+      transcript: inv('eps:transcript'), trIndex: inv('trindex:status'),
     },
     people: { show: inv('people:show'), get: inv('people:get') },
     update: { state: inv('update:state'), check: inv('update:check') },
@@ -61,6 +64,10 @@
     setMenu: inv('menu:labels'),
     feed: { saveDebug: inv('feed:saveDebug') },
     setPlaying: inv('app:playing'),
+    // Chromecast: search, connect, commands (load/play/pause/seek/rate/stop), running session
+    cast: { discover: inv('cast:discover'), connect: inv('cast:connect'), cmd: inv('cast:cmd'), active: inv('cast:active') },
+    // Player state for the native Android part (notification, lock screen, widget, Android Auto); does nothing on the desktop
+    mediaState: inv('media:state'),
     home: { sections: inv('home:sections'), external: inv('home:external'), hideCont: inv('home:hideCont') },
     showWindow: inv('app:show'),
     startupTimes: inv('app:startup'),

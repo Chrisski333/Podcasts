@@ -580,7 +580,11 @@ pub struct Episode {
     pub is_video: bool,
     pub image: Option<String>,
     pub season: Option<i64>,
+    /// Name of the season (<podcast:season name="...">), if the feed gives one
+    pub season_name: Option<String>,
     pub episode_no: Option<i64>,
+    /// Kind of episode (<itunes:episodeType>): 'trailer', 'bonus' or '' (a normal episode, 'full')
+    pub ep_type: String,
     pub chapters_url: Option<String>,
     pub chapters: Vec<Chapter>,
     pub transcripts: Vec<Transcript>,
@@ -749,8 +753,18 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
             url,
             mime,
             image: it.child("itunes:image").and_then(|i| i.attr("href")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-            season: parse_int(&it.ctext("itunes:season")),
-            episode_no: parse_int(&it.ctext("itunes:episode")),
+            // (the season from iTunes, else from Podcasting 2.0 <podcast:season>, which may also name it)
+            season: parse_int(&it.ctext("itunes:season")).or_else(|| parse_int(&it.ctext("podcast:season"))),
+            season_name: it
+                .child("podcast:season")
+                .and_then(|x| x.attr("name"))
+                .map(|n| strip_tags(n).chars().take(120).collect::<String>())
+                .filter(|n| !n.trim().is_empty()),
+            episode_no: parse_int(&it.ctext("itunes:episode")).or_else(|| parse_int(&it.ctext("podcast:episode"))),
+            ep_type: match it.ctext("itunes:episodeType").trim().to_ascii_lowercase().as_str() {
+                t @ ("trailer" | "bonus") => t.to_string(),
+                _ => String::new(),
+            },
             chapters_url: web_url(it.child("podcast:chapters").and_then(|c| c.attr("url"))),
             chapters: psc_chapters(it),
             transcripts: transcripts(it),
@@ -765,7 +779,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
 /// Fingerprint of a feed: SHA-1 of its text plus PARSER_VERSION. If a feed has the same fingerprint as at its last update, nothing in it
 /// changed: it is then neither read nor written again (most feeds do not change between two updates, and most servers do not support
 /// conditional requests). PARSER_VERSION is raised whenever the reading of feeds changes, so that every feed is read anew once.
-const PARSER_VERSION: &str = "3.0.0";
+const PARSER_VERSION: &str = "3.0.2";
 pub fn fingerprint(xml: &str) -> String {
     let mut h = Sha1::new();
     h.update(PARSER_VERSION.as_bytes());

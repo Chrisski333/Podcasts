@@ -8,9 +8,9 @@
 //!   3. the chapter marks (CHAP frames) of the ID3 tag at the start of an MP3 file - many podcast tools (Podlove, Auphonic, Hindenburg, ...)
 //!      write them; read from the downloaded file or the first bytes of the file on the server
 //!
-//! Transcript { timed, lang, segments: [{ start, end, speaker, text }] } (start/end in seconds; timed = false: only text without times),
-//! from the transcript files of <podcast:transcript>, by preference JSON, WebVTT, SRT, HTML, plain text. Very short pieces (word by word,
-//! as in many JSON and VTT files) are joined into readable sections: until the end of a sentence, a change of speaker or about 30 seconds.
+//! Transcript { timed, repaired, lang, segments: [{ start, end, speaker, text }] } (start/end in seconds; timed = false: only text
+//! without times), from the transcript files of <podcast:transcript>, by preference JSON, WebVTT, SRT, HTML, plain text. Reading the files
+//! - including the correction of their errors - is done by transcript.rs.
 
 use crate::core::{Core, lock, now_ms};
 use crate::db::{exec, row};
@@ -76,6 +76,13 @@ where
 
 /// Text of a web address (at most MAX_FILE; a byte order mark at the start is removed)
 async fn get_text(core: &Arc<Core>, url: &str) -> Result<String> {
+    let (buf, _) = get_bytes(core, url).await?;
+    let s = String::from_utf8_lossy(&buf).into_owned();
+    Ok(s.strip_prefix('\u{feff}').map(String::from).unwrap_or(s))
+}
+
+/// Content of a web address (at most MAX_FILE) and the charset the server names in its Content-Type, if any
+async fn get_bytes(core: &Arc<Core>, url: &str) -> Result<(Vec<u8>, Option<String>)> {
     let res = core.http.get(url).send().await?;
     if !res.status().is_success() {
         bail!("HTTP {}", res.status().as_u16());
@@ -83,6 +90,11 @@ async fn get_text(core: &Arc<Core>, url: &str) -> Result<String> {
     if res.content_length().unwrap_or(0) as usize > MAX_FILE {
         bail!("File too large");
     }
+    let charset = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|ct| ct.split(';').find_map(|p| p.trim().strip_prefix("charset=").map(|c| c.trim_matches('"').to_string())));
     let mut buf = Vec::new();
     let mut st = res.bytes_stream();
     while let Some(ch) = st.next().await {
@@ -91,8 +103,7 @@ async fn get_text(core: &Arc<Core>, url: &str) -> Result<String> {
             bail!("File too large");
         }
     }
-    let s = String::from_utf8_lossy(&buf).into_owned();
-    Ok(s.strip_prefix('\u{feff}').map(String::from).unwrap_or(s))
+    Ok((buf, charset))
 }
 
 /// The first `need` bytes of a file on the server (Range request; if the server ignores it, the download is stopped after `need` bytes)
@@ -333,6 +344,10 @@ pub async fn chapters(core: &Arc<Core>, id: i64) -> Vec<Value> {
 
 /* ---------- Transcripts ---------- */
 
+/// Version of the transcript reader (transcript.rs): part of the cache key, so that transcripts read by an older version - perhaps
+/// wrongly - are read again
+const TR_VERSION: u32 = 2;
+
 /// Rank of a transcript format (lower = preferred): JSON, WebVTT, SRT, HTML, plain text; 99 = unknown
 fn rank(t: &Value) -> usize {
     let ty = t["type"].as_str().filter(|s| !s.is_empty()).or(t["url"].as_str()).unwrap_or("").to_lowercase();
@@ -340,141 +355,52 @@ fn rank(t: &Value) -> usize {
     pref.iter().position(|ws| ws.iter().any(|w| ty.contains(w))).unwrap_or(99)
 }
 
-/// Time stamp of WebVTT/SRT ('01:02:03.456', '02:03,456') in seconds
-fn stamp(s: &str) -> Option<f64> {
-    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})").unwrap());
-    let m = RE.captures(s)?;
-    let n = |i: usize| m.get(i).map(|x| x.as_str().parse::<f64>().unwrap_or(0.0)).unwrap_or(0.0);
-    Some(n(1) * 3600.0 + n(2) * 60.0 + n(3) + format!("0.{}", &m[4]).parse::<f64>().unwrap_or(0.0))
-}
-
-/// Text without tags, common entities decoded, white space joined
-fn clean_text(s: &str) -> String {
-    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").unwrap());
-    let t = TAG.replace_all(s, "");
-    let t = t.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
-    t.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A transcript segment
-fn seg(start: Option<f64>, end: Option<f64>, speaker: &str, text: String) -> Value {
-    json!({ "start": start, "end": end, "speaker": speaker, "text": text })
-}
-
-/// Cues of WebVTT and SRT: blocks with a time line 'start --> end' and text lines (a voice tag <v Name> names the speaker)
-pub fn read_cues(text: &str) -> Vec<Value> {
-    static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n\s*\n").unwrap());
-    static VOICE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<v(?:\.[^ >]*)?\s+([^>]+)>").unwrap());
-    let text = text.replace('\r', "");
-    let mut out = vec![];
-    for block in BLOCK.split(&text) {
-        let lines: Vec<&str> = block.split('\n').collect();
-        let Some(i) = lines.iter().position(|l| l.contains("-->")) else { continue };
-        let (a, b) = lines[i].split_once("-->").unwrap_or((lines[i], ""));
-        let body = lines[i + 1..].join(" ");
-        let speaker = VOICE.captures(&body).map(|m| m[1].trim().to_string()).unwrap_or_default();
-        let body = clean_text(&body);
-        if let Some(start) = stamp(a)
-            && !body.is_empty()
-        {
-            out.push(seg(Some(start), stamp(b), &speaker, body));
-        }
-    }
-    out
-}
-
-/// Podcasting 2.0 JSON transcript: { segments: [{ startTime, endTime, speaker, body }] }
-pub fn read_json(text: &str) -> Vec<Value> {
-    let Ok(j) = serde_json::from_str::<Value>(text) else { return vec![] };
-    let num = |v: &Value| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()));
-    j["segments"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|s| {
-                    let start = num(&s["startTime"]).filter(|x| x.is_finite())?;
-                    let text = clean_text(&match &s["body"] { Value::String(x) => x.clone(), Value::Null => String::new(), o => o.to_string() });
-                    (!text.is_empty()).then(|| seg(Some(start), num(&s["endTime"]), s["speaker"].as_str().unwrap_or(""), text))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Untimed text: paragraphs of an HTML page or a text file (at most 5000)
-fn read_paragraphs(text: &str, html: bool) -> Vec<Value> {
-    static SCRIPTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<script[\s\S]*?</script>|<style[\s\S]*?</style>").unwrap());
-    static BREAKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</(p|div|li|h\d)>|<br\s*/?>").unwrap());
-    static PARA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r?\n\s*\r?\n").unwrap());
-    let t = if html { BREAKS.replace_all(&SCRIPTS.replace_all(text, ""), "\n\n").into_owned() } else { text.to_string() };
-    PARA.split(&t).map(clean_text).filter(|p| !p.is_empty()).take(5000).map(|p| seg(None, None, "", p)).collect()
-}
-
-/// Joins short pieces into sections (same speaker, up to the end of a sentence after at least 8 seconds, at most about 30 seconds)
-pub fn join(segs: Vec<Value>) -> Vec<Value> {
-    let mut out: Vec<Value> = vec![];
-    for s in segs {
-        let start = s["start"].as_f64().unwrap_or(0.0);
-        if let Some(last) = out.last_mut() {
-            let lt = last["text"].as_str().unwrap_or("").to_string();
-            let ends = lt.ends_with(['.', '!', '?', '…', '»', '"', '“', '”']);
-            let dt = start - last["start"].as_f64().unwrap_or(0.0);
-            if last["speaker"] == s["speaker"] && dt < 30.0 && !(ends && dt >= 8.0) {
-                last["text"] = json!(format!("{lt} {}", s["text"].as_str().unwrap_or("")));
-                if s["end"].as_f64().is_some() {
-                    last["end"] = s["end"].clone();
-                }
-                continue;
-            }
-        }
-        out.push(s);
-    }
-    out
-}
-
-/// Reads one transcript file of the format rank `kind`
-fn read_transcript(text: &str, kind: usize, lang: &str) -> Result<Value> {
-    let mut segs = match kind {
-        0 => read_json(text),
-        1 | 2 => read_cues(text),
-        _ => read_paragraphs(text, kind == 3),
-    };
-    // (a file whose type is wrong: look at the content)
-    if segs.is_empty() && text.contains("-->") {
-        segs = read_cues(text);
-    }
-    if segs.is_empty() {
-        static HTML: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<\w+[^>]*>").unwrap());
-        segs = read_paragraphs(text, HTML.is_match(text));
-    }
-    if segs.is_empty() {
-        return Err(anyhow!("empty"));
-    }
-    let timed = segs.iter().all(|s| s["start"].as_f64().is_some());
-    let mut segs = if timed { join(segs) } else { segs };
-    segs.truncate(20000);
-    Ok(json!({ "timed": timed, "lang": lang, "segments": segs }))
-}
-
-/// The transcript of an episode (see the top of this file), or null
+/// The transcript of an episode (see the top of this file) as sent to the UI, or null. The files are tried in the order of their
+/// format; the first one with times wins, otherwise the first readable one (a file without times is only used if no other file has
+/// times). Read transcripts also go into the search index (see trindex.rs).
 pub async fn transcript(core: &Arc<Core>, id: i64) -> Value {
+    let v = load_transcript(core, id, true).await;
+    if !v.is_null() {
+        crate::trindex::store(core, id, &v).await;
+    }
+    v
+}
+
+/// Loads and reads the transcript of an episode (see transcript). `use_cache` = keep the result in ext_cache (not for the loading in the
+/// background for the search index, which would otherwise fill the cache with transcripts nobody opens)
+pub async fn load_transcript(core: &Arc<Core>, id: i64, use_cache: bool) -> Value {
     let Ok(Some(tr)) = core.db.read(move |c| crate::db::one::<String, _>(c, "SELECT transcripts FROM episodes WHERE id=?", [id])).await else {
         return Value::Null;
     };
     let mut list: Vec<Value> = serde_json::from_str::<Vec<Value>>(&tr).unwrap_or_default().into_iter().filter(|t| is_web(t["url"].as_str().unwrap_or(""))).collect();
     list.sort_by_key(rank);
+    let mut untimed: Option<Value> = None;
     for t in list {
         let url = t["url"].as_str().unwrap_or("").to_string();
-        let r = cached(core, &format!("tr:{url}"), || async {
-            let text = get_text(core, &url).await?;
-            read_transcript(&text, rank(&t), t["lang"].as_str().unwrap_or(""))
-        })
-        .await;
+        let load = || async {
+            let (bytes, charset) = get_bytes(core, &url).await?;
+            let (text, enc_fixed) = crate::transcript::decode(&bytes, charset.as_deref());
+            let mut tr = crate::transcript::read(&text, rank(&t)).ok_or_else(|| anyhow!("empty"))?;
+            tr.repaired |= enc_fixed;
+            Ok(tr.to_json(t["lang"].as_str().unwrap_or("")))
+        };
+        let key = format!("tr{TR_VERSION}:{url}");
+        let r = if use_cache {
+            cached(core, &key, load).await
+        } else {
+            match cache_get(core, &key).await {
+                Some(v) => Ok(v),
+                None => load().await,
+            }
+        };
         if let Ok(v) = r {
-            return v;
+            if v["timed"].as_bool() == Some(true) {
+                return v;
+            }
+            untimed.get_or_insert(v);
         }
     }
-    Value::Null
+    untimed.unwrap_or(Value::Null)
 }
 
 /// Removes old entries of the cache (at startup)
@@ -485,29 +411,6 @@ pub async fn cleanup(core: &Arc<Core>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cues_and_join() {
-        let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\n<v Anna>Hello\n\n00:00:02.500 --> 00:00:04.000\n<v Anna>world.\n\n00:00:40.000 --> 00:00:41.000\n<v Ben>Hi &amp; bye";
-        let c = read_cues(vtt);
-        assert_eq!(c.len(), 3);
-        assert_eq!(c[0]["speaker"], "Anna");
-        let j = join(c);
-        assert_eq!(j.len(), 2);
-        assert_eq!(j[0]["text"], "Hello world.");
-        assert_eq!(j[0]["end"], 4.0);
-        assert_eq!(j[1]["text"], "Hi & bye");
-    }
-
-    #[test]
-    fn srt_and_json() {
-        let srt = "1\r\n00:01:00,500 --> 00:01:02,000\r\nText one\r\n\r\n2\r\n00:01:03,000 --> 00:01:04,000\r\nText two";
-        let c = read_cues(srt);
-        assert_eq!(c[0]["start"], 60.5);
-        let j = read_json(r#"{"segments":[{"startTime":1.5,"endTime":2,"speaker":"A","body":"Hi"},{"startTime":"x","body":"skip"}]}"#);
-        assert_eq!(j.len(), 1);
-        assert_eq!(j[0]["start"], 1.5);
-    }
 
     #[test]
     fn id3() {

@@ -21,8 +21,7 @@ back through the views), but choosing a download folder and the folder synchroni
 the screen off; a notification, the lock screen, headset buttons, a home screen widget and Android Auto control it (see "Android" below).
 
 iPhone and iPad (test version, since 3.1.1): the pre-release [ios-test](https://github.com/Chrisski333/Podcasts/releases/tag/ios-test)
-holds `Mediaverse-Podcasts-<version>-ios.ipa` and, for the iOS simulator of Xcode on a Mac with Apple silicon,
-`...-ios-simulator.zip`. The app is not in the App Store: without signing secrets (see "Builds on GitHub") the `.ipa` is unsigned and has
+holds `Mediaverse-Podcasts-<version>-ios.ipa`. The app is not in the App Store: without signing secrets (see "Builds on GitHub") the `.ipa` is unsigned and has
 to be signed with your own Apple account while installing, e.g. with Sideloadly or AltStore on a computer (a free Apple account works;
 such an installation runs for 7 days and is then signed again). Playback goes on in the background and with the screen locked; backups
 and exported files are in the Files app under "On My iPhone" > "Podcasts". Like on Android, a download folder and the folder
@@ -75,7 +74,7 @@ the commit message. Without the repository secrets `ANDROID_KEYSTORE` (keystore 
 
 iOS/iPadOS: the workflow `.github/workflows/ios.yml` runs on macOS, generates the Xcode project (`tauri ios init`, not part of the
 repository; `src-tauri/Info.ios.plist` adds background audio, the Documents folder in the Files app, plain HTTP and the local network),
-builds the app for devices (`.ipa`) and for the simulator and replaces the files of the pre-release `ios-test`. It runs from the Actions
+builds the app for devices (`.ipa`) and replaces the files of the pre-release `ios-test`. It runs from the Actions
 tab ("iOS" -> "Run workflow") or for a push with `[ios]` or `[build]` in the commit message. With the repository secrets
 `IOS_CERTIFICATE` (signing certificate, .p12 as base64), `IOS_CERTIFICATE_PASSWORD`, `IOS_MOBILE_PROVISION` (provisioning profile as
 base64) and `APPLE_DEVELOPMENT_TEAM` of a paid Apple Developer account the `.ipa` is signed for the devices of the profile (ad hoc);

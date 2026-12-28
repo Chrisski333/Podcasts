@@ -1,7 +1,5 @@
-# iOS/iPadOS test version: builds the app for iPhone and iPad and publishes it as the pre-release 'ios-test' (replaced by every build)
-# and as an artifact of the run:
-#   Mediaverse-Podcasts-<version>-ios.ipa            the app for real devices (64-bit ARM)
-#   Mediaverse-Podcasts-<version>-ios-simulator.zip  the app for the iOS simulator of Xcode on a Mac with Apple silicon
+# iOS/iPadOS test version: builds the app for iPhone and iPad (Mediaverse-Podcasts-<version>-ios.ipa, 64-bit ARM) and publishes it as
+# the pre-release 'ios-test' (replaced by every build) and as an artifact of the run.
 #
 # Runs on demand (Actions → iOS → Run workflow) and on pushes to main whose commit message contains [ios] or [build].
 #
@@ -38,10 +36,10 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
-      # Rust with the targets of iPhones/iPads (64-bit ARM) and of the simulator on Apple silicon
+      # Rust with the target of iPhones/iPads (64-bit ARM)
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -93,10 +91,6 @@ jobs:
             echo "::notice::No signing secrets - the .ipa is unsigned (sign it with your Apple account before installing, see the top of ios.yml)"
             npx tauri ios build --target aarch64 --no-sign --ci
           fi
-      - name: Build the app for the simulator
-        env:
-          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM || '0000000000' }}
-        run: npx tauri ios build --target aarch64-sim --no-sign --ci
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,17 +100,11 @@ jobs:
           ipa=$(find src-tauri/gen/apple/build -name '*.ipa' | head -1)
           [ -n "$ipa" ] || { echo "no .ipa found"; find src-tauri/gen/apple/build -maxdepth 3; exit 1; }
           cp "$ipa" "out/Mediaverse-Podcasts-$v-ios.ipa"
-          sim=$(find src-tauri/gen/apple/build -path '*sim*' -name '*.app' -maxdepth 3 | head -1)
-          if [ -n "$sim" ]; then
-            (cd "$(dirname "$sim")" && ditto -c -k --keepParent "$(basename "$sim")" "$GITHUB_WORKSPACE/out/Mediaverse-Podcasts-$v-ios-simulator.zip")
-          else
-            echo "::warning::no simulator app found"; find src-tauri/gen/apple/build -maxdepth 3
-          fi
           ls -la out
           # Pre-release 'ios-test': created once, its files are replaced by every build
           if ! gh release view ios-test >/dev/null 2>&1; then
             gh release create ios-test --prerelease --target "$GITHUB_SHA" --title "iOS/iPadOS test version" \
-              --notes "Test version of AUTEVICO Mediaverse Podcasts for iPhone and iPad. The .ipa is not from the App Store: sign it with your own Apple account before installing (e.g. with Sideloadly or AltStore). The -simulator.zip runs in the iOS simulator of Xcode on a Mac with Apple silicon. This version is replaced by every new test build."
+              --notes "Test version of AUTEVICO Mediaverse Podcasts for iPhone and iPad. The .ipa is not from the App Store: sign it with your own Apple account before installing (e.g. with Sideloadly or AltStore). This version is replaced by every new test build."
           fi
           gh release view ios-test --json assets --jq '.assets[].name' | while read -r a; do gh release delete-asset ios-test "$a" -y; done
           gh release upload ios-test out/* --clobber

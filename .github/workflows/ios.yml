@@ -28,7 +28,8 @@ concurrency:
 jobs:
   ipa:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ios]') || contains(github.event.head_commit.message, '[build]')
-    runs-on: macos-latest
+    # (Intel Mac: GitHub's Apple-silicon runners were often not available; the iOS apps are cross-built for ARM either way)
+    runs-on: macos-15-intel
     permissions:
       contents: write
     steps:

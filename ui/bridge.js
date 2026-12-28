@@ -28,12 +28,21 @@
     art: (url) => (url ? `${env.art}?u=${encodeURIComponent(url)}` : ''),
     // Address of a downloaded episode on the local media server of the core (with seeking, see media.rs)
     mediaUrl: (id) => env.media + id,
+    // Address of an episode streamed through the local media server (private feeds with a login, sound processing; see media.rs)
+    streamUrl: (id) => env.media + 's/' + id,
     shows: {
       list: inv('shows:list'), get: inv('shows:get'), preview: inv('shows:preview'), subscribe: inv('shows:subscribe'),
       subscribeId: inv('shows:subscribeId'), unsubscribe: inv('shows:unsubscribe'), setAuto: inv('shows:setAuto'),
       refresh: inv('shows:refresh'), latestEp: inv('shows:latestEp'), info: inv('shows:info'), update: inv('shows:update'),
       resetInfo: inv('shows:resetInfo'), markAllPlayed: inv('shows:markAllPlayed'), search: inv('shows:search'),
       seasons: inv('shows:seasons'),
+    },
+    // Login of private feeds (see auth.rs): ids of the shows with a login; set (show, user, password) - an empty user removes it
+    auth: { shows: inv('auth:shows'), set: inv('auth:set') },
+    // Bookmarks with notes (see bookmarks.rs)
+    bookmarks: {
+      add: inv('bookmarks:add'), list: inv('bookmarks:list'), ofEp: inv('bookmarks:ofEp'), count: inv('bookmarks:count'), note: inv('bookmarks:note'),
+      remove: inv('bookmarks:remove'),
     },
     search: { query: inv('search:query'), top: inv('search:top') },
     eps: {
@@ -68,6 +77,8 @@
     cast: { discover: inv('cast:discover'), connect: inv('cast:connect'), cmd: inv('cast:cmd'), active: inv('cast:active') },
     // Player state for the native Android part (notification, lock screen, widget, Android Auto); does nothing on the desktop
     mediaState: inv('media:state'),
+    // Shake detection while the sleep timer runs (Android; does nothing on the desktop)
+    shake: inv('media:shake'),
     home: { sections: inv('home:sections'), external: inv('home:external'), hideCont: inv('home:hideCont') },
     showWindow: inv('app:show'),
     startupTimes: inv('app:startup'),

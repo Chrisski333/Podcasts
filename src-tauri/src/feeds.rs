@@ -29,12 +29,21 @@ pub fn is_web(u: &str) -> bool {
 
 /// Loads a feed (conditionally with ETag / Last-Modified if given). Redirects are followed here one by one (at most 10) so that their status
 /// codes are known. The whole request may take at most 30 seconds.
+///
+/// Private feeds (see auth.rs): the login of the feed is sent to the host of the feed (also after a redirect to the same host). An answer
+/// 401 gives the error 'AUTH_REQUIRED' (no login known) or 'AUTH_FAILED' (the login was refused) - the UI then asks for the login.
 pub async fn fetch_feed(core: &Arc<Core>, url: &str, cond: Option<(Option<String>, Option<String>)>) -> Result<Fetched> {
+    let login = crate::auth::for_url(core, url).await;
+    let first = url.to_string();
     let fut = async {
         let mut url = url.to_string();
         let mut hops: Vec<(u16, String)> = Vec::new();
         loop {
             let mut req = core.http_feed.get(&url).header("Accept", "application/rss+xml, application/xml, text/xml, */*");
+            let sent = login.as_ref().filter(|_| crate::auth::may_send(&first, &url, false));
+            if let Some((u, p)) = sent {
+                req = req.basic_auth(u, Some(p));
+            }
             if let Some((etag, lm)) = &cond {
                 if let Some(e) = etag {
                     req = req.header("If-None-Match", e);
@@ -58,6 +67,9 @@ pub async fn fetch_feed(core: &Arc<Core>, url: &str, cond: Option<(Option<String
             let moved_to = if !hops.is_empty() && hops.iter().all(|(c, _)| *c == 301 || *c == 308) { hops.last().map(|h| h.1.clone()) } else { None };
             if st == 304 {
                 return Ok(Fetched { not_modified: true, text: String::new(), etag: None, lm: None, moved_to });
+            }
+            if st == 401 {
+                bail!(if sent.is_some() { "AUTH_FAILED" } else { "AUTH_REQUIRED" });
             }
             if !(200..300).contains(&st) {
                 bail!("HTTP {st}");
@@ -300,7 +312,13 @@ pub async fn load_feed(core: &Arc<Core>, url: &str, subscribe: bool) -> Result<V
             return Ok(dup_result(d));
         }
     }
-    let meta = fetch_feed(core, &feed_url, None).await?;
+    let meta = match fetch_feed(core, &feed_url, None).await {
+        Ok(m) => m,
+        Err(e) => {
+            crate::auth::take_pending(&feed_url); // (a refused login is not kept; the UI asks again)
+            return Err(e);
+        }
+    };
     // A feed that moved for good (permanent redirect) is stored under its new address right away
     if let Some(m) = meta.moved_to.as_ref().filter(|m| is_web(m)) {
         feed_url = m.clone();
@@ -314,6 +332,7 @@ pub async fn load_feed(core: &Arc<Core>, url: &str, subscribe: bool) -> Result<V
         }
     };
     let (etag, lm) = (meta.etag.clone(), meta.lm.clone());
+    let login = crate::auth::take_pending(url).or_else(|| crate::auth::take_pending(&feed_url));
     core.db
         .write(move |c| {
             // (the check and the write happen under the same lock -> no race during a parallel import)
@@ -323,6 +342,10 @@ pub async fn load_feed(core: &Arc<Core>, url: &str, subscribe: bool) -> Result<V
                 }
             let (id, new_ids) = apply_feed(c, &feed_url, &feed, etag.as_deref(), lm.as_deref(), subscribe)?;
             exec(c, "UPDATE shows SET feed_hash=? WHERE id=?", params![feed.hash, id])?;
+            // the login entered in the 'Add feed' window (see auth.rs) is stored with the show
+            if let Some((u, p)) = login {
+                crate::auth::save(c, id, &u, &p)?;
+            }
             Ok(json!({ "showId": id, "duplicate": false, "title": feed.show.title, "newIds": new_ids }))
         })
         .await
@@ -372,7 +395,7 @@ fn move_feed_url(c: &Connection, id: i64, from: &str, to: &str) -> Result<Option
     if let Some(o) = row(c, "SELECT id, subscribed FROM shows WHERE feed_url=? AND id<>?", params![to, id])? {
         let oid = db::i(&o, "id");
         let busy: Option<i64> =
-            one(c, "SELECT 1 FROM episodes WHERE show_id=? AND (dl_state IS NOT NULL OR position>0 OR saved=1) LIMIT 1", [oid])?;
+            one(c, "SELECT 1 FROM episodes e WHERE show_id=? AND (dl_state IS NOT NULL OR position>0 OR saved=1 OR EXISTS (SELECT 1 FROM bookmarks b WHERE b.episode_id=e.id)) LIMIT 1", [oid])?;
         if db::i(&o, "subscribed") != 0 || busy.is_some() {
             return Ok(None);
         }

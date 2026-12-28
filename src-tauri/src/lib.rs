@@ -11,13 +11,16 @@
 //! - directory.rs: Apple directory and Podcast Index; home.rs: the 'Recommendations' view; extras.rs: chapters and transcripts
 //! - transcript.rs: reading and repairing transcripts; trindex.rs: search index of the transcripts (loaded in the background)
 //! - cast.rs: Chromecast (device search, Cast protocol); mobile.rs: bridge to the native Android part (src-tauri/android)
-//! - opml.rs: OPML import and export; media.rs: covers (podcasts-art protocol) and the local media server
+//! - opml.rs: OPML import and export; media.rs: covers (podcasts-art protocol) and the local media server (also streams)
+//! - bookmarks.rs: bookmarks with notes; auth.rs: logins of private feeds
 //! - platform.rs: menu, dialogs, notifications, taskbar progress, keeping the computer awake
 //! - sync.rs: synchronisation across devices (folder / WordPress); wpsync.rs: storage on a WordPress website
 //! - gpodder.rs: synchronisation with gpodder servers; syncctl.rs: control of all synchronisations
 //! - secrets.rs: passwords in the key store of the system; candidates.rs: folders of sync services (iCloud, OneDrive, ...)
 //! - update.rs: notice of a newer version; cleaner.rs: clean-up at the start; util.rs: small helpers
 
+pub mod auth;
+pub mod bookmarks;
 pub mod candidates;
 pub mod cast;
 pub mod cleaner;

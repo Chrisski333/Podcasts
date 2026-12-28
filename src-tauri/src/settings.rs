@@ -49,10 +49,10 @@ const DL_GB: [i64; 8] = [0, 1, 2, 5, 10, 20, 50, 100];
 
 /// Settings that are synchronised across devices if syncSettings is on. Not synchronised are the ones that belong to a device: folders
 /// (downloads, synchronisation), parallel downloads (depends on the connection), the device id and the times of the last updates.
-pub const SYNCED: [&str; 26] = [
+pub const SYNCED: [&str; 30] = [
     "lang", "theme", "accent", "accentChosen", "skipBack", "skipFwd", "interval", "onStart", "autoDeleteDl", "discoverOn", "latestRange",
     "confirmUnsub", "notifyNew", "notifyDl", "notifyNext", "stats", "updateCheck", "homeOn", "recExternal", "dirSource", "startView",
-    "autoDeleteDays", "historyOn", "histClear", "reviewHide", "trIndex",
+    "autoDeleteDays", "historyOn", "histClear", "reviewHide", "trIndex", "audioLevel", "voiceBoost", "sleepFade", "sleepShake",
 ];
 
 /// Default values of all settings.
@@ -74,6 +74,10 @@ pub const SYNCED: [&str; 26] = [
 ///   gpService / gpServer / gpUser / gpPass = gpodder synchronisation ('' = off, 'nextcloud' or 'gpodder'); the password is sealed
 ///   startView = view shown at program start; histClear = time the history was cleared; reviewHide = year whose review was hidden
 ///   trIndex = load the transcripts of the subscribed podcasts in the background for the transcript search (see trindex.rs)
+///   audioLevel / voiceBoost = even out the loudness of the episodes / make voices clearer (Web Audio in the UI, see 'Sound' in app.js;
+///     both off by default)
+///   sleepFade = the sleep timer fades the volume out during its last minute and offers to extend it; sleepShake = shaking the phone
+///     extends the sleep timer (Android only); both off by default
 pub fn defaults() -> Map<String, Value> {
     let v = json!({
         "autoDeleteDays": 0, "dlKeepN": 0, "dlMaxGB": 0, "dlNoMetered": false, "dlTimeOn": false, "dlFrom": "22:00", "dlTo": "06:00",
@@ -83,7 +87,7 @@ pub fn defaults() -> Map<String, Value> {
         "stats": true, "skipBack": 15, "skipFwd": 30, "lang": "auto", "theme": "auto", "accent": "petrol", "accentChosen": false,
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
-        "trIndex": true
+        "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false
     });
     v.as_object().unwrap().clone()
 }
@@ -188,7 +192,8 @@ impl Settings {
             set("downloadDir", json!(v));
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
-            "syncSettings", "updateCheck", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "trIndex"]
+            "syncSettings", "updateCheck", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "trIndex", "audioLevel", "voiceBoost",
+            "sleepFade", "sleepShake"]
         {
             if let Some(v) = bool_of(k) {
                 set(k, json!(v));

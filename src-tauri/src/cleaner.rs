@@ -56,6 +56,8 @@ pub async fn run(core: &Arc<Core>) {
     let _ = tokio::task::spawn_blocking(move || dirs.iter().map(|d| delete_parts(d, started)).sum::<usize>()).await;
     crate::extras::cleanup(core).await;
     let _ = core.db.write(crate::trindex::cleanup).await;
+    // markers of deleted bookmarks older than 90 days (by then every device has taken over the deletion)
+    let _ = core.db.write(|c| exec(c, "DELETE FROM bookmarks WHERE deleted=1 AND ts < ?", [now_ms() - 90 * 86_400_000])).await;
     let sync_on = core.sync.active(core);
     // (first the candidates are read - reading never blocks -, then they are deleted in small transactions with a pause in between)
     let ids = core
@@ -65,7 +67,7 @@ pub async fn run(core: &Arc<Core>) {
                 c,
                 "SELECT id FROM shows WHERE subscribed=0 AND NOT EXISTS (SELECT 1 FROM episodes e WHERE e.show_id=shows.id AND
                    (e.saved=1 OR e.dl_state IS NOT NULL OR e.position>0 OR e.played=1 OR e.id IN (SELECT episode_id FROM queue)
-                    OR e.id IN (SELECT episode_id FROM playlist_items)))
+                    OR e.id IN (SELECT episode_id FROM playlist_items) OR e.id IN (SELECT episode_id FROM bookmarks WHERE deleted=0)))
                  AND last_refresh < ? AND (sub_ts = 0 OR ? = 0)",
                 rusqlite::params![now_ms() - 3_600_000, sync_on as i64],
             )
@@ -86,7 +88,8 @@ pub async fn run(core: &Arc<Core>) {
                     exec(
                         c,
                         "DELETE FROM episodes WHERE id IN (SELECT e.id FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.show_id=? AND s.subscribed=0
-                           AND e.saved=0 AND e.dl_state IS NULL AND e.position=0 AND e.played=0 LIMIT 300)",
+                           AND e.saved=0 AND e.dl_state IS NULL AND e.position=0 AND e.played=0
+                           AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.episode_id = e.id AND b.deleted = 0) LIMIT 300)",
                         [id],
                     )
                 })

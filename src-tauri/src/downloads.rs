@@ -227,7 +227,14 @@ async fn run(core: &Arc<Core>, id: i64) {
 
 /// The download itself: returns the final file and its size. `part` receives the path of the partial file as soon as it exists.
 async fn download(core: &Arc<Core>, id: i64, url: &str, show_title: &str, part: &mut Option<PathBuf>) -> anyhow::Result<(PathBuf, u64)> {
-    let res = core.http.get(url).send().await.map_err(|e| anyhow::anyhow!(crate::feeds::net_error(&e)))?;
+    let mut req = core.http.get(url);
+    // private feed (see auth.rs): the login goes to the host of the feed and its sister hosts of the same domain
+    if let Some(((u, p), feed)) = crate::auth::for_episode(core, id).await
+        && crate::auth::may_send(&feed, url, true)
+    {
+        req = req.basic_auth(u, Some(p));
+    }
+    let res = req.send().await.map_err(|e| anyhow::anyhow!(crate::feeds::net_error(&e)))?;
     if !res.status().is_success() {
         anyhow::bail!("HTTP {}", res.status().as_u16());
     }

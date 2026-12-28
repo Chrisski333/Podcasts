@@ -386,7 +386,13 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             json!(rd(core, move |c| crate::db::search_shows(c, &q, &f)).await?)
         }
         // One show with its episode count (detail page)
-        "shows:get" => rd(core, move |c| row(c, "SELECT s.*, (SELECT COUNT(*) FROM episodes WHERE show_id=s.id) AS ep_count FROM shows s WHERE id=?", [id])).await?.unwrap_or(Value::Null),
+        // (auth_user = user name of the login of a private feed, see auth.rs; the password is never given to the UI)
+        "shows:get" => rd(core, move |c| {
+            row(c, "SELECT s.*, (SELECT COUNT(*) FROM episodes WHERE show_id=s.id) AS ep_count, (SELECT user FROM feed_auth WHERE show_id=s.id) AS auth_user
+                    FROM shows s WHERE id=?", [id])
+        })
+        .await?
+        .unwrap_or(Value::Null),
         // Seasons and trailer of a show (show page): seasons = [{ season, name, n }] (only if the feed numbers its episodes by seasons),
         // trailer = the newest episode marked as trailer (<itunes:episodeType>trailer</itunes:episodeType>) or null
         "shows:seasons" => {
@@ -407,8 +413,12 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             .await?
         }
         // Preview of a show by feed address (without subscribing); if it is already subscribed, the existing one is opened
+        // (optional: user name and password of a private feed, entered after the answer 'AUTH_REQUIRED', see auth.rs)
         "shows:preview" => {
             let url = arg_s(a, 0);
+            if !arg_s(a, 1).trim().is_empty() {
+                crate::auth::set_pending(&url, &arg_s(a, 1), &arg_s(a, 2));
+            }
             let u2 = url.clone();
             match rd(core, move |c| crate::feeds::find_subscribed_by_url(c, &u2)).await? {
                 Some((sid, _)) => json!(sid),
@@ -417,6 +427,9 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         }
         // Subscribes by feed address; reports duplicate=true if the podcast is already subscribed (then nothing is added)
         "shows:subscribe" => {
+            if !arg_s(a, 1).trim().is_empty() {
+                crate::auth::set_pending(&arg_s(a, 0), &arg_s(a, 1), &arg_s(a, 2));
+            }
             let r = crate::feeds::load_feed(core, &arg_s(a, 0), true).await?;
             if r["duplicate"] != true {
                 core.data_changed("shows");
@@ -469,7 +482,6 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         "shows:latestEp" => json!(rd(core, move |c| one::<i64, _>(c, "SELECT id FROM episodes WHERE show_id=? ORDER BY pub_date DESC, id DESC LIMIT 1", [id])).await?),
         // All details for the podcast info window
         "shows:info" => {
-            
             rd(core, move |c| {
                 let Some(sh) = row(c, "SELECT * FROM shows WHERE id=?", [id])? else { return Ok(Value::Null) };
                 let cnt = row(c, "SELECT COUNT(*) AS n, SUM(played=0) AS u, MAX(pub_date) AS latest FROM episodes WHERE show_id=?", [id])?.unwrap_or_default();
@@ -480,7 +492,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                     "edited": !crate::feeds::parse_edits(sh["user_edits"].as_str()).is_empty(), "ep_count": i(&cnt, "n"), "unplayed": i(&cnt, "u"),
                     "latest": i(&cnt, "latest"), "subscribed": sh["subscribed"], "notify": sh["notify"], "dl_keep_n": sh["dl_keep_n"],
                     "fail_count": sh["fail_count"], "first_fail": sh["first_fail"], "last_error": s(&sh, "last_error"),
-                    "dead": crate::feeds::is_dead(&sh, now_ms()),
+                    "dead": crate::feeds::is_dead(&sh, now_ms()), "auth_user": crate::auth::user_of(c, id)?,
                 }))
             })
             .await?
@@ -669,6 +681,11 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
 
         /* ---------- Android (see mobile.rs; does nothing on the desktop) ---------- */
         // Player state for the notification, the lock screen, the widget and Android Auto
+        // Shake detection of the sleep timer (Android, see mobile.rs)
+        "media:shake" => {
+            crate::mobile::shake(core, arg_b(a, 0));
+            Value::Null
+        }
         "media:state" => {
             crate::mobile::state(core, arg(a, 0).clone());
             Value::Null
@@ -859,6 +876,50 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         }
 
         /* ---------- Playlists ---------- */
+        /* ---------- Private feeds (see auth.rs) ---------- */
+        // Ids of the shows with a login (their episodes are streamed through the media server)
+        "auth:shows" => json!(rd(core, |c| crate::db::col::<i64, _>(c, "SELECT show_id FROM feed_auth", [])).await?),
+        // Sets (user name, password) or removes (empty user name) the login of a show; then the feed is loaded again with it. Answer:
+        // { ok } or { error: 'AUTH_FAILED' / other error of the update }
+        "auth:set" => {
+            let (user, pass) = (arg_s(a, 1), arg_s(a, 2));
+            wr(core, move |c| crate::auth::save(c, id, &user, &pass)).await?;
+            core.data_changed("shows");
+            match crate::feeds::refresh_show(core, id, true).await {
+                Ok(_) => {
+                    core.data_changed("episodes");
+                    json!({ "ok": true })
+                }
+                Err(e) => json!({ "error": e.to_string() }),
+            }
+        }
+
+        /* ---------- Bookmarks (see bookmarks.rs) ---------- */
+        // New bookmark (episode, seconds, note) -> the bookmark
+        "bookmarks:add" => {
+            let (at, note) = (arg_f(a, 1), arg_s(a, 2));
+            let b = wr(core, move |c| crate::bookmarks::add(c, id, at, &note)).await?;
+            core.data_changed("bookmarks");
+            b
+        }
+        "bookmarks:list" => {
+            let q = arg_s(a, 0);
+            json!(rd(core, move |c| crate::bookmarks::list(c, &q)).await?)
+        }
+        "bookmarks:ofEp" => json!(rd(core, move |c| crate::bookmarks::of_episode(c, id)).await?),
+        "bookmarks:count" => json!(rd(core, crate::bookmarks::count).await?),
+        "bookmarks:note" => {
+            let note = arg_s(a, 1);
+            wr(core, move |c| crate::bookmarks::set_note(c, id, &note)).await?;
+            core.data_changed("bookmarks");
+            Value::Null
+        }
+        "bookmarks:remove" => {
+            wr(core, move |c| crate::bookmarks::remove(c, id)).await?;
+            core.data_changed("bookmarks");
+            Value::Null
+        }
+
         "playlists:list" => rd(core, |c| {
             let list = rows(
                 c,

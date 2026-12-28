@@ -8,8 +8,11 @@
 //      resetting the statistics through the button of the settings; texts of the languages pl, cs, sk, cy (plural forms)
 //   5c. seasons and trailer of a feed; a faulty transcript (no header, no blank lines, times without fraction, served as text) is
 //       repaired and lands in the transcript search; the Transcripts view, the cast button and the device search answer
+//   5d. private feeds with a login (401 -> AUTH_REQUIRED / AUTH_FAILED, subscribing with the login, the login fields of the 'Add feed'
+//       window, download and streaming through the media server with the login); bookmarks (key B, with a note, view, marks on the
+//       progress slider); sound processing (the AudioContext, streaming through the media server with CORS); fade of the sleep timer
 //   6. synchronisation through a folder: device A writes its sync file when it quits, device B (own data folder) takes over the
-//      subscriptions and the playback position
+//      subscriptions, the playback position and the bookmarks
 //
 // Requirements (Linux): a debug build (cargo build in src-tauri), tauri-driver (cargo install tauri-driver), WebKitWebDriver (package
 // webkit2gtk-driver) and a display (xvfb-run on a server). Run with: npm run e2e
@@ -61,9 +64,15 @@ ${i === 1 ? `<podcast:transcript url="http://127.0.0.1:${port}/t/3.vtt" type="te
 </channel></rss>`;
 // A faulty WebVTT file: no header, no blank lines between the cues, times without fraction - and served as plain text
 const BROKEN_VTT = '1\n00:00:01 --> 00:00:03\nHello zebra world\n2\n00:00:03 --> 00:00:05\nSecond line\n';
+// Private feeds (7, 8) and their audio: only with the login user / secret (HTTP Basic), otherwise 401
+const AUTH = 'Basic ' + Buffer.from('user:secret').toString('base64');
+const pfeed = (n) => feed(n).replace(`Test podcast ${n}`, `Private ${n}`).replaceAll('/a/', '/pa/');
 const server = http.createServer((req, res) => {
   let m;
-  if (req.url === '/f3.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed3()); }
+  if (/^\/(p\d+\.xml|pa\/)/.test(req.url) && req.headers.authorization !== AUTH) { res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }); res.end(); }
+  else if ((m = /^\/p(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(pfeed(+m[1])); }
+  else if (/^\/pa\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
+  else if (req.url === '/f3.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed3()); }
   else if (req.url === '/t/3.vtt') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(BROKEN_VTT); }
   else if ((m = /^\/f(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed(+m[1])); }
   else if (/^\/img\/\d+\.png$/.test(req.url)) { res.writeHead(200, { 'content-type': 'image/png' }); res.end(COVER); }
@@ -235,6 +244,102 @@ try {
   assert.ok(Array.isArray(disc.devices) && disc.active === null, 'device search answers: ' + JSON.stringify(disc));
   await call(A.d, 'shows.unsubscribe', r3.showId);
 
+  /* 5d. private feeds, bookmarks, sound, sleep timer fade */
+  step('private feed: login');
+  const purl = `http://127.0.0.1:${port}/p7.xml`;
+  await assert.rejects(call(A.d, 'shows.subscribe', purl), /AUTH_REQUIRED/, 'without a login: AUTH_REQUIRED');
+  await assert.rejects(call(A.d, 'shows.subscribe', purl, 'user', 'wrong'), /AUTH_FAILED/, 'wrong login: AUTH_FAILED');
+  const rp = await call(A.d, 'shows.subscribe', purl, 'user', 'secret');
+  assert.equal(rp.title, 'Private 7');
+  assert.deepEqual(await call(A.d, 'auth.shows'), [rp.showId]);
+  assert.equal((await call(A.d, 'shows.info', rp.showId)).auth_user, 'user');
+  assert.ok(!JSON.stringify(await call(A.d, 'shows.get', rp.showId)).includes('secret'), 'the password never reaches the UI');
+  const pEps = await call(A.d, 'eps.range', { kind: 'show', showId: rp.showId }, 0, 10);
+  assert.equal(pEps.length, 3);
+  step('private feed: streaming and download with the login');
+  // (as the player loads it: a media element, with CORS as for the sound processing - fetch() from the page to the loopback address
+  // counts as mixed content in the WebView)
+  const st = await A.d.executeAsyncScript(`const done = arguments[0]; const a = new Audio(); a.crossOrigin = 'anonymous';
+    a.onloadedmetadata = () => done({ dur: a.duration }); a.onerror = () => done({ err: a.error && a.error.code });
+    a.src = window.podcasts.streamUrl(${pEps[0].id});`);
+  assert.ok(!st.err && Math.abs(st.dur - 2) < 0.1, 'stream of a private episode through the media server: ' + JSON.stringify(st));
+  await call(A.d, 'dl.start', pEps[1].id);
+  let pd = null;
+  for (let k = 0; k < 40 && !(pd && pd.dl_state === 'done'); k++) { await sleep(250); pd = await call(A.d, 'eps.get', pEps[1].id); }
+  assert.equal(pd.dl_state, 'done', 'download of a private episode');
+  step('private feed: login fields of the "Add feed" window');
+  await A.d.executeScript(`openAddFeed(); document.querySelector('.sheet.export input[type=url]').value = ${JSON.stringify(`http://127.0.0.1:${port}/p8.xml`)};
+    document.querySelector('.sheet.export .btns .btn:not(.sec)').click();`);
+  let lf = null;
+  for (let k = 0; k < 20 && !(lf && lf.open); k++) {
+    await sleep(250);
+    lf = await A.d.executeScript(`const l = document.querySelector('.sheet.export .feed-login'); return { open: !!l && !l.classList.contains('hidden'), err: document.querySelector('.sheet.export .err').textContent };`);
+  }
+  assert.ok(lf.open && /needs a login/.test(lf.err), 'login fields after 401: ' + JSON.stringify(lf));
+  await A.d.executeScript(`const f = document.querySelectorAll('.sheet.export .feed-login input'); f[0].value = 'user'; f[1].value = 'secret';
+    document.querySelector('.sheet.export .btns .btn:not(.sec)').click();`);
+  let p8 = null;
+  for (let k = 0; k < 20 && !p8; k++) { await sleep(250); p8 = (await call(A.d, 'shows.list')).find((x) => x.title === 'Private 8'); }
+  assert.ok(p8, 'subscribed with the login of the window');
+  assert.equal((await call(A.d, 'auth.shows')).length, 2);
+  // (not passed on to device B in the sync test: B has no login)
+  await call(A.d, 'shows.unsubscribe', rp.showId); await call(A.d, 'shows.unsubscribe', p8.id);
+
+  step('bookmarks');
+  await A.d.executeAsyncScript(`const done = arguments[0]; playEpisode(${ep.id}, { autostart: false }).then(() => {
+    const go = () => { media.currentTime = 1; setTimeout(done, 300); };
+    if (media.readyState >= 1) go(); else media.addEventListener('loadedmetadata', go, { once: true }); });`);
+  await A.d.executeScript(`document.body.focus(); document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }))`);
+  let bms = [];
+  for (let k = 0; k < 20 && !bms.length; k++) { await sleep(200); bms = await call(A.d, 'bookmarks.list', ''); }
+  assert.equal(bms.length, 1, 'key B sets a bookmark');
+  assert.ok(Math.abs(bms[0].at - 1) < 0.3 && bms[0].episode_id === ep.id, 'at the position: ' + JSON.stringify(bms[0]));
+  const bm2 = await call(A.d, 'bookmarks.add', ep.id, 0.5, 'Great quote');
+  assert.equal((await call(A.d, 'bookmarks.list', 'quote')).length, 1, 'search in the notes');
+  await call(A.d, 'bookmarks.note', bms[0].id, 'Second note');
+  assert.deepEqual((await call(A.d, 'bookmarks.ofEp', ep.id)).map((b) => b.note), ['Great quote', 'Second note'], 'in the order of their place');
+  await A.d.executeScript(`go({ name: 'bookmarks' })`);
+  let bmText = '';
+  for (let k = 0; k < 20 && !bmText.includes('Great quote'); k++) { await sleep(250); bmText = await A.d.executeScript('return document.querySelector("#main").innerText'); }
+  assert.ok(bmText.includes('Great quote') && bmText.includes(ep.title), 'view "Bookmarks": ' + bmText.slice(0, 300));
+  let marks = 0;
+  for (let k = 0; k < 20 && marks < 2; k++) { await sleep(200); marks = await A.d.executeScript('return document.querySelectorAll("#scrub-marks i.bm").length'); }
+  assert.equal(marks, 2, 'marks on the progress slider');
+  const tmpBm = await call(A.d, 'bookmarks.add', ep.id, 1.8, 'to delete');
+  await call(A.d, 'bookmarks.remove', tmpBm.id);
+  assert.equal(await call(A.d, 'bookmarks.count'), 2, 'deleted');
+  assert.ok(bm2.id > 0);
+
+  step('sound: loudness and voices through Web Audio');
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ audioLevel: true, voiceBoost: true }).then(() => { soundApply(); done(); });`);
+  const snd = await A.d.executeAsyncScript(`const done = arguments[0];
+    playEpisode(${eps[2].id}, { autostart: false }).then(() => {
+      const fin = () => done({ graph: !!sound.src, nodes: sound.nodes.length, co: media.crossOrigin, src: media.src, dur: media.duration, err: media.error && media.error.code });
+      if (media.readyState >= 1) fin(); else { media.addEventListener('loadedmetadata', fin, { once: true }); media.addEventListener('error', fin, { once: true }); setTimeout(fin, 8000); }
+    });`);
+  assert.ok(snd.graph && snd.nodes === 6 && snd.co === 'anonymous', 'audio graph built: ' + JSON.stringify(snd));
+  assert.ok(snd.src.includes('/s/' + eps[2].id) && !snd.err && Math.abs(snd.dur - 2) < 0.1, 'stream through the media server with CORS: ' + JSON.stringify(snd));
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ audioLevel: false, voiceBoost: false }).then(() => { soundApply(); done(); });`);
+  assert.equal(await A.d.executeScript('return sound.nodes.length'), 0, 'both off: the sound goes straight through');
+
+  step('sleep timer fade');
+  const fade = await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ sleepFade: true }).then(() => {
+    setSleep(1, true); // (1 minute = the whole timer is the fade)
+    setTimeout(() => {
+      const bar = !!document.querySelector('.sleep-fade'), vol = media.volume;
+      document.querySelector('.sleep-fade button').click();
+      const left = sleepEnd - Date.now(), after = !!document.querySelector('.sleep-fade'), vol2 = media.volume;
+      setSleep(null, true);
+      done({ bar, vol, left, after, vol2, slider: +el.vol.value });
+    }, 600);
+  });`);
+  assert.ok(fade.bar && fade.vol < fade.slider, 'fading: ' + JSON.stringify(fade));
+  assert.ok(!fade.after && fade.vol2 === fade.slider && fade.left > 5 * 60e3 - 5000, 'extended by 5 minutes: ' + JSON.stringify(fade));
+  // (the bookmark step played the episode at 1 s: its position for the sync test below)
+  await call(A.d, 'eps.progress', ep.id, 1.5, 2);
+  const errs = await A.d.executeScript('return window.__errors');
+  assert.deepEqual(errs, [], 'no errors on the page');
+
   /* 6. folder sync: A quits (writes its sync file), B starts with the same folder */
   step('sync: device A writes');
   await sleep(6000); // (one round of the sync engine after the changes)
@@ -249,6 +354,9 @@ try {
   const bList = await call(B.d, 'eps.range', { kind: 'latest' }, 0, 10);
   const bEp = await call(B.d, 'eps.get', bList.find((e) => e.title === ep.title).id);
   assert.ok(bEp && bEp.position >= 1.4, 'device B has the playback position of A: ' + JSON.stringify(bEp && bEp.position));
+  let bBms = [];
+  for (let k = 0; k < 20 && bBms.length < 2; k++) { bBms = await call(B.d, 'bookmarks.list', ''); if (bBms.length < 2) await sleep(500); }
+  assert.deepEqual(bBms.map((b) => b.note).sort(), ['Great quote', 'Second note'], 'device B has the bookmarks of A (without the deleted one)');
   console.log('\nAll end-to-end tests passed.');
 } catch (e) {
   console.error('\nFAILED:', e);

@@ -31,6 +31,7 @@
 //!   eps:   [[show index, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide]],
 //!   queue: { ts, items: [[show index, guid]] },
 //!   playlists: [[uid, name, ts, [[show index, guid]]]], plGone: [[uid, ts]],
+//!   marks: [[uid, show index, guid, at, note, ts, deleted]] (bookmarks, since 3.1.0; older versions ignore them),
 //!   settings: { values: { key: value }, ts: { key: ms } } (only if the device synchronises its settings) }
 
 use crate::core::{Core, lock, now_ms};
@@ -641,7 +642,8 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
          WHERE sub_ts > 0 OR auto_ts > 0 OR notify_ts > 0
            OR id IN (SELECT show_id FROM episodes WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0)
            OR id IN (SELECT e.show_id FROM queue q JOIN episodes e ON e.id = q.episode_id)
-           OR id IN (SELECT e.show_id FROM playlist_items i JOIN episodes e ON e.id = i.episode_id) ORDER BY id",
+           OR id IN (SELECT e.show_id FROM playlist_items i JOIN episodes e ON e.id = i.episode_id)
+           OR id IN (SELECT e.show_id FROM bookmarks b JOIN episodes e ON e.id = b.episode_id) ORDER BY id",
         [],
     )?;
     let idx: HashMap<i64, usize> = shows.iter().enumerate().map(|(k, x)| (i(x, "id"), k)).collect();
@@ -669,6 +671,7 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
         playlists.push(json!([s(&p, "uid"), s(&p, "name"), i(&p, "updated_at"), its]));
     }
     let gone: Vec<Value> = rows(c, "SELECT uid, ts FROM playlist_gone", [])?.iter().map(|g| json!([s(g, "uid"), i(g, "ts")])).collect();
+    let marks = crate::bookmarks::snapshot(c, &|sid| idx.get(&sid).copied())?;
     let shows: Vec<Value> = shows
         .iter()
         .map(|x| {
@@ -676,7 +679,8 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
                 i(x, "notify"), i(x, "notify_ts")])
         })
         .collect();
-    Ok(json!({ "shows": shows, "eps": eps, "queue": { "ts": meta(c, "queue_ts")?, "items": items }, "playlists": playlists, "plGone": gone }))
+    Ok(json!({ "shows": shows, "eps": eps, "queue": { "ts": meta(c, "queue_ts")?, "items": items }, "playlists": playlists, "plGone": gone,
+        "marks": marks }))
 }
 
 /// Local show per normalised feed address (a subscribed one is preferred), plus the aliases
@@ -716,6 +720,11 @@ async fn load_missing(core: &Arc<Core>, g: &mut Inner, docs: &[Value]) -> usize 
         for pl in doc["playlists"].as_array().into_iter().flatten() {
             for it in pl[3].as_array().into_iter().flatten() {
                 needed.insert(n(&it[0]));
+            }
+        }
+        for m in doc["marks"].as_array().into_iter().flatten() {
+            if n(&m[6]) == 0 {
+                needed.insert(n(&m[1]));
             }
         }
         for (k, sh) in doc["shows"].as_array().into_iter().flatten().enumerate() {
@@ -874,7 +883,7 @@ async fn merge(core: &Arc<Core>, docs: Arc<Vec<Value>>, aliases: Arc<HashMap<Str
     Ok(r)
 }
 
-/// Podcasts, the queue and the playlists of the other devices (in one transaction). Returns whether anything changed and the shows with
+/// Podcasts, the queue, the playlists and the bookmarks of the other devices (in one transaction). Returns whether anything changed and the shows with
 /// episodes that are not known here.
 fn merge_rest(c: &Connection, docs: &[Value], mut doc_ids: Vec<Vec<Option<i64>>>, aliases: &HashMap<String, i64>) -> Result<(bool, HashSet<i64>)> {
     let (mut changed, mut missing) = (false, HashSet::new());
@@ -932,6 +941,10 @@ fn merge_rest(c: &Connection, docs: &[Value], mut doc_ids: Vec<Vec<Option<i64>>>
         changed = true;
     }
     if merge_playlists(c, docs, aliases, &mut missing)? {
+        changed = true;
+    }
+    let ep_of = |c: &Connection, sid: i64, guid: &str| -> Result<Option<i64>> { Ok(get_ep(c, sid, &guid_of(&json!(guid)))?.map(|e| i(&e, "id"))) };
+    if crate::bookmarks::merge(c, docs, &doc_ids, &ep_of, &mut missing)? {
         changed = true;
     }
     Ok((changed, missing))

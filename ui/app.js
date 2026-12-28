@@ -55,6 +55,10 @@ const ICONS = {
   download: `<path ${S} d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/>`,
   check: `<path ${S} d="M5 12.5l4.5 4.5L19 7.5"/>`,
   bookmark: `<path ${S} d="M6 4h12v16l-6-4-6 4z"/>`,
+  // Bookmark (a marked place in an episode): a flag
+  flag: `<path ${S} d="M5 21V4m0 0h12l-2.5 4.5L17 13H5"/>`,
+  // Login of a private feed: a padlock
+  lock: `<rect ${S} x="5" y="11" width="14" height="9" rx="2"/><path ${S} d="M8 11V8a4 4 0 0 1 8 0v3"/>`,
   queue: `<path ${S} d="M4 7h12M4 12h12M4 17h7M18 14v6m-3-3h6"/>`,
   // Downloaded episode: filled circle with a down arrow (clearly different from the check mark of played episodes)
   dldone: '<circle cx="12" cy="12" r="9.5" fill="currentColor"/><path d="M12 7v8m0 0l-3.5-3.5M12 15l3.5-3.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -84,6 +88,8 @@ const ICONS = {
   refresh: `<path ${S} d="M20 11a8 8 0 1 0-2 5.5M20 4v7h-7"/>`,
   plus: `<path ${S} d="M12 5v14M5 12h14"/>`,
   trash: `<path ${S} d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>`,
+  // Edit (a note): a pencil
+  edit: `<path ${S} d="M4 20h4L19 9l-4-4L4 16z"/><path ${S} d="M13.5 6.5l4 4"/>`,
   chevron: `<path ${S} d="M15 5l-7 7 7 7"/>`,
   video2: `<rect x="2" y="5" width="20" height="14" rx="2" fill="currentColor"/>`,
   back15: `<path ${S} d="M12 5a8 8 0 1 1-7.5 5.2M12 2v6L8 5z"/><text x="12" y="16" font-size="7.5" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">15</text>`,
@@ -417,6 +423,7 @@ const NAV = [
   { id: 'latest', label: 'nav.latest', icon: 'clock' },
   { id: 'playlists', label: 'nav.playlists', icon: 'playlist' },
   { id: 'saved', label: 'nav.saved', icon: 'bookmark' },
+  { id: 'bookmarks', label: 'nav.bookmarks', icon: 'flag' },
   { id: 'downloads', label: 'nav.downloads', icon: 'download' },
   { id: 'history', label: 'nav.history', icon: 'history' },
   { id: 'transcripts', label: 'nav.transcripts', icon: 'transcript' },
@@ -860,6 +867,8 @@ async function openEpisode(id) {
     btns.append(b);
   }
   if (x.transcript) btns.append(h('button', { class: 'btn sec', onclick: () => { closeOverlay(); openPanel('transcript', e.id); } }, ic('transcript', 16), t('p.transcript')));
+  // (bookmarks of this episode: opens them in the side panel)
+  api.bookmarks.ofEp(e.id).then((bms) => { if (bms.length && sheet.isConnected) btns.append(h('button', { class: 'btn sec', onclick: () => { closeOverlay(); openPanel('bookmarks', e.id); } }, ic('flag', 16), t('bm.nInEp', { n: bms.length }))); }).catch(() => {});
   if (x.people.length) sheet.querySelector('.top > div').append(peopleRow(x.people));
 }
 
@@ -1260,6 +1269,21 @@ const VIEWS = {
       ? episodeList({ kind: 'transcripts', q }, { empty: h('div', { class: 'empty' }, ic('search', 40), h('h3', null, t('search.none', { q })), t('trs.noneSub')) })
       : h('div', { class: 'empty' }, ic('transcript', 40), h('h3', null, t('trs.title')), t('trs.intro'));
     main.append(h('div', { class: 'page' }, pageHead(t('nav.transcripts'), searchSub(q)), status, body));
+  },
+  // 'Bookmarks': all marked places, newest first (with the search text of the view: only those whose note, episode or podcast matches),
+  // see bookmarkRow and the section 'Bookmarks'
+  async bookmarks(route) {
+    const q = ((route && route.q) || '').trim();
+    const list = h('div', { class: 'bm-list' });
+    main.append(h('div', { class: 'page' }, pageHead(t('nav.bookmarks'), searchSub(q)), list));
+    const draw = async () => {
+      const items = await api.bookmarks.list(q);
+      if (!list.isConnected) return;
+      list.replaceChildren(...(items.length ? items.map((b) => bookmarkRow(b, true))
+        : [q ? noHits(q) : h('div', { class: 'empty' }, ic('flag', 40), h('h3', null, t('bm.none')), t('bm.noneSub'))]));
+    };
+    await draw();
+    state.viewRefresh = (any) => (any('bookmarks', 'sync', 'shows') ? draw() : null);
   },
   // Saved episodes
   async saved(route) {
@@ -1751,8 +1775,12 @@ async function playEpisode(id, { autostart = true, at = null } = {}) {
 // Redraw all visible rows (e.g. when the playback state changes)
 const refreshRows = () => state.lists.forEach((l) => l.redrawWhere(() => true));
 // Source of an episode: the downloaded file (from the local media server of the core, see media.rs), otherwise the address from the
-// feed (streaming)
-const mediaSrc = (e) => (e.dl_state === 'done' ? api.mediaUrl(e.id) : e.audio_url);
+// feed (streaming). Through the media server it is streamed when the podcast has a login (private feed - the server adds it, see auth.rs)
+// or while the sound processing is in use (it needs media that allow it, see the section 'Sound').
+const mediaSrc = (e) => (e.dl_state === 'done' ? api.mediaUrl(e.id) : privateShows.has(e.show_id) || sound.src ? api.streamUrl(e.id) : e.audio_url);
+// Shows with a login (see auth.rs), loaded at the start and after changes of the shows
+let privateShows = new Set();
+const loadPrivateShows = async () => { try { privateShows = new Set(await api.auth.shows()); } catch {} };
 // Recovery: after a connection loss the media element stays in an error state. Set the source again and resume at the last position.
 // retried = this is already the second attempt of a start (see watchStart). It resumes where the playback was - or where a jump was going
 // to (seekTarget: while a jump hangs, the element still reports the old position).
@@ -1925,21 +1953,141 @@ el.speed.onclick = (ev) => {
 // After a source has loaded the browser resets the speed - apply it again here
 media.addEventListener('loadedmetadata', () => { media.playbackRate = state.speed; });
 
-// Sleep timer: pauses after n minutes or at the end of the episode ('end')
-let sleepTimer = null;
-// Set/clear (null) the timer and confirm
-function setSleep(v) {
-  clearTimeout(sleepTimer); state.sleep = v; el.sleep.classList.toggle('on', !!v);
-  if (typeof v === 'number') sleepTimer = setTimeout(() => { state.wantPlay = false; media.pause(); setSleep(null); toast(t('sleep.fired')); }, v * 60000);
-  if (v) toast(v === 'end' ? t('sleep.setEnd') : t('sleep.setMin', { n: v }));
+// Sleep timer: pauses after n minutes or at the end of the episode ('end').
+// With the setting 'sleepFade' (off by default) the volume sinks slowly during the last SLEEP_FADE seconds of a timer in minutes, and a bar
+// offers to extend it by SLEEP_EXTEND minutes; a key, the bar's button, the menu of the timer and - on Android with the setting
+// 'sleepShake' - shaking the phone extend it too (the volume comes back at once). The volume itself (the slider) is never changed: the fade
+// works on the volume of the media element (with the slider as its maximum).
+const SLEEP_FADE = 60, SLEEP_EXTEND = 5;
+let sleepTimer = null, sleepEnd = 0, fadeTick = null, fadeBar = null;
+// Set/clear (null) the timer and confirm (quiet = without a message)
+function setSleep(v, quiet) {
+  clearTimeout(sleepTimer); stopFade(); state.sleep = v; el.sleep.classList.toggle('on', !!v);
+  if (typeof v === 'number') armSleep(v * 60000);
+  if (v && !quiet) toast(v === 'end' ? t('sleep.setEnd') : t('sleep.setMin', { n: v }));
+  shakeWatch();
 }
-// Menu for the sleep timer
+// Starts the timer for ms milliseconds (with the fade: it fires SLEEP_FADE seconds earlier and fades until the end)
+function armSleep(ms) {
+  clearTimeout(sleepTimer);
+  sleepEnd = Date.now() + ms;
+  const fade = SET.sleepFade === true ? SLEEP_FADE * 1000 : 0;
+  sleepTimer = setTimeout(fade ? startFade : sleepFire, Math.max(0, ms - fade));
+}
+// The timer has run out: pause, restore the volume
+function sleepFire() {
+  state.wantPlay = false; media.pause(); setSleep(null, true); toast(t('sleep.fired'));
+}
+// The fade (see above): the volume of the element goes down with the time that is left; the bar shows the seconds
+function startFade() {
+  stopFade();
+  const secs = h('span');
+  fadeBar = h('div', { class: 'sleep-fade', role: 'status' }, ic('moon', 16), h('span', null, t('sleep.fading')), secs,
+    h('button', { class: 'btn sm', onclick: () => sleepExtend() }, t('sleep.extend', { n: SLEEP_EXTEND })));
+  document.body.append(fadeBar);
+  const tick = () => {
+    const left = sleepEnd - Date.now();
+    if (left <= 0) { sleepFire(); return; }
+    secs.textContent = Math.ceil(left / 1000) + ' s';
+    // (a gentle curve: at first the volume drops slowly, at the end quickly)
+    const f = Math.max(0, Math.min(1, left / (SLEEP_FADE * 1000)));
+    media.volume = Math.max(0, Math.min(1, +el.vol.value * f * f));
+  };
+  tick(); fadeTick = setInterval(tick, 200);
+}
+// Ends the fade and gives back the volume of the slider
+function stopFade() {
+  if (fadeTick == null && !fadeBar) return;
+  clearInterval(fadeTick); fadeTick = null;
+  if (fadeBar) { fadeBar.remove(); fadeBar = null; }
+  media.volume = +el.vol.value;
+}
+// Extends a running timer in minutes by SLEEP_EXTEND minutes (from now when it was fading)
+function sleepExtend() {
+  if (typeof state.sleep !== 'number') return;
+  const fading = fadeTick != null;
+  stopFade();
+  armSleep(Math.max(0, sleepEnd - Date.now()) + SLEEP_EXTEND * 60000);
+  toast(t('sleep.extended', { n: SLEEP_EXTEND }) + (fading ? '' : ' · ' + t('sleep.left', { n: Math.ceil((sleepEnd - Date.now()) / 60000) })));
+}
+// While it fades, any key extends the timer (the key does nothing else then)
+document.addEventListener('keydown', (e) => {
+  if (fadeTick == null || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+  e.preventDefault(); e.stopImmediatePropagation(); sleepExtend();
+}, true);
+// Android: the shake sensor runs only while a timer in minutes is set and the setting is on (see shake in MediaPlugin.kt)
+let shakeOn = false;
+function shakeWatch() {
+  const on = api.platform === 'android' && SET.sleepShake === true && typeof state.sleep === 'number';
+  if (on !== shakeOn) { shakeOn = on; api.shake(on).catch(() => {}); }
+}
+// Menu for the sleep timer (with a running timer in minutes: the time left and 'extend')
 el.sleep.onclick = () => {
   const r = el.sleep.getBoundingClientRect();
-  popup(r.left - 80, r.top - 250, [{ label: t('sleep.off'), run: () => setSleep(null) }, ...[5, 15, 30, 45, 60].map((m) => ({ label: t('sleep.min', { n: m }), run: () => setSleep(m) })), { label: t('sleep.end'), run: () => setSleep('end') }]);
+  const running = typeof state.sleep === 'number';
+  popup(r.left - 80, r.top - (running ? 310 : 250), [
+    ...(running ? [{ label: t('sleep.left', { n: Math.max(1, Math.ceil((sleepEnd - Date.now()) / 60000)) }) + ' · ' + t('sleep.extend', { n: SLEEP_EXTEND }), icon: 'plus', run: sleepExtend }, '-'] : []),
+    { label: t('sleep.off'), run: () => setSleep(null) }, ...[5, 15, 30, 45, 60].map((m) => ({ label: t('sleep.min', { n: m }), run: () => setSleep(m) })), { label: t('sleep.end'), run: () => setSleep('end') }]);
 };
 // The 'Up next' button opens the queue
 el.queue.onclick = () => go({ name: 'nowplaying' });
+
+/* ================= Sound: even loudness and clearer voices ================= */
+// Two settings in the tab 'Podcasts' (both off by default):
+//   audioLevel  'Even out loudness': a compressor lifts quiet passages and tames loud ones, a gain brings the result up to a common level
+//               and a limiter catches peaks - quiet and loud podcasts (and speakers within one episode) sound about equally loud
+//   voiceBoost  'Clearer voices': a high-pass removes rumble below 80 Hz, a slight cut around 200 Hz reduces boom and a lift around
+//               2.5 kHz makes speech easier to understand
+// Both work with the Web Audio API: the media element becomes the source of an AudioContext and its sound passes through the nodes.
+// Web Audio only gets the samples of media that allow it (CORS) - otherwise it plays silence. So once the graph exists, every episode is
+// played through the local media server (downloads and streams, see mediaSrc and media.rs), whose answers allow it, and the element asks
+// with crossOrigin='anonymous'. The graph is only built when one of the settings is switched on (a media element cannot be taken out of an
+// AudioContext again: after switching both off the sound goes straight through it, without processing).
+const sound = { ctx: null, src: null, nodes: [] };
+// Builds the AudioContext (once) and connects the nodes for the current settings
+function soundApply() {
+  const want = SET.audioLevel === true || SET.voiceBoost === true;
+  if (!sound.src) {
+    if (!want) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+      media.crossOrigin = 'anonymous';
+      sound.ctx = new AC();
+      sound.src = sound.ctx.createMediaElementSource(media);
+    } catch { sound.ctx = null; sound.src = null; media.removeAttribute('crossorigin'); return; }
+    applySink();
+    // the loaded episode is loaded again through the media server (at the same position; playing on if it played)
+    if (state.ep && !cast.on) {
+      const playing = !media.paused;
+      reloadSource(playing);
+      if (!playing) state.needsReload = false;
+    }
+  }
+  const ctx = sound.ctx;
+  sound.src.disconnect(); sound.nodes.forEach((n) => n.disconnect()); sound.nodes = [];
+  const chain = [];
+  if (SET.voiceBoost === true) {
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 80; hp.Q.value = 0.7;
+    const low = ctx.createBiquadFilter(); low.type = 'peaking'; low.frequency.value = 200; low.Q.value = 1; low.gain.value = -2;
+    const pres = ctx.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 2500; pres.Q.value = 0.9; pres.gain.value = 4;
+    chain.push(hp, low, pres);
+  }
+  if (SET.audioLevel === true) {
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -30; comp.knee.value = 20; comp.ratio.value = 5; comp.attack.value = 0.005; comp.release.value = 0.3;
+    const gain = ctx.createGain(); gain.gain.value = 2.2; // (about +7 dB: the compressed sound brought back to a full level)
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.1;
+    chain.push(comp, gain, lim);
+  }
+  let node = sound.src;
+  for (const n of chain) { node.connect(n); node = n; }
+  node.connect(ctx.destination);
+  sound.nodes = chain;
+}
+// An AudioContext created without a click of the user starts suspended: it is resumed when the playback starts
+media.addEventListener('play', () => { if (sound.ctx && sound.ctx.state !== 'running') sound.ctx.resume().catch(() => {}); });
 
 // Media keys/system controls (Media Session API): play, pause, skip
 // (the handlers below make the media keys and the operating system controls work)
@@ -1961,6 +2109,8 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
   else if (e.code === 'ArrowLeft' && !e.target.matches('input[type=range]')) seekBy(-SET.skipBack);
   else if (e.code === 'ArrowRight' && !e.target.matches('input[type=range]')) seekBy(SET.skipFwd);
+  // B = bookmark at the current position (without a note; see 'Bookmarks')
+  else if (e.code === 'KeyB' && !e.shiftKey && state.ep) { e.preventDefault(); addBookmark(false); }
 });
 // On closing, still save the position and listening time
 window.addEventListener('beforeunload', () => { saveProgress(true); flushListen(); });
@@ -1993,7 +2143,8 @@ api.on('data:changed', (kinds) => {
 async function applyChanges() {
   const k = changeKinds; changeKinds = new Set();
   const any = (...a) => k.has('all') || a.some((x) => k.has(x));
-  await Promise.all([any('shows', 'feeds', 'sync') ? loadShows() : null, queueRefresh()]); updateBadges();
+  await Promise.all([any('shows', 'feeds', 'sync') ? loadShows() : null, any('shows', 'feeds', 'sync') ? loadPrivateShows() : null, queueRefresh()]); updateBadges();
+  if (any('bookmarks', 'sync')) refreshEpMarks();
   const r = state.route && state.route.name;
   if (r === 'home') {
     if (any('shows', 'feeds', 'sync', 'eps')) { const top = main.scrollTop; await go(state.route, { replace: true, keepStage: true }); restoreScroll(top); }
@@ -2031,7 +2182,8 @@ const chapterAt = (list, t) => { let i = -1; for (let k = 0; k < list.length; k+
 // After a new episode was loaded: which extras it has, its chapters (for the player) and the panel
 async function refreshExtras() {
   const e = state.ep;
-  state.chapters = []; chapIdx = -1; paintChapters();
+  state.chapters = []; state.epMarks = []; chapIdx = -1; paintChapters();
+  if (e) { markBtn.removeAttribute('disabled'); refreshEpMarks(); }
   el.chap.disabled = el.trans.disabled = true;
   if (!e) return;
   const x = await loadExtras(e.id);
@@ -2050,6 +2202,8 @@ function paintChapters() {
   const marks = $('#scrub-marks'); marks.replaceChildren();
   const d = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : (state.ep && state.ep.duration) || 0;
   if (d) for (const c of state.chapters) if (c.start > 0 && c.start < d) marks.append(h('i', { style: `left:${(c.start / d) * 100}%` }));
+  // (bookmarks of the playing episode: a mark of their own, in the accent color, see .bm in styles.css)
+  if (d) for (const b of state.epMarks || []) if (b.at >= 0 && b.at <= d) marks.append(h('i', { class: 'bm', style: `left:${(b.at / d) * 100}%` }));
   paintChapterName();
 }
 function paintChapterName() {
@@ -2065,6 +2219,79 @@ media.addEventListener('timeupdate', () => {
 $('#np-chap').onclick = () => { if (state.ep) openPanel('chapters', state.ep.id); };
 el.chap.onclick = () => (panel.open && panel.tab === 'chapters' && state.ep && panel.epId === state.ep.id ? closePanel() : openPanel('chapters'));
 el.trans.onclick = () => (panel.open && panel.tab === 'transcript' && state.ep && panel.epId === state.ep.id ? closePanel() : openPanel('transcript'));
+
+/* ================= Bookmarks ================= */
+// Marked places in episodes with an optional note (see bookmarks.rs). Set with the button with the flag in the player (asks for a note)
+// or the key B (at once, without a note). They are listed in the view 'Bookmarks', in the side panel (tab 'Bookmarks') and in the
+// details of an episode; the ones of the playing episode are marked on the progress slider. A click plays the episode from that place.
+// The bookmarks of the playing episode (for the marks on the progress slider)
+state.epMarks = [];
+const markBtn = $('#p-mark');
+setIcon(markBtn, 'flag', 20);
+markBtn.setAttribute('disabled', '');
+// Sets a bookmark at the current position of the playing episode; ask = ask for a note first
+async function addBookmark(ask) {
+  const e = state.ep; if (!e) return;
+  const at = Math.max(0, media.currentTime || 0);
+  let note = '';
+  if (ask) { note = await askNote(t('bm.addAt', { t: fmtStamp(at) }), ''); if (note === null) return; }
+  try { await api.bookmarks.add(e.id, at, note); toast(t('bm.added', { t: fmtStamp(at) })); } catch (err) { toast(errText(err)); }
+}
+markBtn.onclick = () => addBookmark(true);
+// Small window for a note (several lines; Ctrl/Cmd+Enter or 'Save' saves). Resolves to the text ('' allowed) or null (cancelled).
+function askNote(title, value) {
+  return new Promise((resolve) => {
+    const ta = h('textarea', { class: 'inp', rows: '4', maxlength: '2000', placeholder: t('bm.notePh') }); ta.value = value || '';
+    let back;
+    const done = (v) => { obs.disconnect(); back.remove(); resolve(v); };
+    ta.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) done(ta.value.trim()); });
+    back = h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target === back) done(null); } },
+      h('div', { class: 'sheet confirm', role: 'dialog' }, h('h2', null, title), ta,
+        h('div', { class: 'btns end' }, h('button', { class: 'btn sec', onclick: () => done(null) }, t('info.cancel')), h('button', { class: 'btn', onclick: () => done(ta.value.trim()) }, t('info.save')))));
+    const obs = new MutationObserver(() => { if (!back.isConnected) { obs.disconnect(); resolve(null); } });
+    overlay.append(back); obs.observe(overlay, { childList: true });
+    ta.focus();
+  });
+}
+// One bookmark: time, note (or a hint to add one), buttons to edit the note and to delete it; withEp = also cover, episode and podcast
+// (view 'Bookmarks'). A click plays from the place.
+function bookmarkRow(b, withEp) {
+  const edit = async (ev) => {
+    ev.stopPropagation();
+    const note = await askNote(t('bm.editNote'), b.note); if (note === null) return;
+    await api.bookmarks.note(b.id, note); b.note = note;
+    row.replaceWith(bookmarkRow(b, withEp));
+  };
+  const del = async (ev) => {
+    ev.stopPropagation();
+    await api.bookmarks.remove(b.id); row.remove(); toast(t('bm.removed'));
+  };
+  const row = h('div', { class: 'bm-i', title: t('bm.playFrom', { t: fmtStamp(b.at) }), onclick: () => playAt(b.episode_id, b.at) },
+    withEp ? h('span', { class: 'bm-art' }, coverImg(b.image_url || b.show_image)) : null,
+    h('div', { class: 'bm-body' },
+      withEp ? h('div', { class: 'bm-ep' }, b.ep_title) : null,
+      withEp ? h('div', { class: 'bm-show' }, b.show_title) : null,
+      h('div', { class: 'bm-note' + (b.note ? '' : ' empty') }, b.note || t('bm.noNote'))),
+    h('span', { class: 'bm-time' }, fmtStamp(b.at)),
+    h('button', { class: 'icon-btn', title: t('bm.editNote'), html: icon('edit', 15), onclick: edit }),
+    h('button', { class: 'icon-btn', title: t('bm.remove'), html: icon('trash', 15), onclick: del }));
+  return row;
+}
+// Tab 'Bookmarks' of the side panel: the bookmarks of the episode in the order of their place; for the playing episode a button sets one
+function bookmarkPanel(bms, id) {
+  const playing = state.ep && state.ep.id === id;
+  return h('div', { class: 'bm-panel' },
+    playing ? h('button', { class: 'btn sec sm', onclick: () => addBookmark(true) }, ic('flag', 14), t('bm.add')) : null,
+    bms.length ? h('div', { class: 'bm-list' }, bms.map((b) => bookmarkRow(b, false))) : h('div', { class: 'empty sm' }, t('bm.noneEp')));
+}
+// Loads the bookmarks of the playing episode, marks them on the progress slider and redraws an open panel that shows them
+async function refreshEpMarks() {
+  const e = state.ep;
+  state.epMarks = e ? await api.bookmarks.ofEp(e.id).catch(() => []) : [];
+  if (state.ep !== e) return;
+  paintChapters();
+  if (panel.open && panel.tab === 'bookmarks') renderPanel();
+}
 // Plays an episode from the time 'sec' (the loaded one jumps there)
 async function playAt(id, sec) {
   if (state.ep && state.ep.id === id) { media.currentTime = sec; if (media.paused) togglePlay(); return; }
@@ -2093,7 +2320,11 @@ async function renderPanel() {
   const [x, e] = await Promise.all([loadExtras(id), api.eps.get(id)]);
   if (!panel.open || panel.epId !== id) return;
   if (!x || !e) { closePanel(); return; }
-  const tabs = [['chapters', 'p.chapters', x.chapters || x.maybeChapters], ['transcript', 'p.transcript', x.transcript]].filter((tb) => tb[2]);
+  const bms = await api.bookmarks.ofEp(id).catch(() => []);
+  if (!panel.open || panel.epId !== id) return;
+  // (the tab 'Bookmarks' is there when the episode has bookmarks or is the one playing - then a bookmark can be set from it)
+  const tabs = [['chapters', 'p.chapters', x.chapters || x.maybeChapters], ['transcript', 'p.transcript', x.transcript],
+    ['bookmarks', 'bm.title', bms.length || (state.ep && state.ep.id === id) || panel.tab === 'bookmarks']].filter((tb) => tb[2]);
   if (!tabs.some((tb) => tb[0] === panel.tab) && tabs.length) panel.tab = tabs[0][0];
   el.chap.classList.toggle('on', panel.tab === 'chapters'); el.trans.classList.toggle('on', panel.tab === 'transcript');
   const body = h('div', { class: 'pn-body' });
@@ -2105,7 +2336,9 @@ async function renderPanel() {
     body);
   if (!tabs.length) { body.append(h('div', { class: 'empty sm' }, t('ch.none'))); return; }
   body.append(h('div', { class: 'empty sm' }, t('ch.loading')));
-  if (panel.tab === 'chapters') {
+  if (panel.tab === 'bookmarks') {
+    body.replaceChildren(bookmarkPanel(bms, id));
+  } else if (panel.tab === 'chapters') {
     const chs = await loadChapters(id);
     if (!panel.open || panel.epId !== id || panel.tab !== 'chapters') return;
     body.replaceChildren(chs.length ? chapterList(chs, id) : h('div', { class: 'empty sm' }, t('ch.none')));
@@ -2633,17 +2866,31 @@ function openAddFeed() {
   const inp = h('input', { class: 'inp', type: 'url', placeholder: 'https://…', spellcheck: 'false', autocomplete: 'off' });
   const err = h('div', { class: 'ro err' });
   const goBtn = h('button', { class: 'btn' }, t('show.subscribe'));
+  // Login of a private feed (see auth.rs): the fields appear when the server asks for it (answer 'AUTH_REQUIRED') or with the link below
+  const user = h('input', { class: 'inp', type: 'text', autocomplete: 'username', spellcheck: 'false' });
+  const pass = h('input', { class: 'inp', type: 'password', autocomplete: 'current-password' });
+  const login = h('div', { class: 'feed-login hidden' }, h('div', { class: 'set-hint flat' }, ic('lock', 14), ' ', t('auth.hint')),
+    h('div', { class: 'two' }, h('div', { class: 'fld' }, h('label', null, t('auth.user')), user), h('div', { class: 'fld' }, h('label', null, t('auth.pass')), pass)));
+  const showLogin = () => { login.classList.remove('hidden'); loginLink.classList.add('hidden'); };
+  const loginLink = h('button', { class: 'link-btn', onclick: () => { showLogin(); user.focus(); } }, ic('lock', 13), ' ', t('auth.private'));
   const submit = async () => {
     const url = inp.value.trim();
     if (!/^https?:\/\/\S+$/i.test(url)) { err.textContent = t('feed.invalid'); inp.focus(); return; }
     goBtn.disabled = true; err.textContent = t('disc.loadShow');
     try {
-      const r = await api.shows.subscribe(url);
+      const withLogin = !login.classList.contains('hidden') && user.value.trim();
+      const r = await api.shows.subscribe(url, withLogin ? user.value.trim() : null, withLogin ? pass.value : null);
+      if (withLogin) loadPrivateShows();
       closeOverlay(); await loadShows(); updateBadges();
       toast(r.duplicate ? t('dupe.added', { t: r.title }) : t('disc.added', { t: r.title || url }));
       go({ name: 'show', id: r.showId });
     } catch (e) {
       goBtn.disabled = false;
+      // The server wants a login, or refused the one given: show the fields
+      if (/^AUTH_(REQUIRED|FAILED)/.test(errText(e))) {
+        showLogin(); err.textContent = t(errText(e).startsWith('AUTH_FAILED') ? 'auth.failed' : 'auth.required');
+        (user.value ? pass : user).focus(); return;
+      }
       err.replaceChildren(t('disc.feedErr', { e: errText(e) }));
       // The feed arrived but could not be read: offer to save it for an analysis of the defect
       if (!/^(HTTP \d|net::|Timeout|Invalid feed URL)/.test(errText(e))) err.append(' ', h('button', { class: 'link-btn', onclick: async () => {
@@ -2653,12 +2900,12 @@ function openAddFeed() {
     }
   };
   goBtn.onclick = submit;
-  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+  for (const x of [inp, user, pass]) x.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
   const sheet = h('div', { class: 'sheet export' },
     h('button', { class: 'icon-btn x', title: t('set.close'), onclick: closeOverlay, html: icon('close', 18) }),
     h('h2', null, t('feed.title')),
     h('div', { class: 'set-ver left' }, t('feed.hint')),
-    h('div', { class: 'fld' }, h('label', null, t('feed.url')), inp), err,
+    h('div', { class: 'fld' }, h('label', null, t('feed.url')), inp), loginLink, login, err,
     h('div', { class: 'btns end' }, h('button', { class: 'btn sec', onclick: closeOverlay }, t('info.cancel')), goBtn));
   overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
   inp.focus();
@@ -2717,6 +2964,7 @@ async function openShowInfo(id) {
           await loadShows(); if (sheet.isConnected) openShowInfo(i.id);
         } }, ic('refresh', 14), t('info.retry')),
         SET.discoverOn !== false ? h('button', { class: 'btn sec sm', onclick: () => { closeOverlay(); go({ name: 'discover', q: i.title }); } }, ic('search', 14), t('info.findNew')) : null)) : null,
+    loginSection(i),
     h('label', { class: 'set-check' }, auto, t('info.auto')),
     i.subscribed ? h('label', { class: 'set-check' }, notif, t('info.notify')) : null,
     i.subscribed ? h('div', { class: 'fld', style: 'margin-top:10px' }, h('label', null, t('info.keepN')), keepN) : null,
@@ -2734,6 +2982,39 @@ async function openShowInfo(id) {
       } }, t('info.reset')) : null),
       h('button', { class: 'btn sec', onclick: closeOverlay }, t('info.cancel')), h('button', { class: 'btn', onclick: save }, t('info.save'))));
   overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
+}
+
+// Login of a private feed in the info window (see auth.rs): with a login its user name and the buttons 'Change' and 'Remove', otherwise
+// the link 'This feed needs a login'. Saving a login loads the feed again with it right away (and reports a refused login).
+function loginSection(i) {
+  const box = h('div', { class: 'feed-login' });
+  const paint = (editing) => {
+    if (!editing) {
+      box.replaceChildren(i.auth_user
+        ? h('div', { class: 'login-row' }, ic('lock', 14), h('span', null, t('auth.as', { u: i.auth_user })),
+          h('button', { class: 'btn sec sm', onclick: () => paint(true) }, t('auth.change')),
+          h('button', { class: 'btn sec sm', onclick: async () => { await api.auth.set(i.id, '', ''); i.auth_user = null; loadPrivateShows(); paint(false); toast(t('auth.removed')); } }, t('auth.remove')))
+        : h('button', { class: 'link-btn', onclick: () => paint(true) }, ic('lock', 13), ' ', t('auth.private')));
+      return;
+    }
+    const user = h('input', { class: 'inp', type: 'text', value: i.auth_user || '', autocomplete: 'username', spellcheck: 'false' });
+    const pass = h('input', { class: 'inp', type: 'password', autocomplete: 'current-password' });
+    const msg = h('div', { class: 'ro err' });
+    const save = h('button', { class: 'btn sm', onclick: async () => {
+      if (!user.value.trim()) { user.focus(); return; }
+      save.disabled = true; msg.textContent = t('disc.loadShow');
+      const r = await api.auth.set(i.id, user.value.trim(), pass.value).catch((e) => ({ error: errText(e) }));
+      i.auth_user = user.value.trim(); loadPrivateShows();
+      if (r && r.error) { save.disabled = false; msg.textContent = r.error.startsWith('AUTH_') ? t('auth.failed') : t('show.error', { e: r.error }); return; }
+      toast(t('auth.saved')); paint(false);
+    } }, t('info.save'));
+    box.replaceChildren(h('div', { class: 'set-hint flat' }, ic('lock', 14), ' ', t('auth.hint')),
+      h('div', { class: 'two' }, h('div', { class: 'fld' }, h('label', null, t('auth.user')), user), h('div', { class: 'fld' }, h('label', null, t('auth.pass')), pass)),
+      msg, h('div', { class: 'btns' }, h('button', { class: 'btn sec sm', onclick: () => paint(false) }, t('info.cancel')), save));
+    user.focus();
+  };
+  paint(false);
+  return box;
 }
 
 // Statistics window (listening time, episodes/podcasts heard, top 5). The calculation happens in the core (stats:get).
@@ -2853,7 +3134,7 @@ function updateMenu() {
     view: k('view'), search: k('search'), stats: t('stats.open'), fullscreen: k('fullscreen'),
     playback: k('playback'), playPause: k('playPause'), back: t('p.back', { n: SET.skipBack }), fwd: t('p.fwd', { n: SET.skipFwd }),
     window: k('window'), minimize: k('minimize'), zoom: k('zoom'), front: k('front') };
-  for (const v of ['nowplaying', 'home', 'discover', 'shows', 'latest', 'playlists', 'saved', 'downloads', 'history', 'transcripts', 'review']) labels[v] = t('nav.' + v);
+  for (const v of ['nowplaying', 'home', 'discover', 'shows', 'latest', 'playlists', 'saved', 'bookmarks', 'downloads', 'history', 'transcripts', 'review']) labels[v] = t('nav.' + v);
   labels.help = k('help'); labels.helpItem = t('help.item');
   api.setMenu({ labels, discoverOn: viewOn('discover'), homeOn: viewOn('home'), historyOn: viewOn('history'), stats: SET.stats !== false, review: !!state.review });
 }
@@ -3008,7 +3289,19 @@ async function openSettings() {
       // Podcast directories of 'Discover' and the recommendations (Podcast Index only if this version has its key)
       row(t('set.dirSource'), SET.piAvailable ? sel(SET.dirSource || 'both', [['both', t('set.dirBoth')], ['apple', 'Apple Podcasts'], ['pi', 'Podcast Index']], async (v) => { await saveSetting({ dirSource: v }); if (state.route && ['discover', 'home'].includes(state.route.name)) rerender(); })
         : h('span', { class: 'set-desc', style: 'margin:0' }, t('set.dirNoPi'))),
-      hiddenN && (viewOn('discover') || (viewOn('home') && SET.recExternal !== false)) ? row(t('set.hidden', { n: hiddenN }), h('button', { class: 'btn sec sm', onclick: async () => { await api.discover.unblockAll(); openSettings(); } }, t('flt.reset'))) : null),
+      hiddenN && (viewOn('discover') || (viewOn('home') && SET.recExternal !== false)) ? row(t('set.hidden', { n: hiddenN }), h('button', { class: 'btn sec sm', onclick: async () => { await api.discover.unblockAll(); openSettings(); } }, t('flt.reset'))) : null,
+      // Playback (since 3.1.0, all off by default): sound processing (see the section 'Sound') and the fade of the sleep timer (with
+      // the shake detection on Android)
+      h('div', { class: 'set-h' }, t('set.playback')),
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.audioLevel === true ? { checked: '' } : {}), onchange: async (ev) => { await saveSetting({ audioLevel: ev.target.checked }); soundApply(); } }), t('set.audioLevel')),
+      h('div', { class: 'set-hint flat' }, t('set.audioLevelHint')),
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.voiceBoost === true ? { checked: '' } : {}), onchange: async (ev) => { await saveSetting({ voiceBoost: ev.target.checked }); soundApply(); } }), t('set.voiceBoost')),
+      h('div', { class: 'set-hint flat' }, t('set.voiceBoostHint')),
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.sleepFade === true ? { checked: '' } : {}), onchange: async (ev) => {
+        await saveSetting({ sleepFade: ev.target.checked });
+        if (typeof state.sleep === 'number') { stopFade(); armSleep(Math.max(0, sleepEnd - Date.now())); } // (a running timer follows the setting)
+      } }), t('set.sleepFade', { n: SLEEP_EXTEND })),
+      api.platform === 'android' ? h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.sleepShake === true ? { checked: '' } : {}), onchange: async (ev) => { await saveSetting({ sleepShake: ev.target.checked }); shakeWatch(); } }), t('set.sleepShake', { n: SLEEP_EXTEND })) : null),
     // Tab 'Downloads': download folder, parallel downloads, download rules (see dlRulesSection)
     panel('dl',
       row(t('set.dlDir'), h('div', { class: 'dirctl' },
@@ -3062,6 +3355,8 @@ async function applySink() {
     if (d) id = d.deviceId;
   }
   if (media.sinkId !== id) { try { await media.setSinkId(id); } catch { /* the device cannot be used: the default plays */ } }
+  // (while the sound processing is in use the sound leaves through the AudioContext - it gets the same device, where it can)
+  if (sound.ctx && typeof sound.ctx.setSinkId === 'function' && sound.ctx.sinkId !== id) { try { await sound.ctx.setSinkId(id); } catch {} }
 }
 if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', () => { applySink(); if (outputPaint) outputPaint(); });
 applySink();
@@ -3295,6 +3590,8 @@ if (api.platform === 'android') {
       case 'next': { const next = await api.queue.pop(); if (next) { state.queueIds.delete(next); state.ep = null; await playEpisode(next); } break; }
       case 'playId': if (r.id) { if (state.ep && state.ep.id === r.id) { if (media.paused) togglePlay(); } else await playEpisode(+r.id); } break;
       case 'state': report(true); break;
+      // the phone was shaken while the sleep timer runs (see shakeWatch)
+      case 'shake': sleepExtend(); break;
     }
   });
   report(true);
@@ -3548,7 +3845,7 @@ api.on('wp:status', (st) => { wpStatus = st; if (wpPaint) wpPaint(); });
 api.on('settings:changed', (s) => {
   const langBefore = SET.lang;
   SET = { ...SET, ...s };
-  applyAccent(); applyDiscoverUI(); applyStatsUI(); updateSkipUI();
+  applyAccent(); applyDiscoverUI(); applyStatsUI(); updateSkipUI(); soundApply(); shakeWatch();
   if (SET.lang !== langBefore) { applyLang(); rerender(); }
   else if (state.route && state.route.name === 'latest') rerender(); // (the period of 'Latest episodes' may have changed)
   if (state.route && !viewOn(state.route.name)) go({ name: startView() }, { replace: true });
@@ -3636,7 +3933,8 @@ setIcon('#btn-settings', 'gear', 20);
   try { SET = { ...SET, ...(await api.settings.get()) }; } catch {}
   applyAccent(); applyLang();
   UI_MARKS.push(['ui settings', Date.now()]);
-  await Promise.all([loadShows(), queueRefresh()]);
+  await Promise.all([loadShows(), queueRefresh(), loadPrivateShows()]);
+  soundApply(); // (before the last episode is restored: its source depends on it)
   (await api.dl.active()).forEach((d) => state.dl.set(d.id, d));
   updateBadges();
   UI_MARKS.push(['ui library', Date.now()]);

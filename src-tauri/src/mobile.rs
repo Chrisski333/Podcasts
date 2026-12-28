@@ -95,6 +95,15 @@ pub fn multicast(core: &Arc<Core>, on: bool) {
     let _ = (core, on);
 }
 
+/// Shake detection on (sleep timer running and setting 'sleepShake' on) or off; a shake arrives in the UI as the action 'shake' of
+/// 'media:remote'. On the desktop nothing happens.
+pub fn shake(core: &Arc<Core>, on: bool) {
+    #[cfg(target_os = "android")]
+    run(core, "shake", json!({ "on": on }));
+    #[cfg(not(target_os = "android"))]
+    let _ = (core, on);
+}
+
 /// The player state from the UI: { playing, id, title, show, art, position, duration, rate, hasNext, labels: {play, pause, back,
 /// forward, next, upNext, continue, latest, nothing} }. 'art' is the address of the cover on the web (the native part loads it itself).
 /// The labels come from the UI's translations, so that the native part needs no translations of its own.

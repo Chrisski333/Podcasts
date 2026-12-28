@@ -5,6 +5,8 @@
 // - state { ... }: the player state (starts/updates the playback service and the widget)
 // - library { queue, continue, latest }: the lists for Android Auto
 // - multicast { on }: multicast reception for the Chromecast search (Wi-Fi drops multicast packets without the lock)
+// - shake { on }: watch the acceleration sensor while the sleep timer runs (setting 'sleepShake'); shaking the phone sends the action
+//   'shake' to the UI, which extends the sleep timer
 //
 // It also keeps the WebView running while an episode plays and the program is in the background (see keepAlive).
 package com.autevico.mediaverse.podcasts
@@ -13,6 +15,10 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -38,6 +44,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
   private val main = Handler(Looper.getMainLooper())
   private var webView: WebView? = null
   private var multicastLock: WifiManager.MulticastLock? = null
+  private var shakeListener: SensorEventListener? = null
 
   override fun load(webView: WebView) {
     this.webView = webView
@@ -115,6 +122,49 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
       } catch (e: Exception) {
         // without the lock the search may find fewer devices - not an error of the playback
       }
+    }
+    invoke.resolve()
+  }
+
+  /**
+   * Shake detection for the sleep timer: the acceleration without gravity (linear acceleration, otherwise the raw acceleration minus
+   * 9.81) above 14 m/s² counts as a jolt; two jolts within 1.2 seconds are a shake. After a shake there is a pause of 3 seconds, so that one
+   * shake does not extend the timer several times. The sensor is only on while the UI asks for it (sleep timer running, setting on).
+   */
+  @Command
+  fun shake(invoke: Invoke) {
+    val on = invoke.getArgs().optBoolean("on", false)
+    main.post {
+      val sm = activity.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+      if (!on || sm == null) {
+        shakeListener?.let { sm?.unregisterListener(it) }
+        shakeListener = null
+        return@post
+      }
+      if (shakeListener != null) return@post
+      val linear = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+      val sensor = linear ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return@post
+      val l = object : SensorEventListener {
+        var lastJolt = 0L
+        var quietUntil = 0L
+        override fun onSensorChanged(e: SensorEvent) {
+          val (x, y, z) = Triple(e.values[0], e.values[1], e.values[2])
+          var a = Math.sqrt((x * x + y * y + z * z).toDouble())
+          if (linear == null) a = Math.abs(a - SensorManager.GRAVITY_EARTH)
+          val now = SystemClock.elapsedRealtime()
+          if (a < 14 || now < quietUntil) return
+          if (now - lastJolt < 1200) {
+            lastJolt = 0
+            quietUntil = now + 3000
+            MediaBridge.send("shake")
+          } else {
+            lastJolt = now
+          }
+        }
+        override fun onAccuracyChanged(s: Sensor?, acc: Int) {}
+      }
+      sm.registerListener(l, sensor, SensorManager.SENSOR_DELAY_UI)
+      shakeListener = l
     }
     invoke.resolve()
   }

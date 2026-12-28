@@ -186,6 +186,25 @@ program, so a change in `ui/` needs a new build.
   a foreground service keeps the playback running with the screen off (with wake and Wi-Fi locks while playing); media session with
   notification, lock screen controls and headset/Bluetooth buttons; home screen widget; Android Auto (Up Next, Continue listening, latest
   episodes - the program has to be open on the phone; test versions need "Unknown sources" in the developer settings of Android Auto).
+- **Bookmarks and notes** (since 3.1.0, `src-tauri/src/bookmarks.rs`): the flag in the player sets a bookmark at the current position
+  (with an optional note; the key B sets one without asking). The view "Bookmarks" lists all of them (newest first, searchable by note,
+  episode and podcast), the side panel (tab "Bookmarks") and the episode details those of one episode, and the progress slider marks those
+  of the playing episode; a click plays from the place, notes can be edited and bookmarks deleted. Bookmarks are synchronised across
+  devices (field `marks` of the sync file, newest version per bookmark wins, deletions are passed on); episodes with bookmarks are not
+  cleaned up.
+- **Sound** (since 3.1.0; settings, tab "Podcasts", section "Playback", both off by default): "Even out loudness" (compressor, make-up
+  gain and limiter) and "Clearer voices" (high-pass at 80 Hz, slight cut at 200 Hz, lift at 2.5 kHz) with the Web Audio API. Web Audio
+  needs media that allow it (CORS), so once it is in use every episode is played through the local media server, which passes streams
+  through (`/<secret>/s/<episode id>`, with Range requests) and allows it.
+- **Sleep timer fade** (since 3.1.0; settings, tab "Podcasts", off by default): during the last minute of a timer the volume sinks slowly;
+  a bar offers "+5 min", and any key or the timer menu extend it too. On Android, shaking the phone can extend it as well (own setting,
+  acceleration sensor in `MediaPlugin.kt`, only on while a timer runs).
+- **Private feeds** (since 3.1.0, `src-tauri/src/auth.rs`): feeds protected by a user name and password (HTTP Basic). If the server
+  answers 401 when the feed is added, the "Add feed" window asks for the login ("This feed needs a login" also opens the fields at once);
+  the info window of the podcast can change or remove it. The password goes into the key store of the system (on Android, which has none,
+  into the database); the login is not synchronised. It is sent with the feed only to the host of the feed, with downloads and streams
+  to that host and other hosts of the same domain; private episodes are streamed through the local media server, which adds it.
+  Episodes of private feeds cannot be cast if their server needs the login.
 - **People** (`<podcast:person>`): hosts on the show page, hosts and guests in the episode details; a click opens the person with their
   podcasts and the episodes in which they appear. People, transcripts and chapters are read also if a feed binds the Podcasting 2.0 /
   Podlove namespace to another prefix. (Apple Podcasts shows its own, automatically created transcripts and the people entered in Apple
@@ -283,7 +302,7 @@ program, so a change in `ui/` needs a new build.
 - **Covers** are loaded once through the protocol `podcasts-art`, scaled down to 480 pixels and kept on disk (`ArtCache/`); covers that
   cannot be loaded are not requested again for an hour.
 - **Downloaded episodes** are played through a small media server of the core on the local loopback address (with seeking, protected
-  by a random secret in the address).
+  by a random secret in the address). It also passes streams through for private feeds and the sound processing (see above).
 - **After data changes** the views are not built anew: episode lists update in place (only changed rows, scroll position kept), the
   rest of a view through its own function; the core names what changed.
 - **The start** stays light: the work of the start (update at startup, synchronisation, clean-up of left-over files) begins only after
@@ -295,7 +314,7 @@ Stored in the data folder of the program (Windows `%APPDATA%\com.autevico.mediav
 `~/Library/Application Support/com.autevico.mediaverse.podcasts`, Linux `~/.local/share/com.autevico.mediaverse.podcasts`):
 `podcasts.db`, `settings.json`, `Downloads/`, `ArtCache/`. Inside `Downloads/` (or the chosen download folder) the episodes are stored
 as `<podcast name>/<episode id>.<extension>`. "Downloads -> Open folder" shows the downloads. Passwords and keys of the synchronisation
-are kept in the key store of the system.
+and the logins of private feeds are kept in the key store of the system.
 
 ## Structure
 
@@ -318,6 +337,8 @@ src-tauri/src/
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)
   trindex.rs          search index of the transcripts (background loading, FTS5)
+  bookmarks.rs        bookmarks with notes (and their synchronisation)
+  auth.rs             logins of private feeds
   cast.rs             Chromecast (mDNS search, Cast protocol)
   mobile.rs           bridge to the native Android part
   media.rs            covers (protocol podcasts-art) and the local media server

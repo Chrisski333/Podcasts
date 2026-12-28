@@ -8,6 +8,14 @@
 //! random secret in every address: http://127.0.0.1:<port>/<secret>/<episode id>. It answers Range requests (partial content), which the
 //! media player of every WebView needs for seeking - custom protocols do not support this reliably on all systems (WKWebView on macOS
 //! does not play media from them at all). The file path comes from the database, never from the address.
+//!
+//! Streaming through the media server (since 3.1.0): http://127.0.0.1:<port>/<secret>/s/<episode id> passes the episode's address from
+//! the feed through (with the Range header of the player and the status, length and range of the answer). It is used
+//!   - for episodes of private feeds (see auth.rs): the media element cannot send the login itself, the media server adds it;
+//!   - while the sound processing (loudness, voices; see 'Sound' in app.js) is on: Web Audio only gets the samples of media that allow
+//!     it (CORS) - the media server's answers do (Access-Control-Allow-Origin), most podcast hosts don't.
+//!
+//! Only episodes known in the database can be requested, never arbitrary addresses.
 
 use crate::core::{lock, now_ms, Core};
 use crate::db::one;
@@ -227,10 +235,34 @@ async fn serve_conn(core: Arc<Core>, mut sock: tokio::net::TcpStream, secret: &s
             head.split("\r\n").skip(1).find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()))
         };
         let range = header("range");
-        // /<secret>/<id>
+        // (the player of the WebView may ask before a request with CORS; the answer allows the Range header)
+        if method == "OPTIONS" {
+            sock.write_all(b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD\r\nAccess-Control-Allow-Headers: range\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n").await?;
+            continue;
+        }
+        // /<secret>/<id> or /<secret>/s/<id> (streaming, see the top of this file)
         let mut seg = path.trim_start_matches('/').split('/');
         let ok_secret = seg.next() == Some(secret);
-        let id: Option<i64> = seg.next().and_then(|x| x.split(['?', '.']).next()).and_then(|x| x.parse().ok());
+        let mut next = seg.next();
+        let stream = next == Some("s");
+        if stream {
+            next = seg.next();
+        }
+        let id: Option<i64> = next.and_then(|x| x.split(['?', '.']).next()).and_then(|x| x.parse().ok());
+        if stream {
+            match (ok_secret, id) {
+                (true, Some(id)) if method == "GET" || method == "HEAD" => {
+                    if !proxy(&core, &mut sock, id, range.as_deref(), method == "HEAD").await? {
+                        return Ok(()); // (answer without a known length: the connection ends with it)
+                    }
+                    continue;
+                }
+                _ => {
+                    sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+                    return Ok(());
+                }
+            }
+        }
         let file = match (ok_secret, id) {
             (true, Some(id)) => core
                 .db
@@ -258,7 +290,7 @@ async fn send_file(sock: &mut tokio::net::TcpStream, file: &Path, range: Option<
     let mime = crate::downloads::mime_of(&ext).unwrap_or("application/octet-stream");
     let (status, start, end, extra) = match parse_range(range, size) {
         Err(()) => {
-            let h = format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\n\r\n");
+            let h = format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\n\r\n");
             sock.write_all(h.as_bytes()).await?;
             return Ok(());
         }
@@ -267,7 +299,7 @@ async fn send_file(sock: &mut tokio::net::TcpStream, file: &Path, range: Option<
     };
     let len = if size == 0 { 0 } else { end - start + 1 };
     let h = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {len}\r\n{extra}Cache-Control: no-store\r\nConnection: keep-alive\r\n\r\n"
+        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {len}\r\n{extra}Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: keep-alive\r\n\r\n"
     );
     sock.write_all(h.as_bytes()).await?;
     if head_only || len == 0 {
@@ -277,6 +309,53 @@ async fn send_file(sock: &mut tokio::net::TcpStream, file: &Path, range: Option<
     let mut part = f.take(len);
     tokio::io::copy(&mut part, sock).await?;
     Ok(())
+}
+
+/// Passes an episode's address from the feed through (see the top of this file). Returns whether the connection can stay open (false
+/// if the length of the answer was not known and the end of the answer is the end of the connection).
+async fn proxy(core: &Arc<Core>, sock: &mut tokio::net::TcpStream, id: i64, range: Option<&str>, head_only: bool) -> Result<bool> {
+    let url = core.db.read(move |c| one::<String, _>(c, "SELECT audio_url FROM episodes WHERE id=?", [id])).await.ok().flatten().filter(|u| crate::feeds::is_web(u));
+    let Some(url) = url else {
+        sock.write_all(b"HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n").await?;
+        return Ok(true);
+    };
+    let mut req = if head_only { core.http.head(&url) } else { core.http.get(&url) };
+    // (no compression: the byte ranges must refer to the file itself)
+    req = req.header("Accept-Encoding", "identity");
+    if let Some(r) = range {
+        req = req.header("Range", r);
+    }
+    if let Some(((u, p), feed)) = crate::auth::for_episode(core, id).await
+        && crate::auth::may_send(&feed, &url, true)
+    {
+        req = req.basic_auth(u, Some(p));
+    }
+    let mut res = match req.send().await {
+        Ok(r) => r,
+        Err(_) => {
+            sock.write_all(b"HTTP/1.1 502 Bad Gateway\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            return Ok(false);
+        }
+    };
+    let st = res.status();
+    let hv = |k: &str| res.headers().get(k).and_then(|v| v.to_str().ok()).map(|v| v.replace(['\r', '\n'], ""));
+    let len = hv("content-length");
+    let mut h = format!("HTTP/1.1 {} {}\r\n", st.as_u16(), st.canonical_reason().unwrap_or(""));
+    for k in ["content-type", "content-range", "accept-ranges", "content-length"] {
+        if let Some(v) = hv(k) {
+            h.push_str(&format!("{k}: {v}\r\n"));
+        }
+    }
+    let keep = len.is_some() || head_only;
+    h.push_str(&format!("Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: {}\r\n\r\n", if keep { "keep-alive" } else { "close" }));
+    sock.write_all(h.as_bytes()).await?;
+    if head_only {
+        return Ok(true);
+    }
+    while let Some(chunk) = res.chunk().await? {
+        sock.write_all(&chunk).await?;
+    }
+    Ok(keep)
 }
 
 #[cfg(test)]

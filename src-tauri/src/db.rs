@@ -187,6 +187,29 @@ CREATE TABLE IF NOT EXISTS playlist_gone(
   ts INTEGER NOT NULL
 );
 
+-- Bookmarks (see bookmarks.rs): marked places in episodes with an optional note. uid = id of the bookmark across devices; ts = time of
+-- the last change (the newest version wins in the synchronisation); deleted = 1 keeps a deleted bookmark as a marker for a while, so that
+-- the deletion reaches the other devices (cleaned up after 90 days, see cleaner.rs)
+CREATE TABLE IF NOT EXISTS bookmarks(
+  id INTEGER PRIMARY KEY,
+  uid TEXT NOT NULL UNIQUE,
+  episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+  at REAL NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  ts INTEGER NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_bm_ep ON bookmarks(episode_id);
+
+-- Login of private feeds (see auth.rs): user name and the password sealed in the key store of the system (secrets.rs) per podcast.
+-- Not synchronised: every device asks for it itself.
+CREATE TABLE IF NOT EXISTS feed_auth(
+  show_id INTEGER PRIMARY KEY REFERENCES shows(id) ON DELETE CASCADE,
+  user TEXT NOT NULL,
+  secret TEXT NOT NULL
+);
+
 -- People of shows and episodes (Podcasting 2.0 <podcast:person>): hosts, guests, ... episode_id NULL = person of the whole show.
 -- name_key = name in lower case without surrounding spaces (the same person in different podcasts is found by it).
 CREATE TABLE IF NOT EXISTS people(

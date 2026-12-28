@@ -313,6 +313,38 @@ try {
   assert.equal(await call(A.d, 'bookmarks.count'), 2, 'deleted');
   assert.ok(bm2.id > 0);
 
+  step('sharing with a time');
+  // (dialog of the playing episode from 1:05: the audio address gets #t=65)
+  const share = await A.d.executeAsyncScript(`const done = arguments[0]; shareEpisode(${ep.id}, 65).then(() => {
+    const prev = document.querySelector('.sheet.share .share-prev').value, time = document.querySelector('.sheet.share .share-time').value;
+    const box = document.querySelector('.sheet.share .share-at input[type=checkbox]');
+    box.checked = false; box.dispatchEvent(new Event('change'));
+    const without = document.querySelector('.sheet.share .share-prev').value;
+    document.querySelector('.sheet.share').parentNode.remove();
+    done({ prev, time, without });
+  });`);
+  assert.equal(share.time, '1:05');
+  assert.ok(share.prev.startsWith(ep.title) && share.prev.includes('1:05') && /#t=65$/m.test(share.prev), 'text with time: ' + share.prev);
+  assert.ok(!share.without.includes('#t=') && !share.without.includes('1:05'), 'without time: ' + share.without);
+  assert.equal(await A.d.executeScript('return parseClock("1:02:03") + "," + parseClock("90") + "," + parseClock("x:1")'), '3723,90,null');
+
+  step('own keyboard shortcuts');
+  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 13, 'all actions listed');
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: { bookmark: 'Shift+KeyM' } }).then(done);`);
+  assert.equal((await call(A.d, 'settings.get')).keys.bookmark, 'Shift+KeyM', 'stored');
+  const press = (code, key, shift) => A.d.executeScript(`document.body.focus(); document.dispatchEvent(new KeyboardEvent('keydown', { code: '${code}', key: '${key}', shiftKey: ${!!shift}, bubbles: true }))`);
+  await press('KeyB', 'b');
+  await sleep(600);
+  assert.equal(await call(A.d, 'bookmarks.count'), 2, 'the old key B does nothing any more');
+  await press('KeyM', 'M', true);
+  let bmCount = 2;
+  for (let k = 0; k < 20 && bmCount < 3; k++) { await sleep(200); bmCount = await call(A.d, 'bookmarks.count'); }
+  assert.equal(bmCount, 3, 'Shift+M sets the bookmark');
+  for (const b of await call(A.d, 'bookmarks.ofEp', ep.id)) if (!b.note) await call(A.d, 'bookmarks.remove', b.id);
+  assert.equal(await A.d.executeScript('return KEY_RESERVED.test("Ctrl+KeyF") && !KEY_RESERVED.test("Shift+KeyM") && keyLabel("")'), await A.d.executeScript('return t("keys.none")'));
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: {} }).then(done);`);
+  assert.equal(await A.d.executeScript('return keyOf("bookmark")'), 'KeyB', 'default again');
+
   step('sound: loudness and voices through Web Audio');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ audioLevel: true, voiceBoost: true }).then(() => { soundApply(); done(); });`);
   const snd = await A.d.executeAsyncScript(`const done = arguments[0];

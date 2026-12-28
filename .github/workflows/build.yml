@@ -134,8 +134,35 @@ jobs:
           else
             echo "::notice::No Apple certificate (secret APPLE_CERTIFICATE) - the macOS app stays unsigned"
           fi
+      # Build. Automatic updates (see src-tauri/src/update.rs): with the secret TAURI_SIGNING_PRIVATE_KEY (and its password
+      # TAURI_SIGNING_PRIVATE_KEY_PASSWORD, made with 'npx tauri signer generate') the bundler also makes the update packages and their
+      # signatures (.sig; macOS: .app.tar.gz); the repository variable TAURI_UPDATER_PUBKEY (the public key) is built into the program.
+      # Without them the program only shows a notice of new versions.
       - shell: bash
-        run: npx tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          KEY_PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PODCASTS_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          cfg=()
+          if [ -n "$KEY" ]; then
+            export TAURI_SIGNING_PRIVATE_KEY="$KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$KEY_PASS"
+            cfg=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+            echo "Update packages will be signed"
+          else
+            echo "::notice::No update key (secret TAURI_SIGNING_PRIVATE_KEY) - built without automatic updates"
+          fi
+          [ -n "$PODCASTS_UPDATER_PUBKEY" ] || echo "::notice::No public update key (variable TAURI_UPDATER_PUBKEY) - the program cannot update itself"
+          npx tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }} "${cfg[@]}"
+          # Packages the bundler did not sign itself (depending on the version e.g. .deb/.rpm) are signed here, so that every installation
+          # type can update itself
+          if [ -n "$KEY" ]; then
+            find src-tauri/target -path '*/release/bundle/*' -type f \
+              \( -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.app.tar.gz' \) |
+            while IFS= read -r f; do
+              [ -f "$f.sig" ] || npx tauri signer sign "$f"
+            done
+          fi
       # Upload the packages into the release under short names without spaces (--clobber replaces files of the same name when a version
       # is built again)
       - shell: bash
@@ -149,17 +176,69 @@ jobs:
           # target/release/bundle or, with --target, in target/<target>/release/bundle)
           shopt -s nullglob
           mkdir -p out
+          # (with update packages also their signatures .sig and the macOS update package .app.tar.gz)
           find src-tauri/target -path '*/release/bundle/*' -type f \
-            \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) |
+            \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \
+               -o -name '*.app.tar.gz' -o -name '*.sig' \) |
           while IFS= read -r f; do
-            ext="${f##*.}"
-            case "$f" in *-setup.exe) kind="-setup" ;; *) kind="" ;; esac
+            b="${f##*/}"
+            case "$b" in
+              *.app.tar.gz.sig) ext="app.tar.gz.sig" ;;
+              *.app.tar.gz) ext="app.tar.gz" ;;
+              *.sig) inner="${b%.sig}"; ext="${inner##*.}.sig" ;;
+              *) ext="${b##*.}" ;;
+            esac
+            case "$b" in *-setup.exe*) kind="-setup" ;; *) kind="" ;; esac
             cp "$f" "out/Mediaverse-Podcasts-$V-$NAME$kind.$ext"
           done
           ls -la out
           files=(out/*)
           if [ ${#files[@]} -eq 0 ]; then echo "no packages found"; exit 1; fi
           gh release upload "$TAG" "${files[@]}" --clobber
+
+  # The update manifest latest.json (see src-tauri/src/update.rs): version, date and per platform and package type the address of the
+  # update package and its signature. The program asks releases/latest/download/latest.json. Only made when the packages were signed.
+  manifest:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          V: ${{ needs.prepare.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir sigs
+          gh release download "$TAG" -R "$REPO" -p '*.sig' -D sigs || true
+          if [ -z "$(ls sigs)" ]; then echo "::notice::No signed update packages - no latest.json"; exit 0; fi
+          ls sigs
+          node - <<'JS'
+          const fs = require('fs');
+          const { TAG, V, REPO } = process.env;
+          const base = `https://github.com/${REPO}/releases/download/${TAG}/`;
+          const p = `Mediaverse-Podcasts-${V}-`;
+          // package (file name after the version) -> the keys of the updater: {os}-{arch}-{package type}, and {os}-{arch} as fallback
+          const map = [
+            ['mac-universal.app.tar.gz', ['darwin-aarch64', 'darwin-x86_64', 'darwin-aarch64-app', 'darwin-x86_64-app']],
+            ['windows-x64-setup.exe', ['windows-x86_64', 'windows-x86_64-nsis']],
+            ['windows-x64.msi', ['windows-x86_64-msi']],
+            ['linux-x64.AppImage', ['linux-x86_64', 'linux-x86_64-appimage']],
+            ['linux-x64.deb', ['linux-x86_64-deb']],
+            ['linux-x64.rpm', ['linux-x86_64-rpm']],
+          ];
+          const platforms = {};
+          for (const [file, keys] of map) {
+            const sig = `sigs/${p}${file}.sig`;
+            if (!fs.existsSync(sig)) { console.log('no signature: ' + file); continue; }
+            for (const k of keys) platforms[k] = { url: base + p + file, signature: fs.readFileSync(sig, 'utf8').trim() };
+          }
+          const out = { version: V, notes: `AUTEVICO Mediaverse Podcasts ${V}`, pub_date: new Date().toISOString(), platforms };
+          fs.writeFileSync('latest.json', JSON.stringify(out, null, 2));
+          console.log(Object.keys(platforms).join(', '));
+          JS
+          gh release upload "$TAG" -R "$REPO" latest.json --clobber
 
   # Deletes older releases (7 days after a newer one appeared; at most 10 are kept).
   # Runs after a build only if all three platforms succeeded (a failed build leaves the previous releases alone), and on the daily schedule.

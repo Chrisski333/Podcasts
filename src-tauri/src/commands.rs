@@ -783,6 +783,11 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         /* ---------- Update notice ---------- */
         "update:state" => lock(&core.misc).update_info.clone().unwrap_or(Value::Null),
         "update:check" => crate::update::check(core).await,
+        // 'Restart and update' (see update.rs): only returns if the installation failed
+        "update:install" => {
+            crate::update::install_now(core).await?;
+            Value::Null
+        }
 
         /* ---------- Queue ('Up next') ---------- */
         "queue:ids" => json!(rd(core, |c| col::<i64, _>(c, "SELECT episode_id FROM queue ORDER BY ord", [])).await?),

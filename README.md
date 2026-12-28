@@ -66,6 +66,20 @@ asks once). With an Apple developer account, the repository secrets `APPLE_CERTI
 base64 .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (app-specific password) and
 `APPLE_TEAM_ID` make the workflow sign and notarise the macOS app.
 
+Automatic updates (macOS, Windows, Linux): the program installs new versions itself only if the release packages are signed with an
+update key. Set it up once:
+
+1. Create the key pair on your computer: `npx tauri signer generate -w ~/.tauri/podcasts.key` (in the project folder; choose a password).
+   Keep the private key file and its password safe - without them no further update can be published for installed copies.
+2. In the repository settings ("Secrets and variables" -> "Actions"), add the **secrets** `TAURI_SIGNING_PRIVATE_KEY` (the content of
+   `~/.tauri/podcasts.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (its password), and on the "Variables" tab the **variable**
+   `TAURI_UPDATER_PUBKEY` (the content of `~/.tauri/podcasts.key.pub`; the public key is not secret).
+3. Build a release (`[build]`). The workflow then also uploads the signatures (`*.sig`), the macOS update package (`.app.tar.gz`) and
+   `latest.json`, which the program reads from `releases/latest/download/latest.json`.
+
+Only copies built with the public key can update themselves; older copies show the notice and are updated once by hand. Without the
+key the program keeps showing the notice with a link to the release page.
+
 Android: the workflow `.github/workflows/android.yml` generates the Android project (`tauri android init`, not part of the
 repository), allows plain HTTP for the local media server, builds the APK for 64-bit ARM, signs it and replaces the APK of the
 pre-release `android-test`. It runs from the Actions tab ("Android" -> "Run workflow") or for a push with `[android]` or `[build]` in
@@ -237,9 +251,20 @@ program, so a change in `ui/` needs a new build.
   Podcasts Connect - neither is part of the feed, so other apps cannot show them.)
 - **Start view**: settings, tab "Interface" - the view shown when the program starts (default "Shows"; without subscriptions "Discover").
   Start times are written to `startup-times.json` in the data folder (for finding slow starts).
-- **Update notice**: looks for a newer release on GitHub (after the start and once a day, can be switched off; "Check now" in the
-  settings, tab "Other") and shows a link to the release page at the bottom of the sidebar. Nothing is downloaded or installed. Needs
-  release information that can be read without signing in (a public repository).
+- **Updates**: looks for a newer release on GitHub (after the start and once a day, can be switched off; "Check now" in the
+  settings, tab "Other") and shows a notice at the bottom of the sidebar. On macOS, Windows and Linux (AppImage, .deb, .rpm) the new
+  version is downloaded in the background, its signature checked against the key built into the program, and installed when the program
+  quits ("Download updates automatically", on by default); "Restart and update" installs it right away (`src-tauri/src/update.rs`, Tauri's
+  updater plugin, see "Builds on GitHub" for the key). Without the key, on Android/iOS and for development builds only the link to the
+  release page is shown. Needs release information that can be read without signing in (a public repository).
+- **Sharing with a time**: "Share" in the menu of an episode, at a bookmark or with a shortcut - a text with title, show, the link to the
+  episode's web page and the audio address with `#t=<seconds>` (media fragment; browsers and many players start there). The time is
+  filled in for the playing episode and for bookmarks and can be changed. Copy text, copy link, or the share sheet of the system where
+  the WebView offers one.
+- **Own keyboard shortcuts**: settings, tab "Keyboard" (desktop) - the keys of the player (play/pause, skip back/forward, next episode,
+  bookmark, share, faster/slower, louder/quieter, mute, sleep timer, search) can be changed; click a key and press the new combination
+  (with Ctrl/Alt/Shift/Cmd), Backspace removes it. Combinations of the menu and of text editing are reserved; a combination already used
+  moves to the new action. Stored per device (setting `keys`).
 - **Top bar**: once a view is scrolled, a translucent, blurred bar (light or dark) shows the title of the view; the gear for the settings
   sits in it.
 - **Player**: configurable skip buttons (5-120 s), speed 0.25-2x (capsule button of fixed size, as high as the other player buttons), sleep timer (including "end of episode"), volume, media keys,
@@ -377,7 +402,7 @@ src-tauri/src/
   syncctl.rs          control of all synchronisations
   secrets.rs          passwords in the key store of the system
   candidates.rs       folders of sync services (iCloud Drive, OneDrive, Dropbox, ...)
-  update.rs           notice of a newer version
+  update.rs           newer versions: notice, download, signature check and installation
   cleaner.rs          clean-up at the start
   util.rs             small helpers
 src-tauri/icons/      icon files of every platform (generated by npm run icons)

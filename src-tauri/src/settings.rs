@@ -78,18 +78,20 @@ pub const SYNCED: [&str; 30] = [
 ///     both off by default)
 ///   sleepFade = the sleep timer fades the volume out during its last minute and offers to extend it; sleepShake = shaking the phone
 ///     extends the sleep timer (Android only); both off by default
+/// - keys: own keyboard shortcuts of the player (action -> key combination, only the changed ones); per device
+/// - updateAuto: download updates in the background and install them when the program quits (see update.rs); on by default, per device
 /// - autoBackup: a backup once a week into the folder 'Backups' (see backup.rs); off by default, kept per device (not synchronised)
 pub fn defaults() -> Map<String, Value> {
     let v = json!({
         "autoDeleteDays": 0, "dlKeepN": 0, "dlMaxGB": 0, "dlNoMetered": false, "dlTimeOn": false, "dlFrom": "22:00", "dlTo": "06:00",
         "startView": "shows", "gpService": "", "gpServer": "", "gpUser": "", "gpPass": "", "wpUrl": "", "wpUser": "", "wpSecret": "",
-        "syncDir": "", "deviceId": "", "syncSettings": false, "setTs": {}, "updateCheck": true, "updateLast": 0, "homeOn": true,
+        "syncDir": "", "deviceId": "", "syncSettings": false, "setTs": {}, "updateCheck": true, "updateAuto": true, "updateLast": 0, "homeOn": true,
         "recExternal": true, "dirSource": "both", "notifyNew": true, "notifyDl": true, "notifyNext": true, "dlParallel": 1, "downloadDir": "",
         "stats": true, "skipBack": 15, "skipFwd": 30, "lang": "auto", "theme": "auto", "accent": "petrol", "accentChosen": false,
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
         "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false,
-        "autoBackup": false
+        "autoBackup": false, "keys": {}
     });
     v.as_object().unwrap().clone()
 }
@@ -184,6 +186,18 @@ impl Settings {
         if let Some(v) = str_of("lang").filter(|v| *v == "auto" || LANGS.contains(v)) {
             set("lang", json!(v));
         }
+        // Own keyboard shortcuts (ui/app.js, KEY_ACTIONS): action -> combination such as 'Shift+KeyB' ('' = no key); at most 40 entries of
+        // letters, digits and '+'
+        if let Some(o) = p.get("keys").and_then(Value::as_object) {
+            let ok = o.len() <= 40
+                && o.iter().all(|(k, v)| {
+                    k.len() <= 20 && k.chars().all(|c| c.is_ascii_alphanumeric())
+                        && v.as_str().is_some_and(|v| v.len() <= 40 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '+'))
+                });
+            if ok {
+                set("keys", Value::Object(o.clone()));
+            }
+        }
         if let Some(v) = str_of("theme").filter(|v| ["auto", "light", "dark"].contains(v)) {
             set("theme", json!(v));
         }
@@ -194,7 +208,7 @@ impl Settings {
             set("downloadDir", json!(v));
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
-            "syncSettings", "updateCheck", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "trIndex", "audioLevel", "voiceBoost",
+            "syncSettings", "updateCheck", "updateAuto", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "trIndex", "audioLevel", "voiceBoost",
             "sleepFade", "sleepShake", "autoBackup"]
         {
             if let Some(v) = bool_of(k) {
@@ -292,6 +306,18 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Own keyboard shortcuts: only plain combinations are taken over
+    #[test]
+    fn keys() {
+        let mut s = Settings { v: defaults(), file: PathBuf::from("/nonexistent/settings.json") };
+        s.apply(&json!({ "keys": { "play": "KeyK", "share": "Shift+KeyS", "mute": "" } }), None);
+        assert_eq!(s.get("keys")["share"], "Shift+KeyS");
+        s.apply(&json!({ "keys": { "play": "<script>" } }), None);
+        assert_eq!(s.get("keys")["play"], "KeyK", "invalid value ignored");
+        s.apply(&json!({ "keys": {} }), None);
+        assert!(s.get("keys").as_object().unwrap().is_empty());
+    }
 
     #[test]
     fn validation() {

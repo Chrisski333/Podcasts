@@ -8,6 +8,9 @@ fn main() {
     println!("cargo:rerun-if-changed=pikey.json");
     println!("cargo:rerun-if-env-changed=PODCASTINDEX_API_KEY");
     println!("cargo:rerun-if-env-changed=PODCASTINDEX_API_SECRET");
+    // 3. The public key of the update signatures (see src/update.rs; set by the release workflow from the repository variable
+    //    TAURI_UPDATER_PUBKEY), read with option_env! - only the rebuild has to be triggered here
+    println!("cargo:rerun-if-env-changed=PODCASTS_UPDATER_PUBKEY");
     let from_file = std::fs::read_to_string("pikey.json").ok().filter(|s| s.contains("\"key\""));
     let key = from_file.or_else(|| {
         let k = std::env::var("PODCASTINDEX_API_KEY").ok().filter(|v| !v.is_empty())?;

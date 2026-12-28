@@ -699,3 +699,14 @@ select.inp { height: 32px; padding: 0 8px; max-width: none; }
 .bk-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .bk-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .bk-t .muted { font-size: 12px; }
+
+/* 3.2.0: share dialog, keyboard shortcuts in the settings */
+.sheet.share { max-width: 520px; }
+.share-ep { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 12px; }
+.share-at { display: flex; align-items: center; gap: 8px; }
+.share-time { width: 90px; padding: 4px 8px; }
+.share-prev { width: 100%; box-sizing: border-box; margin-top: 10px; font-size: 12.5px; resize: vertical; }
+.keys-list .set-row { padding: 3px 0; }
+.key-btn { min-width: 120px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); color: inherit; font: inherit; cursor: pointer; text-align: center; }
+.key-btn.none { color: var(--fg2); }
+.key-btn.rec { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }

@@ -57,6 +57,8 @@ const ICONS = {
   bookmark: `<path ${S} d="M6 4h12v16l-6-4-6 4z"/>`,
   // Bookmark (a marked place in an episode): a flag
   flag: `<path ${S} d="M5 21V4m0 0h12l-2.5 4.5L17 13H5"/>`,
+  share: `<path ${S} d="M12 15V3m0 0l-4 4m4-4l4 4M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>`,
+  keyboard: `<rect ${S} x="2.5" y="6" width="19" height="12" rx="2"/><path ${S} d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7.5 14h9"/>`,
   // Login of a private feed: a padlock
   lock: `<rect ${S} x="5" y="11" width="14" height="9" rx="2"/><path ${S} d="M8 11V8a4 4 0 0 1 8 0v3"/>`,
   queue: `<path ${S} d="M4 7h12M4 12h12M4 17h7M18 14v6m-3-3h6"/>`,
@@ -835,6 +837,7 @@ function epMenu(e, x, y, extra, play) {
     e.dl_state === 'done' ? { label: t('m.delDl'), icon: 'trash', run: () => api.dl.remove(e.id) } : { label: t('m.dl'), icon: 'download', run: () => api.dl.start(e.id) },
     '-',
     { label: t('m.toShow'), icon: 'shows', run: () => go({ name: 'show', id: e.show_id }) },
+    { label: t('share.title'), icon: 'share', run: () => shareEpisode(e.id, state.ep && state.ep.id === e.id ? media.currentTime : 0) },
     { label: t('m.details'), run: () => openEpisode(e.id) },
   ]);
 }
@@ -1948,8 +1951,10 @@ const fmtSpeed = (s) => numFmt.format(s) + '×';
 // Menu for choosing the playback speed (0.25x to 2x)
 el.speed.onclick = (ev) => {
   const r = el.speed.getBoundingClientRect();
-  popup(r.left - 40, r.top - 300, [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => ({ label: fmtSpeed(s) + (s === state.speed ? '  ✓' : ''), run: () => { state.speed = s; media.playbackRate = s; el.speed.textContent = fmtSpeed(s); try { localStorage.setItem('speed', s); } catch {} } })));
+  popup(r.left - 40, r.top - 300, SPEEDS.map((s) => ({ label: fmtSpeed(s) + (s === state.speed ? '  ✓' : ''), run: () => setSpeed(s) })));
 };
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+function setSpeed(s) { state.speed = s; media.playbackRate = s; el.speed.textContent = fmtSpeed(s); try { localStorage.setItem('speed', s); } catch {} }
 // After a source has loaded the browser resets the speed - apply it again here
 media.addEventListener('loadedmetadata', () => { media.playbackRate = state.speed; });
 
@@ -2102,16 +2107,103 @@ if ('mediaSession' in navigator) {
   ms.setActionHandler('nexttrack', () => seekBy(SET.skipFwd));
   ms.setActionHandler('seekto', (d) => { media.currentTime = d.seekTime; });
 }
-// Keyboard shortcuts: space = play/pause, left/right arrow = skip back/forward (not in input fields and sliders)
+// Keyboard shortcuts of the player, changeable in the settings (tab 'Keyboard', setting 'keys' = { action: combination }, only the
+// changed ones; '' = no key). A combination is written as the modifiers and the physical key (KeyboardEvent.code), e.g. 'Space',
+// 'Shift+KeyB', 'Ctrl+Alt+ArrowRight'. Not inside text fields; plain arrow keys stay with a focused slider.
+const KEY_ACTIONS = [
+  ['play', 'Space', () => togglePlay()],
+  ['back', 'ArrowLeft', () => seekBy(-SET.skipBack)],
+  ['fwd', 'ArrowRight', () => seekBy(SET.skipFwd)],
+  ['next', '', () => skipToNext()],
+  ['bookmark', 'KeyB', () => { if (state.ep) addBookmark(false); }],
+  ['share', '', () => { if (state.ep) shareEpisode(state.ep.id, media.currentTime); }],
+  ['speedUp', '', () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(state.speed) + 1)] || 1)],
+  ['speedDown', '', () => setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(state.speed) - 1)] || 1)],
+  ['volUp', '', () => stepVolume(0.1)],
+  ['volDown', '', () => stepVolume(-0.1)],
+  ['mute', '', () => { media.muted = !media.muted; toast(t(media.muted ? 'keys.muted' : 'keys.unmuted')); }],
+  ['sleep', '', () => el.sleep.click()],
+  ['search', '', () => menuCommand('search')],
+];
+// Combinations the program itself uses (menu commands, text editing, focus): they cannot be assigned
+const KEY_RESERVED = /^(?:(?:Ctrl|Meta)\+(?:Shift\+)?(?:KeyF|Comma|KeyN|KeyR|KeyQ|KeyW|KeyH|KeyM|KeyC|KeyV|KeyX|KeyA|KeyZ|KeyY|Digit[1-9]|ArrowLeft|ArrowRight)|(?:Shift\+)?(?:Tab|Escape|Enter|F1|F5))$/;
+const keyOf = (action) => { const k = SET.keys && typeof SET.keys[action] === 'string' ? SET.keys[action] : null; return k != null ? k : (KEY_ACTIONS.find((a) => a[0] === action) || [])[1] || ''; };
+const comboOf = (e) => (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key) || !e.code ? '' :
+  [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Meta', e.code].filter(Boolean).join('+'));
+// Readable form of a combination: 'Shift+KeyB' -> 'Shift + B', 'Meta' -> '⌘' on macOS
+function keyLabel(combo) {
+  if (!combo) return t('keys.none');
+  const mac = api.platform === 'darwin';
+  return combo.split('+').map((p) => ({ Ctrl: mac ? '⌃' : 'Ctrl', Alt: mac ? '⌥' : 'Alt', Shift: mac ? '⇧' : 'Shift', Meta: mac ? '⌘' : 'Win',
+    Space: t('keys.space'), ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Comma: ',', Period: '.', Minus: '-', Equal: '=',
+    Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backquote: '`' })[p]
+    || p.replace(/^Key|^Digit|^Numpad/, (m) => (m === 'Numpad' ? 'Num ' : ''))).join(mac ? '' : ' + ');
+}
+let keyRecording = false; // (while the settings record a combination, the shortcuts are off)
 document.addEventListener('keydown', (e) => {
-  if (/INPUT|TEXTAREA/.test(document.activeElement.tagName) && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox') return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return; // with modifier keys these are shortcuts (see menuCommand)
-  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
-  else if (e.code === 'ArrowLeft' && !e.target.matches('input[type=range]')) seekBy(-SET.skipBack);
-  else if (e.code === 'ArrowRight' && !e.target.matches('input[type=range]')) seekBy(SET.skipFwd);
-  // B = bookmark at the current position (without a note; see 'Bookmarks')
-  else if (e.code === 'KeyB' && !e.shiftKey && state.ep) { e.preventDefault(); addBookmark(false); }
+  if (keyRecording || e.repeat && e.code !== 'ArrowLeft' && e.code !== 'ArrowRight') return;
+  const a = document.activeElement;
+  if (/INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range' && a.type !== 'checkbox') return;
+  if (a.isContentEditable || overlay.querySelector('.sheet-back')) return;
+  const combo = comboOf(e); if (!combo) return;
+  if (/^Arrow/.test(combo) && e.target.matches('input[type=range]')) return;
+  const act = KEY_ACTIONS.find(([id]) => keyOf(id) === combo);
+  if (act) { e.preventDefault(); act[2](); }
 });
+// Volume up/down in steps (the slider of the player follows)
+function stepVolume(d) { el.vol.value = Math.max(0, Math.min(1, +el.vol.value + d)).toFixed(2); el.vol.dispatchEvent(new Event('input')); toast(t('keys.volume', { n: Math.round(+el.vol.value * 100) })); }
+// Next episode of 'Up next' right away (as at the end of an episode)
+async function skipToNext() {
+  const next = await api.queue.pop();
+  if (!next) { toast(t('keys.noNext')); return; }
+  saveProgress(true); state.queueIds.delete(next);
+  await playEpisode(next);
+}
+
+// Sharing an episode (since 3.2.0): text and links to copy (or the share sheet of the system where the WebView offers one). With a time
+// the address of the audio file gets '#t=<seconds>' (media fragment: browsers and many players start there); the web page of the episode
+// has no standard for a time, so it is given as it is.
+function parseClock(v) {
+  const p = String(v).trim().split(':').map((x) => x.trim());
+  if (!p.length || p.length > 3 || p.some((x) => !/^\d+$/.test(x))) return null;
+  return p.reduce((acc, x) => acc * 60 + +x, 0);
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const ta = h('textarea', {}); ta.value = text; document.body.append(ta); ta.select(); try { document.execCommand('copy'); } catch {} ta.remove(); }
+  toast(t('share.copied'));
+}
+async function shareEpisode(id, at) {
+  const e = await api.eps.get(id); if (!e) return;
+  closeOverlay();
+  let from = at > 1 ? Math.floor(at) : 0;
+  const web = (u) => (u && /^https?:\/\//i.test(u) ? u : '');
+  const useT = h('input', { type: 'checkbox', ...(from ? { checked: '' } : {}) });
+  const time = h('input', { class: 'inp share-time', value: fmtClock(from), 'aria-label': t('share.time') });
+  const audio = () => { const u = web(e.audio_url).split('#')[0]; return u && useT.checked && from ? u + '#t=' + from : u; };
+  const text = () => [e.title + ' – ' + e.show_title + (useT.checked && from ? ' (' + t('share.at', { t: fmtClock(from) }) + ')' : ''), web(e.link), audio()].filter(Boolean).join('\n');
+  const prev = h('textarea', { class: 'inp share-prev', readonly: '', rows: 4 });
+  const paint = () => { prev.value = text(); };
+  time.addEventListener('input', () => { const v = parseClock(time.value); if (v != null) { from = v; useT.checked = v > 0; paint(); } });
+  useT.addEventListener('change', paint);
+  paint();
+  const btns = [
+    h('button', { class: 'btn sec', onclick: () => copyText(text()) }, t('share.copyText')),
+    h('button', { class: 'btn' + (navigator.share ? ' sec' : ''), onclick: () => copyText(audio() || web(e.link) || text()) }, t('share.copyLink')),
+  ];
+  if (navigator.share) btns.push(h('button', { class: 'btn', onclick: () => navigator.share({ title: e.title, text: text() }).catch(() => {}) }, t('share.system')));
+  const back = h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target === back) back.remove(); } },
+    h('div', { class: 'sheet share', role: 'dialog' },
+      h('button', { class: 'icon-btn x', title: t('set.close'), html: icon('close', 18), onclick: () => back.remove() }),
+      h('h2', null, t('share.title')),
+      h('div', { class: 'share-ep' }, h('b', null, e.title), h('span', { class: 'muted' }, e.show_title)),
+      h('label', { class: 'set-check share-at' }, useT, t('share.from'), time),
+      prev,
+      privateShows.has(e.show_id) ? h('div', { class: 'set-hint' }, t('share.private')) : null,
+      h('div', { class: 'btns end' }, btns)));
+  overlay.append(back);
+}
+
 // On closing, still save the position and listening time
 window.addEventListener('beforeunload', () => { saveProgress(true); flushListen(); });
 
@@ -2273,6 +2365,7 @@ function bookmarkRow(b, withEp) {
       withEp ? h('div', { class: 'bm-show' }, b.show_title) : null,
       h('div', { class: 'bm-note' + (b.note ? '' : ' empty') }, b.note || t('bm.noNote'))),
     h('span', { class: 'bm-time' }, fmtStamp(b.at)),
+    h('button', { class: 'icon-btn', title: t('share.title'), html: icon('share', 15), onclick: (ev) => { ev.stopPropagation(); shareEpisode(b.episode_id, b.at); } }),
     h('button', { class: 'icon-btn', title: t('bm.editNote'), html: icon('edit', 15), onclick: edit }),
     h('button', { class: 'icon-btn', title: t('bm.remove'), html: icon('trash', 15), onclick: del }));
   return row;
@@ -2520,16 +2613,33 @@ main.addEventListener('touchstart', (e) => { touchY = pullable() && e.touches.le
 main.addEventListener('touchmove', (e) => { if (touchY == null) return; pull = Math.max(0, Math.min(PULL_MAX, (e.touches[0].clientY - touchY) * 0.6)); paintPull(); }, { passive: true });
 main.addEventListener('touchend', () => { if (touchY != null) { touchY = null; endPull(); } }, { passive: true });
 
-/* ================= Update notice ================= */
-// The core looks for new versions (see update.rs). A newer one shows a link at the bottom of the sidebar (to the
-// release page) and once per version a message.
+/* ================= Updates ================= */
+// The core looks for new versions (see update.rs). A newer one shows a button at the bottom of the sidebar and once per version a
+// message. If the program can update itself (u.install), the update is downloaded in the background (setting 'updateAuto') and
+// installed when the program quits; the button installs it right away ('Restart and update'). Otherwise the button opens the release page.
 const updBtn = $('#update-state');
+let updState = null;
+async function installUpdate() {
+  if (!(await askConfirm(t('upd.installTitle'), t('upd.installText', { v: updState.version }), t('upd.restart')))) return;
+  saveProgress(true); flushListen();
+  toast(t('upd.installing'), 60000);
+  try { await api.update.install(); } catch (e) { toast(t('upd.error', { e: errText(e) }), 6000); }
+}
 function showUpdate(u) {
-  if (!u || u.state !== 'new') return;
-  updBtn.textContent = t('upd.available', { v: u.version }); updBtn.title = u.url;
-  updBtn.classList.remove('hidden'); updBtn.onclick = () => api.openExternal(u.url);
+  if (!u || !['new', 'downloading', 'ready'].includes(u.state)) return;
+  updState = u;
+  if (u.state === 'downloading') updBtn.textContent = t('upd.downloading', { v: u.version, p: Math.round((u.progress || 0) * 100) });
+  else if (u.state === 'ready') updBtn.textContent = t('upd.ready', { v: u.version });
+  else updBtn.textContent = t('upd.available', { v: u.version });
+  updBtn.title = u.install ? t('upd.restart') : u.url || '';
+  updBtn.classList.remove('hidden');
+  updBtn.onclick = () => { if (u.install) installUpdate(); else api.openExternal(u.url); };
   let seen = null; try { seen = localStorage.getItem('updateToast'); } catch {}
-  if (seen !== u.version) { toast(t('upd.toast', { v: u.version })); try { localStorage.setItem('updateToast', u.version); } catch {} }
+  const key = u.version + (u.state === 'ready' ? ':ready' : '');
+  if (u.state !== 'downloading' && seen !== key) {
+    toast(u.state === 'ready' ? t('upd.readyToast', { v: u.version }) : t('upd.toast', { v: u.version }), 5000);
+    try { localStorage.setItem('updateToast', key); } catch {}
+  }
 }
 api.on('update:state', showUpdate);
 api.update.state().then(showUpdate).catch(() => {});
@@ -3221,6 +3331,40 @@ async function saveSetting(patch) { SET = { ...SET, ...(await api.settings.set(p
 //   Notifications: new episodes, finished downloads, next episode starts (plus a hint on the per-podcast switch in the info window)
 //   Sync:      synchronisation across devices (see syncSection) and with podcast apps such as AntennaPod (see gpodderSection)
 //   Other:     skip distances, output device, statistics, update notice
+// Tab 'Keyboard' of the settings (not on phones and tablets): the keys of the player actions. A click on a key records the next
+// combination (Escape cancels, Backspace/Delete removes the key); a combination used by another action moves to this one.
+function keysSection() {
+  const list = h('div', { class: 'keys-list' });
+  const save = async (keys) => { await saveSetting({ keys }); paint(); };
+  const record = (id, btn) => {
+    keyRecording = true; btn.classList.add('rec'); btn.textContent = t('keys.press');
+    const stop = () => { keyRecording = false; document.removeEventListener('keydown', onKey, true); btn.removeEventListener('blur', cancel); };
+    const cancel = () => { stop(); paint(); };
+    const onKey = (e) => {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.key === 'Escape') { cancel(); return; }
+      const keys = { ...(SET.keys || {}) };
+      if (e.key === 'Backspace' || e.key === 'Delete') { stop(); keys[id] = ''; save(keys); return; }
+      const combo = comboOf(e); if (!combo) return;
+      if (KEY_RESERVED.test(combo)) { toast(t('keys.reserved', { k: keyLabel(combo) })); return; }
+      stop();
+      for (const [other] of KEY_ACTIONS) if (other !== id && keyOf(other) === combo) { keys[other] = ''; toast(t('keys.moved', { k: keyLabel(combo), a: t('keys.a.' + other) })); }
+      keys[id] = combo; save(keys);
+    };
+    document.addEventListener('keydown', onKey, true);
+    btn.addEventListener('blur', cancel);
+  };
+  const paint = () => list.replaceChildren(...KEY_ACTIONS.map(([id]) => {
+    const b = h('button', { class: 'key-btn' + (keyOf(id) ? '' : ' none'), onclick: (ev) => record(id, ev.currentTarget) }, keyLabel(keyOf(id)));
+    return h('div', { class: 'set-row' }, h('label', { class: 'set-l' }, t('keys.a.' + id)), b);
+  }));
+  paint();
+  return h('div', null,
+    h('div', { class: 'set-hint flat' }, t('keys.hint')),
+    list,
+    h('div', { class: 'set-act' }, h('button', { class: 'btn sec', onclick: () => save({}) }, t('keys.reset'))));
+}
+
 // Backup and restore (tab 'Backup' of the settings, see backup.rs). A backup holds subscriptions, listening progress, Up next, playlists,
 // bookmarks, statistics and settings - no downloaded episodes, no passwords. Restoring replaces all of that; afterwards the UI loads anew.
 const bkErr = (e) => { const m = errText(e); return m === 'BAD_BACKUP' ? t('bk.bad') : m === 'NEWER_BACKUP' ? t('bk.newer') : m; };
@@ -3280,7 +3424,7 @@ async function backupSection() {
 }
 
 // Open tab of the settings window ('ui' = interface, 'pod' = podcasts, 'dl' = downloads, 'notify' = notifications, 'sync' = synchronisation,
-// 'backup' = backup and restore, 'misc' = other)
+// 'backup' = backup and restore, 'keys' = keyboard shortcuts, 'misc' = other)
 let settingsTab = 'ui';
 async function openSettings() {
   const hiddenN = await api.discover.blockedCount(); // podcasts the user excluded from 'Discover'
@@ -3295,7 +3439,7 @@ async function openSettings() {
     h('button', { class: v === SET.theme ? 'on' : '', onclick: async () => { await saveSetting({ theme: v }); openSettings(); } }, t(k))));
   // The settings are divided into tabs; settingsTab remembers the open tab (the window is rebuilt after many changes)
   const panel = (id, ...kids) => h('div', { class: 'set-panel' + (settingsTab === id ? '' : ' hidden'), 'data-tab': id }, kids);
-  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, [['ui', 'set.tabUi'], ['pod', 'set.tabPodcasts'], ['dl', 'nav.downloads'], ['notify', 'set.notify'], ['sync', 'set.sync'], ['backup', 'bk.tab'], ['misc', 'set.tabMisc']].map(([id, key]) =>
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, [['ui', 'set.tabUi'], ['pod', 'set.tabPodcasts'], ['dl', 'nav.downloads'], ['notify', 'set.notify'], ['sync', 'set.sync'], ['backup', 'bk.tab'], ...(MOBILE ? [] : [['keys', 'keys.tab']]), ['misc', 'set.tabMisc']].map(([id, key]) =>
     h('button', { class: settingsTab === id ? 'on' : '', role: 'tab', onclick: (ev) => {
       settingsTab = id;
       tabBar.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === ev.currentTarget));
@@ -3398,6 +3542,8 @@ async function openSettings() {
     panel('sync', await syncSection(), await wordpressSection(), await gpodderSection()),
     // Tab 'Backup': backup and restore of all data
     panel('backup', await backupSection()),
+    // Tab 'Keyboard': own keyboard shortcuts of the player (desktop)
+    MOBILE ? null : panel('keys', keysSection()),
     h('div', { class: 'set-ver' }, h('button', { class: 'link-btn', title: t('menu.about'), onclick: openAbout }, 'AUTEVICO Mediaverse Podcasts ' + (SET.version || ''))));
   overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
 }
@@ -3701,13 +3847,16 @@ function outputRow(row) {
   paint();
   return row(t('set.output'), s);
 }
-// Update notice in the settings (tab 'Other'): automatic check on/off, 'Check now' with the result
+// Updates in the settings (tab 'Other'): automatic check on/off, automatic installation (only where the program can update itself),
+// 'Check now' with the result and - for an update - 'Restart and update'
 function updateSection() {
   const res = h('div', { class: 'set-desc' });
   const show = (u) => {
     if (!u) { res.replaceChildren(); return; }
-    if (u.state === 'new') res.replaceChildren(t('upd.new', { v: u.version }) + ' ', h('button', { class: 'link-btn', onclick: () => api.openExternal(u.url) }, t('upd.open')));
-    else if (u.state === 'current') res.textContent = t('upd.current', { v: SET.version || '' });
+    if (u.state === 'new' || u.state === 'downloading' || u.state === 'ready') {
+      res.replaceChildren(t(u.state === 'ready' ? 'upd.ready' : 'upd.new', { v: u.version }) + ' ',
+        u.install ? h('button', { class: 'link-btn', onclick: installUpdate }, t('upd.restart')) : h('button', { class: 'link-btn', onclick: () => api.openExternal(u.url) }, t('upd.open')));
+    } else if (u.state === 'current') res.textContent = t('upd.current', { v: SET.version || '' });
     else res.textContent = t('upd.error', { e: u.error || '?' });
   };
   api.update.state().then(show).catch(() => {});
@@ -3715,6 +3864,8 @@ function updateSection() {
     h('div', { class: 'set-row' },
       h('label', { class: 'set-check first' }, h('input', { type: 'checkbox', ...(SET.updateCheck !== false ? { checked: '' } : {}), onchange: (ev) => saveSetting({ updateCheck: ev.target.checked }) }), t('upd.check')),
       h('button', { class: 'btn sec sm', onclick: async (ev) => { ev.currentTarget.disabled = true; res.textContent = t('ch.loading'); const u = await api.update.check(); show(u); showUpdate(u); ev.target.disabled = false; } }, t('upd.now'))),
+    SET.canUpdate ? h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.updateAuto !== false ? { checked: '' } : {}), onchange: (ev) => saveSetting({ updateAuto: ev.target.checked }) }), t('upd.auto')) : null,
+    SET.canUpdate ? h('div', { class: 'set-hint' }, t('upd.autoHint')) : null,
     res);
 }
 // Tab 'Sync' of the settings. Off: explanation and the folder choices - quick buttons for the sync services found on this computer

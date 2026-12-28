@@ -56,7 +56,7 @@
       transcript: inv('eps:transcript'), trIndex: inv('trindex:status'),
     },
     people: { show: inv('people:show'), get: inv('people:get') },
-    update: { state: inv('update:state'), check: inv('update:check') },
+    update: { state: inv('update:state'), check: inv('update:check'), install: inv('update:install') },
     queue: {
       ids: inv('queue:ids'), add: inv('queue:add'), remove: inv('queue:remove'), clear: inv('queue:clear'), pop: inv('queue:pop'),
       move: inv('queue:move'), source: inv('queue:source'), saveAs: inv('queue:saveAs'),

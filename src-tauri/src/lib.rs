@@ -190,6 +190,8 @@ pub fn run() {
                 core.show_window();
             }
         }));
+        // Updates (see update.rs): the plugin with the built-in public key; the address is set per check
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().pubkey(update::PUBKEY.unwrap_or("")).build());
     }
     // Clicks in the menu bar (macOS; the menu exists on the desktop only)
     #[cfg(desktop)]
@@ -266,7 +268,9 @@ pub fn run() {
                 && let Some(core) = app.try_state::<Arc<Core>>()
             {
                 let core = core.inner().clone();
-                tauri::async_runtime::block_on(async move { core.sync.flush(&core).await });
+                tauri::async_runtime::block_on(async { core.sync.flush(&core).await });
+                // A downloaded update is installed now (see update.rs)
+                update::install_on_exit(&core);
             }
         }
         // macOS: click on the Dock icon while the window is hidden

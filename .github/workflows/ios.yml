@@ -67,6 +67,9 @@ jobs:
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
         run: |
+          # ('tauri ios init' needs a team id even for an unsigned build; without the secret a placeholder is used - unsigned builds
+          # do not use it)
+          export APPLE_DEVELOPMENT_TEAM="${APPLE_DEVELOPMENT_TEAM:-0000000000}"
           npx tauri ios init --ci
           icons=src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
           cp src-tauri/icons/ios/*.png "$icons/"
@@ -83,10 +86,13 @@ jobs:
             echo "Signing with the certificate from the repository secrets"
             npx tauri ios build --target aarch64 --export-method release-testing --ci
           else
+            export APPLE_DEVELOPMENT_TEAM="${APPLE_DEVELOPMENT_TEAM:-0000000000}"
             echo "::notice::No signing secrets - the .ipa is unsigned (sign it with your Apple account before installing, see the top of ios.yml)"
             npx tauri ios build --target aarch64 --no-sign --ci
           fi
       - name: Build the app for the simulator
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM || '0000000000' }}
         run: npx tauri ios build --target aarch64-sim --no-sign --ci
       - name: Publish
         env:

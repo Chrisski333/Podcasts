@@ -11,6 +11,8 @@
 //   5d. private feeds with a login (401 -> AUTH_REQUIRED / AUTH_FAILED, subscribing with the login, the login fields of the 'Add feed'
 //       window, download and streaming through the media server with the login); bookmarks (key B, with a note, view, marks on the
 //       progress slider); sound processing (the AudioContext, streaming through the media server with CORS); fade of the sleep timer
+//   5h. backup and restore: a backup file without passwords and sync settings; changes afterwards are undone by the restore, the
+//       settings and logins of this device stay, the downloaded file is found again, the UI loads anew
 //   6. synchronisation through a folder: device A writes its sync file when it quits, device B (own data folder) takes over the
 //      subscriptions, the playback position and the bookmarks
 //
@@ -20,6 +22,7 @@ import { Builder } from 'selenium-webdriver';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -202,9 +205,9 @@ try {
   await sleep(300);
   await A.d.executeScript('document.querySelector(\'.tabs [data-tab="misc"], .tabs button:last-child\').click()');
   if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'settings-misc.png'), await A.d.takeScreenshot(), 'base64');
-  const resetBtn = await A.d.executeScript(`return [...document.querySelectorAll('.set-act button')].map((b) => b.textContent).join('|')`);
+  const resetBtn = await A.d.executeScript(`return [...document.querySelectorAll('.set-panel[data-tab="misc"] .set-act button')].map((b) => b.textContent).join('|')`);
   assert.equal(resetBtn, 'Reset statistics', 'reset button below the statistics option');
-  await A.d.executeScript('document.querySelector(".set-act button").click()');
+  await A.d.executeScript(`document.querySelector('.set-panel[data-tab="misc"] .set-act button').click()`);
   await sleep(200);
   await A.d.executeScript(`[...document.querySelectorAll('.sheet.confirm .btns .btn')].pop().click()`);
   let secsAfter = 1;
@@ -337,6 +340,43 @@ try {
   assert.ok(!fade.after && fade.vol2 === fade.slider && fade.left > 5 * 60e3 - 5000, 'extended by 5 minutes: ' + JSON.stringify(fade));
   // (the bookmark step played the episode at 1 s: its position for the sync test below)
   await call(A.d, 'eps.progress', ep.id, 1.5, 2);
+  /* 5h. backup and restore (backup.rs): a backup in the backup folder, changes afterwards, restore brings the state of the backup back */
+  step('backup and restore');
+  const bk = await call(A.d, 'backup.now');
+  assert.ok(/^Podcasts-Backup-.*\.podcastsbackup$/.test(bk.name), 'backup name: ' + bk.name);
+  const bkList = await call(A.d, 'backup.list');
+  assert.ok(bkList.list.some((x) => x.name === bk.name && x.size > 1000), 'backup listed: ' + JSON.stringify(bkList.list));
+  // no passwords in the file (the private feeds' password 'secret' would be stored base64-encoded as c2VjcmV0 without a key store)
+  const raw = zlib.gunzipSync(fs.readFileSync(path.join(bkList.folder, bk.name)));
+  const head = JSON.parse(raw.subarray(0, raw.indexOf(10)).toString());
+  assert.equal(head.format, 'mediaverse-podcasts-backup');
+  assert.ok(!('wpSecret' in head.settings) && !('syncDir' in head.settings) && !('deviceId' in head.settings), 'no sync settings in the backup');
+  assert.ok(!raw.includes('c2VjcmV0') && !raw.includes('Basic '), 'no passwords in the backup');
+  const authBefore = (await call(A.d, 'auth.shows')).sort();
+  const skipBefore = (await call(A.d, 'settings.get')).skipBack;
+  // changes after the backup
+  const tmpList = await call(A.d, 'playlists.create', 'Temporary list');
+  await call(A.d, 'settings.set', { skipBack: skipBefore === 45 ? 30 : 45 });
+  assert.equal((await call(A.d, 'playlists.list')).length, 2);
+  // a file that is no backup is refused
+  await assert.rejects(call(A.d, 'backup.open', 'nothing.podcastsbackup'), /BAD_BACKUP/);
+  const meta = await call(A.d, 'backup.open', bk.name);
+  assert.ok(meta.shows >= 1 && meta.created > 0 && !meta.settings, 'description: ' + JSON.stringify(meta));
+  await call(A.d, 'backup.restore');
+  assert.deepEqual((await call(A.d, 'playlists.list')).map((x) => x.name), ['My list'], 'playlist made after the backup is gone');
+  assert.ok(!(await call(A.d, 'playlists.list')).some((x) => x.id === tmpList));
+  assert.equal((await call(A.d, 'settings.get')).skipBack, skipBefore, 'setting of the backup');
+  assert.equal((await call(A.d, 'settings.get')).syncDir, syncDir, 'synchronisation folder of this device kept');
+  assert.deepEqual((await call(A.d, 'auth.shows')).sort(), authBefore, 'logins of this device kept');
+  assert.equal((await call(A.d, 'eps.get', ep.id)).dl_state, 'done', 'downloaded file found again');
+  assert.equal((await call(A.d, 'bookmarks.count')), 2);
+  // the UI loads anew (as after a restore in the settings)
+  await A.d.executeScript('location.reload()');
+  await sleep(500);
+  await A.d.wait(async () => A.d.executeScript('return !!(window.podcasts && document.querySelector("#main").children.length)'), 20000);
+  await A.d.executeScript(`window.__errors = []; addEventListener('error', (e) => __errors.push(String(e.message)));`);
+  await sleep(1000);
+
   const errs = await A.d.executeScript('return window.__errors');
   assert.deepEqual(errs, [], 'no errors on the page');
 

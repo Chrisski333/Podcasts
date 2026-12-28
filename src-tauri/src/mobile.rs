@@ -104,6 +104,25 @@ pub fn shake(core: &Arc<Core>, on: bool) {
     let _ = (core, on);
 }
 
+/// Copies a file: `from` and `to` are each a path or a content:// address of Android (files chosen in the system's file dialogs, see
+/// platform::pick_file and platform::save_bytes). Only the native part can open content:// addresses (through Android's ContentResolver).
+/// Unlike the other commands this one waits for the result.
+pub async fn copy_file(core: &Arc<Core>, from: &str, to: &str) -> anyhow::Result<()> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        let n = core.app.try_state::<Native>().ok_or_else(|| anyhow::anyhow!("the native part is not available"))?;
+        n.0.run_mobile_plugin_async::<Value>("copyFile", json!({ "from": from, "to": to })).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = core;
+        tokio::fs::copy(from, to).await?;
+        Ok(())
+    }
+}
+
 /// The player state from the UI: { playing, id, title, show, art, position, duration, rate, hasNext, labels: {play, pause, back,
 /// forward, next, upNext, continue, latest, nothing} }. 'art' is the address of the cover on the web (the native part loads it itself).
 /// The labels come from the UI's translations, so that the native part needs no translations of its own.

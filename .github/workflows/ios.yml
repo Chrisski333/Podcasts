@@ -1,0 +1,117 @@
+# iOS/iPadOS test version: builds the app for iPhone and iPad and publishes it as the pre-release 'ios-test' (replaced by every build)
+# and as an artifact of the run:
+#   Mediaverse-Podcasts-<version>-ios.ipa            the app for real devices (64-bit ARM)
+#   Mediaverse-Podcasts-<version>-ios-simulator.zip  the app for the iOS simulator of Xcode on a Mac with Apple silicon
+#
+# Runs on demand (Actions → iOS → Run workflow) and on pushes to main whose commit message contains [ios] or [build].
+#
+# The Xcode project (src-tauri/gen/apple) is not part of the repository: it is generated here by 'tauri ios init' from tauri.conf.json;
+# src-tauri/Info.ios.plist adds what the app needs (background audio, the Documents folder in the Files app, plain HTTP, local network).
+#
+# Signing: iOS only installs apps signed by Apple's rules.
+#   - Without secrets the .ipa is unsigned. It can be installed after signing it with your own Apple account, e.g. with Sideloadly or
+#     AltStore (a free account works; such an installation runs for 7 days and is then signed again).
+#   - With the repository secrets IOS_CERTIFICATE (signing certificate as .p12, base64), IOS_CERTIFICATE_PASSWORD, IOS_MOBILE_PROVISION
+#     (provisioning profile, base64) and APPLE_DEVELOPMENT_TEAM (team id) of a paid Apple Developer account the .ipa is signed for the
+#     devices of the profile (ad hoc) and installs directly.
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ios]') || contains(github.event.head_commit.message, '[build]')
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      # Rust with the targets of iPhones/iPads (64-bit ARM) and of the simulator on Apple silicon
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ios
+      - run: npm ci
+      # 'tauri ios init' generates the Xcode project with XcodeGen
+      - name: Tools
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodebuild -version
+      # Key of the Podcast Index directory (as in build.yml)
+      - env:
+          PI_KEY: ${{ secrets.PODCASTINDEX_API_KEY || vars.PODCASTINDEX_API_KEY }}
+          PI_SECRET: ${{ secrets.PODCASTINDEX_API_SECRET || vars.PODCASTINDEX_API_SECRET }}
+        run: |
+          if [ -n "$PI_KEY" ] && [ -n "$PI_SECRET" ]; then
+            node -e "require('fs').writeFileSync('src-tauri/pikey.json', JSON.stringify({ key: process.env.PI_KEY, secret: process.env.PI_SECRET }))"
+            echo "Podcast Index key written"
+          else
+            echo "::warning::No Podcast Index key - built without Podcast Index"
+          fi
+      # Generate the Xcode project and give it the program's icons (made by tools/make-icons.mjs)
+      - name: Generate the Xcode project
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+        run: |
+          npx tauri ios init --ci
+          icons=src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
+          cp src-tauri/icons/ios/*.png "$icons/"
+          ls src-tauri/gen/apple
+      # The app for real devices: signed if the secrets are there (see the top of this file), otherwise unsigned
+      - name: Build the app for devices
+        env:
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+        run: |
+          if [ -n "$IOS_CERTIFICATE" ] && [ -n "$IOS_MOBILE_PROVISION" ] && [ -n "$APPLE_DEVELOPMENT_TEAM" ]; then
+            echo "Signing with the certificate from the repository secrets"
+            npx tauri ios build --target aarch64 --export-method release-testing --ci
+          else
+            echo "::notice::No signing secrets - the .ipa is unsigned (sign it with your Apple account before installing, see the top of ios.yml)"
+            npx tauri ios build --target aarch64 --no-sign --ci
+          fi
+      - name: Build the app for the simulator
+        run: npx tauri ios build --target aarch64-sim --no-sign --ci
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          mkdir -p out
+          ipa=$(find src-tauri/gen/apple/build -name '*.ipa' | head -1)
+          [ -n "$ipa" ] || { echo "no .ipa found"; find src-tauri/gen/apple/build -maxdepth 3; exit 1; }
+          cp "$ipa" "out/Mediaverse-Podcasts-$v-ios.ipa"
+          sim=$(find src-tauri/gen/apple/build -path '*sim*' -name '*.app' -maxdepth 3 | head -1)
+          if [ -n "$sim" ]; then
+            (cd "$(dirname "$sim")" && ditto -c -k --keepParent "$(basename "$sim")" "$GITHUB_WORKSPACE/out/Mediaverse-Podcasts-$v-ios-simulator.zip")
+          else
+            echo "::warning::no simulator app found"; find src-tauri/gen/apple/build -maxdepth 3
+          fi
+          ls -la out
+          # Pre-release 'ios-test': created once, its files are replaced by every build
+          if ! gh release view ios-test >/dev/null 2>&1; then
+            gh release create ios-test --prerelease --target "$GITHUB_SHA" --title "iOS/iPadOS test version" \
+              --notes "Test version of AUTEVICO Mediaverse Podcasts for iPhone and iPad. The .ipa is not from the App Store: sign it with your own Apple account before installing (e.g. with Sideloadly or AltStore). The -simulator.zip runs in the iOS simulator of Xcode on a Mac with Apple silicon. This version is replaced by every new test build."
+          fi
+          gh release view ios-test --json assets --jq '.assets[].name' | while read -r a; do gh release delete-asset ios-test "$a" -y; done
+          gh release upload ios-test out/* --clobber
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-app
+          path: out/*

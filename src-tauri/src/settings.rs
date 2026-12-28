@@ -78,6 +78,7 @@ pub const SYNCED: [&str; 30] = [
 ///     both off by default)
 ///   sleepFade = the sleep timer fades the volume out during its last minute and offers to extend it; sleepShake = shaking the phone
 ///     extends the sleep timer (Android only); both off by default
+/// - autoBackup: a backup once a week into the folder 'Backups' (see backup.rs); off by default, kept per device (not synchronised)
 pub fn defaults() -> Map<String, Value> {
     let v = json!({
         "autoDeleteDays": 0, "dlKeepN": 0, "dlMaxGB": 0, "dlNoMetered": false, "dlTimeOn": false, "dlFrom": "22:00", "dlTo": "06:00",
@@ -87,7 +88,8 @@ pub fn defaults() -> Map<String, Value> {
         "stats": true, "skipBack": 15, "skipFwd": 30, "lang": "auto", "theme": "auto", "accent": "petrol", "accentChosen": false,
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
-        "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false
+        "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false,
+        "autoBackup": false
     });
     v.as_object().unwrap().clone()
 }
@@ -193,7 +195,7 @@ impl Settings {
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
             "syncSettings", "updateCheck", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "trIndex", "audioLevel", "voiceBoost",
-            "sleepFade", "sleepShake"]
+            "sleepFade", "sleepShake", "autoBackup"]
         {
             if let Some(v) = bool_of(k) {
                 set(k, json!(v));

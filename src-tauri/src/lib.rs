@@ -12,7 +12,7 @@
 //! - transcript.rs: reading and repairing transcripts; trindex.rs: search index of the transcripts (loaded in the background)
 //! - cast.rs: Chromecast (device search, Cast protocol); mobile.rs: bridge to the native Android part (src-tauri/android)
 //! - opml.rs: OPML import and export; media.rs: covers (podcasts-art protocol) and the local media server (also streams)
-//! - bookmarks.rs: bookmarks with notes; auth.rs: logins of private feeds
+//! - bookmarks.rs: bookmarks with notes; auth.rs: logins of private feeds; backup.rs: backup and restore of all data
 //! - platform.rs: menu, dialogs, notifications, taskbar progress, keeping the computer awake
 //! - sync.rs: synchronisation across devices (folder / WordPress); wpsync.rs: storage on a WordPress website
 //! - gpodder.rs: synchronisation with gpodder servers; syncctl.rs: control of all synchronisations
@@ -20,6 +20,7 @@
 //! - update.rs: notice of a newer version; cleaner.rs: clean-up at the start; util.rs: small helpers
 
 pub mod auth;
+pub mod backup;
 pub mod bookmarks;
 pub mod candidates;
 pub mod cast;
@@ -243,6 +244,11 @@ pub fn run() {
             every(&core, 60, |c| async move { downloads::pump_pending(&c).await });
             // gpodder: checked every minute whether a round is due
             every(&core, 60, |c| async move { c.sync.gp.tick(&c).await });
+            // Automatic backups (if switched on): checked 2 minutes after the start, then every 6 hours (one a week, see backup.rs)
+            later(&core, 120, |c| async move {
+                backup::auto_tick(&c).await;
+                every(&c, 6 * 3600, |c| async move { backup::auto_tick(&c).await });
+            });
             // Transcripts for the search: loaded in the background, first 90 seconds after the start, then every minute (see trindex.rs)
             later(&core, 90, |c| async move {
                 every(&c, 60, |c| async move { trindex::tick(&c).await });

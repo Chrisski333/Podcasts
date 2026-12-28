@@ -246,6 +246,7 @@ impl Core {
             "dlFrom": g("dlFrom"), "dlTo": g("dlTo"), "dirSource": g("dirSource"), "piAvailable": crate::directory::pi_available(),
             "historyOn": g("historyOn"), "reviewHide": g("reviewHide"), "trIndex": g("trIndex"),
             "audioLevel": g("audioLevel"), "voiceBoost": g("voiceBoost"), "sleepFade": g("sleepFade"), "sleepShake": g("sleepShake"),
+            "autoBackup": g("autoBackup"),
             "gpService": g("gpService"), "gpServer": g("gpServer"), "gpUser": g("gpUser"), "gpHasPass": !s.s("gpPass").is_empty(),
             "wpUrl": g("wpUrl"), "wpUser": g("wpUser"),
             "systemLangs": langs, "version": self.version,

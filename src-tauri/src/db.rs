@@ -390,6 +390,19 @@ impl Db {
         Ok(Arc::new(Db { writer: Mutex::new(w), readers, next: AtomicUsize::new(0) }))
     }
 
+    /// Replaces the whole content of the database by the database file `src` (restoring a backup, see backup.rs) with SQLite's backup
+    /// function, while the program keeps running: the writing connection is locked meanwhile, the reading connections see the new content
+    /// with their next query. Afterwards the content is brought up to the current schema (a backup of an older version).
+    pub fn replace_with(&self, src: &Path) -> Result<()> {
+        let mut c = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        c.restore(rusqlite::MAIN_DB, src, None::<fn(rusqlite::backup::Progress)>)?;
+        c.execute_batch(PRAGMAS)?;
+        c.execute_batch(SCHEMA)?;
+        migrate(&c)?;
+        c.execute_batch(&sync_triggers())?;
+        Ok(())
+    }
+
     /// Runs `f` with the writing connection, on the current thread (for short work; see [`Db::write`] for the async side).
     pub fn w<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let c = self.writer.lock().unwrap_or_else(|e| e.into_inner());

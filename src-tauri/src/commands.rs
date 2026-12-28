@@ -1087,7 +1087,14 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         /* ---------- OPML ---------- */
         // Step 1 of the import: choose a file and read its feed list. null = the dialog was cancelled
         "opml:pick" => match crate::platform::pick_file(core, ("OPML", &["opml", "xml"])).await {
-            Some(f) => crate::opml::start(core, f).await,
+            Some(f) => {
+                let r = crate::opml::start(core, f.clone()).await;
+                // (a temporary copy of a file chosen on Android)
+                if crate::platform::is_temp(core, &f) {
+                    let _ = tokio::fs::remove_file(&f).await;
+                }
+                r
+            }
             None => Value::Null,
         },
         "opml:analyze" => crate::opml::analyze(core, true).await,
@@ -1106,15 +1113,46 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                 None => json!("none"),
                 Some(text) => {
                     let dir = core.app.path().download_dir().ok();
-                    match crate::platform::save_file(core, &arg_s(a, 1), dir, "podcasts-feed.xml", ("XML", &["xml"])).await {
-                        Some(f) => {
-                            tokio::fs::write(&f, text).await?;
-                            json!("saved")
-                        }
+                    match crate::platform::save_bytes(core, &arg_s(a, 1), dir, "podcasts-feed.xml", ("XML", &["xml"]), text.into_bytes(), None).await? {
+                        Some(_) => json!("saved"),
                         None => json!("cancelled"),
                     }
                 }
             }
+        }
+
+        /* ---------- Backup and restore (see backup.rs) ---------- */
+        // Makes a backup and lets the user save it: { name, folder? } or null (cancelled)
+        "backup:save" => crate::backup::save(core, &arg_s(a, 0)).await?,
+        // Chooses a backup file and checks it: its description (see backup::prepare), null if cancelled
+        "backup:pick" => match crate::platform::pick_file(core, ("Podcasts backup", &[crate::backup::EXT])).await {
+            Some(f) => {
+                let r = crate::backup::prepare(core, &f).await;
+                if crate::platform::is_temp(core, &f) {
+                    let _ = tokio::fs::remove_file(&f).await;
+                }
+                r?
+            }
+            None => Value::Null,
+        },
+        // Checks a backup of the backup folder by its name: its description
+        "backup:open" => match crate::backup::in_folder(core, &arg_s(a, 0)) {
+            Some(f) => crate::backup::prepare(core, &f).await?,
+            None => anyhow::bail!("BAD_BACKUP"),
+        },
+        "backup:restore" => crate::backup::restore(core).await?,
+        "backup:cancel" => {
+            crate::backup::cancel(core);
+            Value::Null
+        }
+        // The backups in the backup folder and the folder itself
+        "backup:list" => json!({ "list": crate::backup::list(core), "folder": crate::backup::folder(core).to_string_lossy() }),
+        "backup:now" => json!({ "name": crate::backup::write_to_folder(core, false).await? }),
+        "backup:openFolder" => {
+            let d = crate::backup::folder(core);
+            let _ = std::fs::create_dir_all(&d);
+            crate::platform::open_path(core, &d.to_string_lossy());
+            Value::Null
         }
 
         /* ---------- Window and system ---------- */

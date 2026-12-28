@@ -3221,7 +3221,66 @@ async function saveSetting(patch) { SET = { ...SET, ...(await api.settings.set(p
 //   Notifications: new episodes, finished downloads, next episode starts (plus a hint on the per-podcast switch in the info window)
 //   Sync:      synchronisation across devices (see syncSection) and with podcast apps such as AntennaPod (see gpodderSection)
 //   Other:     skip distances, output device, statistics, update notice
-// Open tab of the settings window ('ui' = interface, 'pod' = podcasts, 'dl' = downloads, 'notify' = notifications, 'sync' = synchronisation, 'misc' = other)
+// Backup and restore (tab 'Backup' of the settings, see backup.rs). A backup holds subscriptions, listening progress, Up next, playlists,
+// bookmarks, statistics and settings - no downloaded episodes, no passwords. Restoring replaces all of that; afterwards the UI loads anew.
+const bkErr = (e) => { const m = errText(e); return m === 'BAD_BACKUP' ? t('bk.bad') : m === 'NEWER_BACKUP' ? t('bk.newer') : m; };
+const fmtDateTime = (ms) => new Date(ms).toLocaleString(LOC, { dateStyle: 'medium', timeStyle: 'short' });
+// Reads a backup (load = function that asks the core for its description), asks for confirmation and restores it
+async function restoreBackup(load) {
+  let meta;
+  try { meta = await load(); } catch (e) { toast(bkErr(e), 5000); return; }
+  if (!meta) return;
+  const text = t('bk.confirmText', { date: fmtDateTime(meta.created), device: meta.device || '?', n: meta.shows || 0, app: meta.app || '?' });
+  if (!(await askConfirm(t('bk.confirmTitle'), text, t('bk.restore')))) { api.backup.cancel(); return; }
+  // The playing episode is stopped and its position saved now - after the restore its id may belong to another episode
+  media.pause(); saveProgress(true); flushListen();
+  state.ep = null; media.removeAttribute('src');
+  try { localStorage.removeItem('lastEp'); } catch {}
+  toast(t('bk.restoring'), 30000);
+  try { await api.backup.restore(); } catch (e) { toast(bkErr(e), 5000); return; }
+  try { sessionStorage.setItem('bkRestored', '1'); } catch {}
+  location.reload();
+}
+async function backupSection() {
+  const listBox = h('div', { class: 'bk-list' });
+  const paint = async () => {
+    let info = { list: [] };
+    try { info = await api.backup.list(); } catch {}
+    listBox.replaceChildren(...(info.list.length ? info.list.map((b) => h('div', { class: 'bk-row' },
+      h('div', { class: 'bk-t' }, h('b', null, fmtDateTime(b.created)),
+        h('span', { class: 'muted' }, fmtBytes(b.size) + ' · ' + (b.name.includes('-auto-') ? t('bk.autoOne') : t('bk.manualOne')))),
+      h('button', { class: 'btn sec', onclick: () => restoreBackup(() => api.backup.open(b.name)) }, t('bk.restore'))))
+      : [h('div', { class: 'set-hint flat' }, t('bk.none'))]));
+  };
+  await paint();
+  const make = async (ev) => {
+    const b = ev.currentTarget; b.disabled = true;
+    toast(t('bk.creating'), 30000);
+    try {
+      const r = await api.backup.save(t('bk.create'));
+      if (r) toast(r.folder ? t('bk.savedFiles', { name: r.name }) : t('bk.saved', { name: r.name }), 5000); else toast(t('bk.cancelled'));
+    } catch (e) { toast(bkErr(e), 5000); }
+    b.disabled = false; paint();
+  };
+  return h('div', null,
+    h('div', { class: 'set-hint flat' }, t('bk.hint')),
+    h('div', { class: 'set-act' },
+      h('button', { class: 'btn', onclick: make }, t('bk.create')),
+      h('button', { class: 'btn sec', onclick: () => restoreBackup(() => api.backup.pick()) }, t('bk.fromFile'))),
+    api.platform === 'ios' ? h('div', { class: 'set-hint' }, t('bk.iosFiles')) : null,
+    h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.autoBackup === true ? { checked: '' } : {}), onchange: async (ev) => {
+      await saveSetting({ autoBackup: ev.target.checked });
+      // (switched on: the first backup right away, if none is there yet)
+      if (ev.target.checked) { try { const l = await api.backup.list(); if (!l.list.some((x) => x.name.includes('-auto-'))) { await api.backup.now(); paint(); } } catch {} }
+    } }), t('bk.auto')),
+    h('div', { class: 'set-hint' }, t('bk.autoHint', { n: 5 })),
+    h('h3', { class: 'set-h' }, t('bk.saved2')),
+    listBox,
+    MOBILE ? null : h('div', { class: 'set-act' }, h('button', { class: 'link-btn', onclick: () => api.backup.openFolder() }, t('bk.openFolder'))));
+}
+
+// Open tab of the settings window ('ui' = interface, 'pod' = podcasts, 'dl' = downloads, 'notify' = notifications, 'sync' = synchronisation,
+// 'backup' = backup and restore, 'misc' = other)
 let settingsTab = 'ui';
 async function openSettings() {
   const hiddenN = await api.discover.blockedCount(); // podcasts the user excluded from 'Discover'
@@ -3236,7 +3295,7 @@ async function openSettings() {
     h('button', { class: v === SET.theme ? 'on' : '', onclick: async () => { await saveSetting({ theme: v }); openSettings(); } }, t(k))));
   // The settings are divided into tabs; settingsTab remembers the open tab (the window is rebuilt after many changes)
   const panel = (id, ...kids) => h('div', { class: 'set-panel' + (settingsTab === id ? '' : ' hidden'), 'data-tab': id }, kids);
-  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, [['ui', 'set.tabUi'], ['pod', 'set.tabPodcasts'], ['dl', 'nav.downloads'], ['notify', 'set.notify'], ['sync', 'set.sync'], ['misc', 'set.tabMisc']].map(([id, key]) =>
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, [['ui', 'set.tabUi'], ['pod', 'set.tabPodcasts'], ['dl', 'nav.downloads'], ['notify', 'set.notify'], ['sync', 'set.sync'], ['backup', 'bk.tab'], ['misc', 'set.tabMisc']].map(([id, key]) =>
     h('button', { class: settingsTab === id ? 'on' : '', role: 'tab', onclick: (ev) => {
       settingsTab = id;
       tabBar.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === ev.currentTarget));
@@ -3337,6 +3396,8 @@ async function openSettings() {
       updateSection()),
     // Tab 'Sync': synchronisation across devices (folder) and with podcast apps (gpodder)
     panel('sync', await syncSection(), await wordpressSection(), await gpodderSection()),
+    // Tab 'Backup': backup and restore of all data
+    panel('backup', await backupSection()),
     h('div', { class: 'set-ver' }, h('button', { class: 'link-btn', title: t('menu.about'), onclick: openAbout }, 'AUTEVICO Mediaverse Podcasts ' + (SET.version || ''))));
   overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
 }
@@ -3944,5 +4005,7 @@ setIcon('#btn-settings', 'gear', 20);
   setTimeout(() => { loadReview(); setInterval(loadReview, 3600e3); }, 4000);
   // restore the last played episode (paused)
   try { const last = Number(localStorage.getItem('lastEp')); if (last) playEpisode(last, { autostart: false }); } catch {}
+  // (after restoring a backup the UI was loaded anew: confirm it)
+  try { if (sessionStorage.getItem('bkRestored')) { sessionStorage.removeItem('bkRestored'); toast(t('bk.restored'), 4000); } } catch {}
   api.startupTimes(UI_MARKS).catch(() => {});
 })();

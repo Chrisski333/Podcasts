@@ -265,7 +265,7 @@ pub fn menu_event(core: &Arc<Core>, id: &str) {
 /* ---------- System dialogs ---------- */
 
 /// Waits for the answer of a dialog that reports it through a callback
-async fn dialog_result(f: impl FnOnce(tokio::sync::oneshot::Sender<Option<PathBuf>>)) -> Option<PathBuf> {
+async fn dialog_result<T>(f: impl FnOnce(tokio::sync::oneshot::Sender<Option<T>>)) -> Option<T> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     f(tx);
     rx.await.ok().flatten()
@@ -283,14 +283,63 @@ fn file_dialog(core: &Arc<Core>) -> tauri_plugin_dialog::FileDialogBuilder<tauri
     b
 }
 
-/// Lets the user choose a file to open. filter = (name, extensions)
-pub async fn pick_file(core: &Arc<Core>, filter: (&str, &[&str])) -> Option<PathBuf> {
-    let b = file_dialog(core).add_filter(filter.0, filter.1);
-    dialog_result(|tx| b.pick_file(move |p| _ = tx.send(p.and_then(|p| p.into_path().ok())))).await
+/// A temporary file in the program's data folder (for files that come from or go to a content:// address on Android)
+fn temp_file(core: &Arc<Core>, name: &str) -> PathBuf {
+    let r: u64 = rand::random();
+    core.data.join(format!("tmp-{r:016x}-{name}"))
 }
 
-/// Lets the user choose where to save a file
-pub async fn save_file(core: &Arc<Core>, title: &str, dir: Option<PathBuf>, name: &str, filter: (&str, &[&str])) -> Option<PathBuf> {
+/// Lets the user choose a file to open and returns a path to read it from. filter = (name, extensions).
+/// On Android the system dialog yields a content:// address, not a path: the file is copied into a temporary file first (which the
+/// caller may delete after reading). On Android and iOS no filter is set: the systems only know the types of common file extensions and
+/// would grey out the program's own files.
+pub async fn pick_file(core: &Arc<Core>, filter: (&str, &[&str])) -> Option<PathBuf> {
+    let b = if cfg!(mobile) { file_dialog(core) } else { file_dialog(core).add_filter(filter.0, filter.1) };
+    let p = dialog_result(|tx| b.pick_file(move |p| _ = tx.send(p))).await?;
+    match p {
+        tauri_plugin_dialog::FilePath::Path(p) => Some(p),
+        tauri_plugin_dialog::FilePath::Url(u) if u.scheme() == "file" => u.to_file_path().ok(),
+        tauri_plugin_dialog::FilePath::Url(u) => {
+            let tmp = temp_file(core, "picked");
+            match crate::mobile::copy_file(core, u.as_str(), &tmp.to_string_lossy()).await {
+                Ok(()) => Some(tmp),
+                Err(e) => {
+                    eprintln!("Reading {u}: {e}");
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// Is `p` a temporary copy made by pick_file? (The caller deletes it after reading.)
+pub fn is_temp(core: &Arc<Core>, p: &std::path::Path) -> bool {
+    p.parent() == Some(core.data.as_path()) && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("tmp-"))
+}
+
+/// Saves `data` in a file chosen by the user. Returns the name of the file, None if the user cancelled.
+/// - Desktop: the save dialog of the system.
+/// - Android: the dialog yields a content:// address; the data are written to a temporary file and copied there by the native part.
+/// - iOS: the save dialog of iOS can only move an existing file, which does not fit; the file goes into the program's 'Documents' folder
+///   instead, which the Files app shows ('On My iPhone' > 'Podcasts', see Info.ios.plist), in the subfolder `ios_dir` if given.
+pub async fn save_bytes(
+    core: &Arc<Core>,
+    title: &str,
+    dir: Option<PathBuf>,
+    name: &str,
+    filter: (&str, &[&str]),
+    data: Vec<u8>,
+    ios_dir: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    if cfg!(target_os = "ios") {
+        let mut d = core.app.path().document_dir()?;
+        if let Some(sub) = ios_dir {
+            d = d.join(sub);
+        }
+        tokio::fs::create_dir_all(&d).await?;
+        tokio::fs::write(d.join(name), data).await?;
+        return Ok(Some(name.to_string()));
+    }
     let mut b = file_dialog(core).add_filter(filter.0, filter.1).set_file_name(name);
     if !title.is_empty() {
         b = b.set_title(title);
@@ -298,7 +347,23 @@ pub async fn save_file(core: &Arc<Core>, title: &str, dir: Option<PathBuf>, name
     if let Some(d) = dir {
         b = b.set_directory(d);
     }
-    dialog_result(|tx| b.save_file(move |p| _ = tx.send(p.and_then(|p| p.into_path().ok())))).await
+    let Some(p) = dialog_result(|tx| b.save_file(move |p| _ = tx.send(p))).await else { return Ok(None) };
+    let local = match &p {
+        tauri_plugin_dialog::FilePath::Path(p) => Some(p.clone()),
+        tauri_plugin_dialog::FilePath::Url(u) if u.scheme() == "file" => u.to_file_path().ok(),
+        _ => None,
+    };
+    if let Some(f) = local {
+        tokio::fs::write(&f, data).await?;
+        return Ok(Some(f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    }
+    // (a content:// address of Android)
+    let tmp = temp_file(core, name);
+    tokio::fs::write(&tmp, data).await?;
+    let r = crate::mobile::copy_file(core, &tmp.to_string_lossy(), &p.to_string()).await;
+    let _ = tokio::fs::remove_file(&tmp).await;
+    r?;
+    Ok(Some(name.to_string()))
 }
 
 /// Lets the user choose a folder: not possible on Android/iOS (the system offers no folder dialog that yields a file system path), so

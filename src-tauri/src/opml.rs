@@ -16,7 +16,7 @@ use crate::core::{Core, lock};
 use crate::db::{cats_of, rows, s};
 use crate::feeds::{fetch_feed, find_subscribed_by_name, find_subscribed_by_url, norm_url, read_text};
 use crate::feedparse::ReadResult;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -334,11 +334,11 @@ pub async fn export(core: &Arc<Core>, filter: &Value) -> Result<Value> {
     if list.is_empty() {
         return Ok(json!(0));
     }
-    let Some(file) = crate::platform::save_file(core, "", None, "Podcasts-subscriptions.opml", ("OPML", &["opml"])).await else {
-        return Ok(Value::Null);
-    };
-    tokio::fs::write(&file, opml_text(&list)).await.map_err(|e| anyhow!(e))?;
-    Ok(json!(list.len()))
+    let data = opml_text(&list).into_bytes();
+    match crate::platform::save_bytes(core, "", None, "Podcasts-subscriptions.opml", ("OPML", &["opml"]), data, None).await? {
+        Some(_) => Ok(json!(list.len())),
+        None => Ok(Value::Null),
+    }
 }
 
 #[cfg(test)]

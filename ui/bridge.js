@@ -39,6 +39,11 @@
     },
     // Login of private feeds (see auth.rs): ids of the shows with a login; set (show, user, password) - an empty user removes it
     auth: { shows: inv('auth:shows'), set: inv('auth:set') },
+    // Backup and restore (see backup.rs)
+    backup: {
+      save: inv('backup:save'), pick: inv('backup:pick'), open: inv('backup:open'), restore: inv('backup:restore'), cancel: inv('backup:cancel'),
+      list: inv('backup:list'), now: inv('backup:now'), openFolder: inv('backup:openFolder'),
+    },
     // Bookmarks with notes (see bookmarks.rs)
     bookmarks: {
       add: inv('bookmarks:add'), list: inv('bookmarks:list'), ofEp: inv('bookmarks:ofEp'), count: inv('bookmarks:count'), note: inv('bookmarks:note'),

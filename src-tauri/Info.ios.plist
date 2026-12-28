@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Additions to the Info.plist of the iOS/iPadOS version (merged by 'tauri ios build', see .github/workflows/ios.yml):
+  - UIBackgroundModes audio: playback continues with the screen locked and while another app is in front
+  - UIFileSharingEnabled / LSSupportsOpeningDocumentsInPlace: the program's 'Documents' folder appears in the Files app
+    ('On My iPhone' > 'Podcasts') - backups and exported files are saved there (see platform::save_bytes and backup.rs)
+  - NSAppTransportSecurity: many feeds and media files are only available over plain http://, and the WebView plays downloaded
+    episodes from the program's own media server at http://127.0.0.1 (see media.rs)
+  - NSLocalNetworkUsageDescription / NSBonjourServices: iOS asks once before the program looks for Chromecast devices in the local network
+-->
+<plist version="1.0">
+<dict>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>audio</string>
+  </array>
+  <key>UIFileSharingEnabled</key>
+  <true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key>
+  <true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
+    <key>NSAllowsArbitraryLoadsInWebContent</key>
+    <true/>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Podcasts looks for Chromecast speakers and TVs in your network to play episodes on them.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_googlecast._tcp</string>
+  </array>
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
+</dict>
+</plist>

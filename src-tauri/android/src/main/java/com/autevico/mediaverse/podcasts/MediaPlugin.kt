@@ -19,6 +19,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +38,13 @@ import app.tauri.plugin.Plugin
 @InvokeArg
 class ListenArgs {
   lateinit var channel: Channel
+}
+
+/** Source and target of copyFile: each a file path or a content:// address */
+@InvokeArg
+class CopyArgs {
+  var from: String = ""
+  var to: String = ""
 }
 
 @TauriPlugin
@@ -102,6 +110,27 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
     MediaBridge.library = invoke.getArgs()
     main.post { MediaBridge.service?.libraryChanged() }
     invoke.resolve()
+  }
+
+  /**
+   * Copies a file (see copy_file in mobile.rs). The file dialogs of Android give content:// addresses, which only the ContentResolver can
+   * open - Rust cannot. The copy runs on its own thread (files can be large); "wt" truncates a file that is overwritten.
+   */
+  @Command
+  fun copyFile(invoke: Invoke) {
+    val args = invoke.parseArgs(CopyArgs::class.java)
+    val resolver = activity.applicationContext.contentResolver
+    Thread {
+      try {
+        val input = if (args.from.startsWith("content:")) resolver.openInputStream(Uri.parse(args.from)) else java.io.FileInputStream(args.from)
+        val output = if (args.to.startsWith("content:")) resolver.openOutputStream(Uri.parse(args.to), "wt") else java.io.FileOutputStream(args.to)
+        if (input == null || output == null) throw java.io.IOException("cannot open the file")
+        input.use { i -> output.use { o -> i.copyTo(o) } }
+        invoke.resolve()
+      } catch (e: Exception) {
+        invoke.reject(e.message ?: "copy failed")
+      }
+    }.start()
   }
 
   @Command

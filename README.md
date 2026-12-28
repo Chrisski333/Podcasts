@@ -20,6 +20,15 @@ source. It is a test version: the layout is adapted to phones (the sidebar opens
 back through the views), but choosing a download folder and the folder synchronisation are not available there. Playback goes on with
 the screen off; a notification, the lock screen, headset buttons, a home screen widget and Android Auto control it (see "Android" below).
 
+iPhone and iPad (test version, since 3.1.1): the pre-release [ios-test](https://github.com/Chrisski333/Podcasts/releases/tag/ios-test)
+holds `Mediaverse-Podcasts-<version>-ios.ipa` and, for the iOS simulator of Xcode on a Mac with Apple silicon,
+`...-ios-simulator.zip`. The app is not in the App Store: without signing secrets (see "Builds on GitHub") the `.ipa` is unsigned and has
+to be signed with your own Apple account while installing, e.g. with Sideloadly or AltStore on a computer (a free Apple account works;
+such an installation runs for 7 days and is then signed again). Playback goes on in the background and with the screen locked; backups
+and exported files are in the Files app under "On My iPhone" > "Podcasts". Like on Android, a download folder and the folder
+synchronisation cannot be chosen; the Chromecast search may find no devices (iOS limits the search in the local network for apps that
+are not from the App Store) - AirPlay is built in.
+
 ## Build it yourself
 
 Requirements:
@@ -63,6 +72,14 @@ repository), allows plain HTTP for the local media server, builds the APK for 64
 pre-release `android-test`. It runs from the Actions tab ("Android" -> "Run workflow") or for a push with `[android]` or `[build]` in
 the commit message. Without the repository secrets `ANDROID_KEYSTORE` (keystore as base64), `ANDROID_KEYSTORE_PASSWORD` and
 `ANDROID_KEY_ALIAS` every build gets a new test key, so an installed test version has to be uninstalled before installing a newer one.
+
+iOS/iPadOS: the workflow `.github/workflows/ios.yml` runs on macOS, generates the Xcode project (`tauri ios init`, not part of the
+repository; `src-tauri/Info.ios.plist` adds background audio, the Documents folder in the Files app, plain HTTP and the local network),
+builds the app for devices (`.ipa`) and for the simulator and replaces the files of the pre-release `ios-test`. It runs from the Actions
+tab ("iOS" -> "Run workflow") or for a push with `[ios]` or `[build]` in the commit message. With the repository secrets
+`IOS_CERTIFICATE` (signing certificate, .p12 as base64), `IOS_CERTIFICATE_PASSWORD`, `IOS_MOBILE_PROVISION` (provisioning profile as
+base64) and `APPLE_DEVELOPMENT_TEAM` of a paid Apple Developer account the `.ipa` is signed for the devices of the profile (ad hoc);
+without them it is unsigned.
 
 ### Tests
 
@@ -205,6 +222,16 @@ program, so a change in `ui/` needs a new build.
   into the database); the login is not synchronised. It is sent with the feed only to the host of the feed, with downloads and streams
   to that host and other hosts of the same domain; private episodes are streamed through the local media server, which adds it.
   Episodes of private feeds cannot be cast if their server needs the login.
+- **Backup and restore** (since 3.1.1, `src-tauri/src/backup.rs`; settings, tab "Backup"): "Create backup…" saves one file
+  (`Podcasts-Backup-<date>.podcastsbackup`: gzip with a line of JSON - description and settings - followed by a copy of the SQLite
+  database) with the subscriptions, listening progress, Up Next, playlists, bookmarks, statistics and settings. Not included: downloaded
+  episodes, passwords and keys (the logins of private feeds keep only the user name), the setup of the synchronisation, and data that is
+  loaded again by itself (transcript index, cache). "Restore from file…" shows when and on which device the backup was made, asks, then
+  replaces the data while the program runs (SQLite's backup function) and loads the UI anew; the settings of this device (device id,
+  download folder, synchronisation) and its logins of private feeds stay, downloaded files that are still there are found again.
+  Optional (off by default): an automatic backup once a week into the folder `Backups` of the data folder (iOS: Files app), the newest five
+  are kept and listed for a restore. On Android the files are read and written through the system's file dialogs (`content://`
+  addresses, copied by the native part).
 - **People** (`<podcast:person>`): hosts on the show page, hosts and guests in the episode details; a click opens the person with their
   podcasts and the episodes in which they appear. People, transcripts and chapters are read also if a feed binds the Podcasting 2.0 /
   Podlove namespace to another prefix. (Apple Podcasts shows its own, automatically created transcripts and the people entered in Apple
@@ -312,7 +339,7 @@ program, so a change in `ui/` needs a new build.
 
 Stored in the data folder of the program (Windows `%APPDATA%\com.autevico.mediaverse.podcasts`, macOS
 `~/Library/Application Support/com.autevico.mediaverse.podcasts`, Linux `~/.local/share/com.autevico.mediaverse.podcasts`):
-`podcasts.db`, `settings.json`, `Downloads/`, `ArtCache/`. Inside `Downloads/` (or the chosen download folder) the episodes are stored
+`podcasts.db`, `settings.json`, `Downloads/`, `ArtCache/`, `Backups/` (automatic backups). Inside `Downloads/` (or the chosen download folder) the episodes are stored
 as `<podcast name>/<episode id>.<extension>`. "Downloads -> Open folder" shows the downloads. Passwords and keys of the synchronisation
 and the logins of private feeds are kept in the key store of the system.
 
@@ -339,6 +366,7 @@ src-tauri/src/
   trindex.rs          search index of the transcripts (background loading, FTS5)
   bookmarks.rs        bookmarks with notes (and their synchronisation)
   auth.rs             logins of private feeds
+  backup.rs           backup and restore of all data
   cast.rs             Chromecast (mDNS search, Cast protocol)
   mobile.rs           bridge to the native Android part
   media.rs            covers (protocol podcasts-art) and the local media server
@@ -355,6 +383,7 @@ src-tauri/src/
   util.rs             small helpers
 src-tauri/icons/      icon files of every platform (generated by npm run icons)
 src-tauri/android/    native part of the Android version (Kotlin: plugin, playback service, widget; resources)
+src-tauri/Info.ios.plist  additions to the Info.plist of the iOS/iPadOS version
 tests/e2e/            end-to-end test
 tools/                make-icons.mjs (icons), android-extras.mjs (native Android part into the generated project), po2mo.py (translations of the WordPress plugin), translations-xlsx.py (overview of
                       all translations)

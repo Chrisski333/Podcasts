@@ -86,6 +86,8 @@ jobs:
             echo "Signing with the certificate from the repository secrets"
             npx tauri ios build --target aarch64 --export-method release-testing --ci
           else
+            # (empty secret variables count as set for Tauri, which would then try to import an empty certificate)
+            unset IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION
             export APPLE_DEVELOPMENT_TEAM="${APPLE_DEVELOPMENT_TEAM:-0000000000}"
             echo "::notice::No signing secrets - the .ipa is unsigned (sign it with your Apple account before installing, see the top of ios.yml)"
             npx tauri ios build --target aarch64 --no-sign --ci

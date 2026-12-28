@@ -62,7 +62,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          # (Intel runner: GitHub's ARM macOS runners were often not available; the universal package is cross-built for both architectures)
+          - os: macos-15-intel
             target: universal-apple-darwin
             name: mac-universal
           - os: windows-latest
@@ -83,7 +84,7 @@ jobs:
       # Rust (stable); macOS needs both processor targets for the universal app
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri

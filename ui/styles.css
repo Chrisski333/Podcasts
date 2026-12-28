@@ -710,3 +710,53 @@ select.inp { height: 32px; padding: 0 8px; max-width: none; }
 .key-btn { min-width: 120px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); color: inherit; font: inherit; cursor: pointer; text-align: center; }
 .key-btn.none { color: var(--fg2); }
 .key-btn.rec { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* ================= Accessibility (3.3.0, see a11y.js) ================= */
+/* Hidden for the eye, read by screen readers (live regions) */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* 'Skip to content': only visible while it has the keyboard focus */
+.skip { position: fixed; left: 12px; top: -60px; z-index: 100; background: var(--fill); color: #fff; padding: 8px 14px; border-radius: var(--radius); text-decoration: none; font-weight: 600; }
+.skip:focus { top: 12px; }
+/* Keyboard focus also on the elements that act as buttons (rows, tiles, cards, links in texts) and on select fields; windows that get the
+   focus themselves (so that their name is read) show no ring */
+[role="button"]:focus-visible, [tabindex]:focus-visible, select:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sheet:focus, #main:focus, .sheet:focus-visible, #main:focus-visible { outline: none; }
+.menu button:focus-visible { background: var(--fill); color: #fff; outline: none; }
+.ep:focus-within { background: var(--hover); }
+
+/* Explanations below the switches of the tab 'Accessibility' (indented like the text of the switch) */
+.a11y-hint { margin: 0 0 8px 26px; }
+
+/* Clear focus ring (setting): thick, with a contrasting inner ring, on every focused control */
+.a11y-focus :focus-visible:not(.sheet):not(#main) { outline: 3px solid var(--accent) !important; outline-offset: 2px !important; box-shadow: 0 0 0 5px var(--bg) !important; }
+.a11y-focus .menu button:focus-visible { outline-offset: -3px !important; box-shadow: none !important; }
+.a11y-focus .ep:focus-within { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* Higher contrast (setting): darker secondary text and lines, opaque bars, no faded text, the colors for text from the darker
+   surface color of the scheme (light) or a lighter one (dark) */
+:root.a11y-contrast { --fg2: #3a3a3c; --line: rgba(0,0,0,.4); --track: rgba(0,0,0,.5); --hover: rgba(0,0,0,.1); --player: var(--bg2); --bar: var(--bg); --accent: color-mix(in srgb, var(--fill) 80%, #000); }
+@media (prefers-color-scheme: dark) {
+  :root.a11y-contrast { --fg: #ffffff; --fg2: #d8d8de; --line: rgba(255,255,255,.45); --track: rgba(255,255,255,.55); --hover: rgba(255,255,255,.14); --accent: color-mix(in srgb, var(--fill) 25%, #fff); }
+}
+.a11y-contrast #player, .a11y-contrast #topbar.scrolled { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.a11y-contrast .ep.played .tt, .a11y-contrast .ep.played .sn, .a11y-contrast .nav-i .badge, .a11y-contrast :disabled, .a11y-contrast .set-check.off { opacity: 1; }
+.a11y-contrast ::placeholder { color: var(--fg2); opacity: 1; }
+.a11y-contrast .btn.sec, .a11y-contrast .inp, .a11y-contrast .sel, .a11y-contrast .key-btn { border: 1px solid var(--fg2); }
+.a11y-contrast #toast { background: #000; border-color: #fff; }
+
+/* States also as symbols and text (setting): played and playing episodes are labelled in their meta line (texts from applyA11y), the
+   chosen entry of the sidebar, of tabs and segments has a marker and bold text, the chosen color a check mark */
+.a11y-icons .ep.played .m::before { content: var(--st-played); font-weight: 600; }
+.a11y-icons .ep.now .m::before { content: var(--st-now); font-weight: 600; color: var(--accent); }
+.a11y-icons .ep.now.played .m::before { content: var(--st-now) var(--st-played); }
+.a11y-icons .nav-i.on { font-weight: 700; box-shadow: inset 4px 0 0 #fff; }
+.a11y-icons .tabs button.on, .a11y-icons .seg button.on { text-decoration: underline; text-underline-offset: 4px; }
+.a11y-icons .seg button.on::before { content: '✓ '; }
+.a11y-icons .sw.on::after { content: '✓'; color: #fff; font-weight: 700; display: grid; place-items: center; height: 100%; }
+.a11y-icons .dl-done::after { content: '✓'; font-size: 10px; font-weight: 700; margin-left: 1px; }
+
+/* Reduced motion (setting): no transitions, animations, smooth scrolling or blur effects */
+.a11y-motion *, .a11y-motion *::before, .a11y-motion *::after { transition: none !important; animation-duration: 0.001s !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+.a11y-motion #player, .a11y-motion #topbar.scrolled, .a11y-motion .menu, .a11y-motion .sheet-back { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.a11y-motion #player { background: var(--bg2); }
+.a11y-motion #topbar.scrolled { background: var(--bg); }

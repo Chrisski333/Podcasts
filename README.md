@@ -103,7 +103,8 @@ npm run e2e                     # end-to-end test of the real program (Linux: ne
 
 The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
-playback through the local media server, queue, playlists and the synchronisation of two devices through a folder. On a server without
+playback through the local media server, queue, playlists, the synchronisation of two devices through a folder and accessibility
+(axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
 program, so a change in `ui/` needs a new build.
 
@@ -265,6 +266,14 @@ program, so a change in `ui/` needs a new build.
   bookmark, share, faster/slower, louder/quieter, mute, sleep timer, search) can be changed; click a key and press the new combination
   (with Ctrl/Alt/Shift/Cmd), Backspace removes it. Combinations of the menu and of text editing are reserved; a combination already used
   moves to the new action. Stored per device (setting `keys`).
+- **Accessibility** (`ui/a11y.js`): everything works with the keyboard - Tab reaches every control (clickable rows, tiles and cards act as
+  buttons), Enter/Space activate, the arrow keys move between the entries of lists and grids (Home/End: first/last), the context menu key
+  or Shift+F10 opens the menu of an entry, menus have arrow keys and first-letter search, windows keep the focus inside and give it back
+  when closed, "Skip to content" and F6 (next area: sidebar, content, player) jump between the areas. Screen readers get named areas,
+  names for icon buttons, episode rows read as one sentence (title, podcast, date, length, state), slider values as text and
+  announcements of messages (errors at once), new views and chapter changes through live regions. Settings, tab "Accessibility" - all
+  **off by default**, the system settings are not taken over: font size 90-175 % (zoom of the window), clear focus ring, higher
+  contrast (WCAG AA), states also as symbols/text, reduced motion, longer messages. Stored per device.
 - **Top bar**: once a view is scrolled, a translucent, blurred bar (light or dark) shows the title of the view; the gear for the settings
   sits in it.
 - **Player**: configurable skip buttons (5-120 s), speed 0.25-2x (capsule button of fixed size, as high as the other player buttons), sleep timer (including "end of episode"), volume, media keys,
@@ -370,7 +379,7 @@ and the logins of private feeds are kept in the key store of the system.
 ## Structure
 
 ```
-ui/                   interface: index.html, styles.css, app.js, bridge.js (connection to the core), help.js,
+ui/                   interface: index.html, styles.css, app.js, a11y.js (accessibility), bridge.js (connection to the core), help.js,
                       i18n-a.js / i18n-b.js / i18n-c.js (translations), icon.svg (the app icon, source of every icon file)
 src-tauri/src/
   lib.rs              start: window, protocols, timers

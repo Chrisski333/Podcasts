@@ -38,8 +38,22 @@ function h(tag, props, ...kids) {
     else el.setAttribute(k, v === true ? '' : v);
   }
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+  // Accessibility (see a11y.js): an element that is not a control but reacts to a click acts as a button - reachable with Tab and
+  // announced as a button by screen readers; Enter/Space click it. If it contains controls itself (e.g. a bookmark row with its edit
+  // buttons), it cannot be a button (no buttons inside buttons): it becomes a named group that Enter/Space still click (data-act).
+  if (props && props.onclick && !props.role && !/^(button|a|input|select|textarea|label|summary|option)$/.test(tag)) {
+    if (el.querySelector('button, a[href], input, select, textarea, [tabindex]')) {
+      el.setAttribute('role', 'group'); el.dataset.act = '';
+      if (props.title && !props['aria-label']) el.setAttribute('aria-label', props.title);
+    } else el.setAttribute('role', 'button');
+    if (props.tabindex == null) el.tabIndex = 0;
+  }
   return el;
 }
+// Accessibility helpers (see a11y.js): ariaL() gives an element a name for screen readers; actAs() makes it act as a button (role and
+// Tab stop) only while it has something to do - an empty title line of the player is no button
+const ariaL = (x, label) => { x.setAttribute('aria-label', label); return x; };
+const actAs = (x, on) => { if (on) { x.setAttribute('role', 'button'); x.tabIndex = 0; } else { x.removeAttribute('role'); x.removeAttribute('tabindex'); } };
 // Common SVG line attributes of the icons (outlines in the text color)
 const S = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
 // Icon collection (SVG paths in a 24x24 grid); an icon is inserted with icon()/ic()/setIcon()
@@ -106,7 +120,7 @@ const ICONS = {
   gear: `<path ${S} d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle ${S} cx="12" cy="12" r="3"/>`,
 };
 // SVG text of an icon in the desired size
-const icon = (n, sz = 20) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}">${ICONS[n]}</svg>`;
+const icon = (n, sz = 20) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" aria-hidden="true" focusable="false">${ICONS[n]}</svg>`;
 // Icon as a DOM element (for use inside h())
 const ic = (n, sz) => h('span', { html: icon(n, sz), style: 'display:inline-flex' });
 // Replaces the content of an element (selector or element) with an icon
@@ -163,11 +177,13 @@ function setLang(code) {
   plural = new Intl.PluralRules(LOC);
   document.documentElement.lang = LOC;
 }
-// Translates the elements that are fixed in the HTML: data-t = text, data-ph = placeholder, data-title = tooltip
+// Translates the elements that are fixed in the HTML: data-t = text, data-ph = placeholder, data-title = tooltip, data-aria = name
 function applyStatic() {
   document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t(e.dataset.t); });
   document.querySelectorAll('[data-ph]').forEach((e) => { e.placeholder = t(e.dataset.ph); });
   document.querySelectorAll('[data-title]').forEach((e) => { e.title = t(e.dataset.title); });
+  // data-aria = name for screen readers (areas of the window, sliders, the search field)
+  document.querySelectorAll('[data-aria]').forEach((e) => { e.setAttribute('aria-label', t(e.dataset.aria)); });
 }
 // Capitalise the first letter (locale-aware)
 const cap = (s) => s.charAt(0).toLocaleUpperCase(LOC) + s.slice(1);
@@ -196,12 +212,18 @@ function fmtClock(sec) {
 const fmtBytes = (b) => (b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(b < 1e7 && b > 0 ? 1 : 0) + ' MB');
 
 // Readable text of an error from the core (it answers with the text of the error; a leading 'Error: ' only matters to developers)
-const errText = (e) => String((e && e.message) || e).replace(/^(\w*Error):\s*/, '');
-// Toast: short status message at the bottom edge, disappears after 2.6 s
+// (errShown: an error text was just made - the message that shows it is announced urgently to screen readers, see toast())
+let errShown = false;
+const errText = (e) => { errShown = true; queueMicrotask(() => { errShown = false; }); return String((e && e.message) || e).replace(/^(\w*Error):\s*/, ''); };
+// Toast: short status message at the bottom edge, disappears after 2.6 s (setting 'Show messages longer': at least 7 s). Screen
+// readers hear it through the live regions of a11y.js (the toast itself is hidden from them); errors (urgent, or with an error text from
+// errText) interrupt, other messages are read when the reader is idle.
 let toastT;
-function toast(msg, ms = 2600) {
+function toast(msg, ms = 2600, urgent = false) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  if (SET.toastLong) ms = Math.max(ms * 2.5, 7000);
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
+  if (typeof announce === 'function') announce(msg, urgent || errShown);
 }
 
 // Security: descriptions come from foreign feeds and may contain arbitrary HTML. sanitize() builds a clean fragment from it
@@ -454,7 +476,7 @@ function buildNav() {
 // Highlights the entry of the current view
 function highlightNav() {
   const name = state.route && state.route.name;
-  document.querySelectorAll('.nav-i').forEach((b) => b.classList.toggle('on', b.dataset.nav === name));
+  document.querySelectorAll('.nav-i').forEach((b) => { b.classList.toggle('on', b.dataset.nav === name); if (b.dataset.nav === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
 
 // Tears down the current view (ends virtual lists)
@@ -488,6 +510,8 @@ async function go(route, { replace = false, keepStage = false } = {}) {
   try { await (VIEWS[route.name] || VIEWS.home)(route); }
   catch (e) { main.replaceChildren(h('div', { class: 'empty' }, h('h3', null, t('err.title')), errText(e))); }
   paintTopbar();
+  // Screen readers: the name of the new view (not when the same view is only rebuilt)
+  if (!keepStage && typeof announce === 'function') { const h1 = main.querySelector('h1'); const nav = $(`.nav-i[data-nav="${route.name}"]`); const name = (h1 && h1.textContent) || (nav && nav.textContent); if (name) announce(name); }
 }
 // Back to the previous view (or to the start page)
 function back() { const r = state.history.pop(); if (r) go(r, { replace: true }); else go({ name: startView() }, { replace: true }); }
@@ -598,15 +622,17 @@ function episodeRow(e, i, opts = {}) {
   const seNo = [e.season != null && e.season >= 0 ? (e.season_name || t('ep.season', { s: e.season })) : null, e.episode_no != null && e.episode_no >= 0 ? t('ep.no', { n: e.episode_no }) : null].filter(Boolean).join(' · ');
   const meta = [opts.heard && e.last_played ? fmtHeard(e.last_played) : fmtDate(e.pub_date), opts.showName ? e.show_title : null, seNo || null, dls === 'queued' ? t('dl.queued') : dls === 'downloading' ? t('dl.running') : null].filter(Boolean).join(' · ');
   const kind = e.ep_type === 'trailer' || e.ep_type === 'bonus' ? h('span', { class: 'ep-kind' }, t('ep.' + e.ep_type)) : null;
-  const row = h('div', { class: 'ep' + (now ? ' now' : '') + (e.played ? ' played' : ''), 'data-ep': e.id, oncontextmenu: (ev) => { ev.preventDefault(); epMenu(e, ev.clientX, ev.clientY); } },
-    h('div', { style: 'position:relative;flex:none;cursor:pointer', onclick: () => play(e) },
+  // (screen readers: the row is a group whose name sums it up - title, podcast, date, length and state; read when the focus enters it)
+  const sum = [e.title, e.show_title, meta, e.duration ? fmtMin(e.duration) : null, now ? t('a11y.nowPlaying') : null, e.played ? t('ep.played') : prog ? pl : null, e.dl_state === 'done' ? t('ep.dlDone') : null].filter(Boolean).join(', ');
+  const row = h('div', { class: 'ep' + (now ? ' now' : '') + (e.played ? ' played' : ''), 'data-ep': e.id, role: 'group', 'aria-label': sum, oncontextmenu: (ev) => { ev.preventDefault(); epMenu(e, ev.clientX, ev.clientY); } },
+    h('div', { style: 'position:relative;flex:none;cursor:pointer', 'aria-label': t('a11y.playEp', { t: e.title }), onclick: () => play(e) },
       cover(e.image_url || e.show_image), h('div', { class: 'pl', html: icon(now && !media.paused ? 'pause' : 'play', 30) })),
     h('div', { class: 'body' },
       h('div', { class: 'm' }, e.is_video ? '▣ ' : '', meta, kind),
       h('div', { class: 'tt', onclick: () => openEpisode(e.id) }, e.title),
       e.tr_hit ? trHit(e) : fitSnippet(h('div', { class: 'sn' }), e.snippet || ''),
       h('div', { class: 'ft' },
-        h('button', { class: 'pill', onclick: () => play(e) }, ic(pi, 14), pl), prog)),
+        h('button', { class: 'pill', 'aria-label': t('a11y.playEp', { t: e.title }) + ' – ' + pl, onclick: () => play(e) }, ic(pi, 14), pl), prog)),
     h('div', { class: 'act' },
       e.dl_keep && e.dl_state ? h('span', { class: 'keep', title: t('dl.keepBadge'), html: icon('pin', 16) }) : null,
       dlButton(e),
@@ -810,10 +836,11 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeOverl
 // Shows a context menu at position x/y. items: { label, icon, run } or '-' for a separator. The menu stays within the visible area.
 function popup(x, y, items) {
   closeOverlay();
-  const m = h('div', { class: 'menu' });
+  // (role menu/menuitem: screen readers announce a menu; a11y.js adds the arrow keys and focuses the first entry)
+  const m = h('div', { class: 'menu', role: 'menu' });
   for (const it of items) {
-    if (it === '-') { m.append(h('hr')); continue; }
-    m.append(h('button', { onclick: () => { closeOverlay(); it.run(); } }, it.icon ? ic(it.icon, 16) : null, it.label));
+    if (it === '-') { m.append(h('hr', { role: 'separator' })); continue; }
+    m.append(h('button', { role: 'menuitem', tabindex: '-1', onclick: () => { closeOverlay(); it.run(); } }, it.icon ? ic(it.icon, 16) : null, it.label));
   }
   overlay.append(m);
   const r = m.getBoundingClientRect();
@@ -847,7 +874,7 @@ async function openEpisode(id) {
   if (!e) return;
   closeOverlay();
   const sheet = h('div', { class: 'sheet' },
-    h('button', { class: 'icon-btn x', onclick: closeOverlay, html: icon('close', 18) }),
+    h('button', { class: 'icon-btn x', title: t('set.close'), onclick: closeOverlay, html: icon('close', 18) }),
     h('div', { class: 'top' }, cover(e.image_url || e.show_image),
       h('div', null,
         h('div', { style: 'color:var(--fg2);font-size:12px;text-transform:uppercase' }, [fmtDate(e.pub_date), e.duration ? fmtMin(e.duration) : '', e.is_video ? t('d.video') : ''].filter(Boolean).join(' · ')),
@@ -1067,7 +1094,8 @@ function showTile(s) {
   const tile = h('div', { class: 'tile', onclick: () => go({ name: 'show', id: s.id }), oncontextmenu: (ev) => { ev.preventDefault(); showMenu(s, ev.clientX, ev.clientY); } },
     cover(s.image_url, ''), h('div', { class: 't' }, s.title), h('div', { class: 'a' }, s.author || ' '));
   const c = tile.firstChild;
-  if (s.unplayed > 0) c.append(h('span', { class: 'dot' }, s.unplayed > 99 ? '99+' : s.unplayed));
+  // (screen readers: the number of unplayed episodes in words at the end of the name, instead of the bare number in the badge)
+  if (s.unplayed > 0) { c.append(h('span', { class: 'dot', 'aria-hidden': 'true' }, s.unplayed > 99 ? '99+' : s.unplayed)); tile.append(h('span', { class: 'sr-only' }, ', ' + t('a11y.unplayed', { n: s.unplayed }))); }
   if (s.is_video) c.append(h('span', { class: 'vid', html: icon('video', 12) }));
   if (s.fail_count > 0) c.append(h('span', { class: 'warn', title: failText(s), html: icon('warn', 28) }));
   return tile;
@@ -1119,7 +1147,7 @@ function podCard(r) {
     { label: t('disc.sub'), icon: 'plus', run: async () => { const x = await api.shows.subscribe(r.feedUrl); await loadShows(); updateBadges(); toast(x && x.duplicate ? t('dupe.already', { t: x.title || r.title }) : t('disc.added', { t: r.title })); card.remove(); } },
     { label: t('disc.block'), icon: 'trash', run: async () => { await api.discover.block(r.feedUrl, r.title); card.remove(); } },
   ]); } },
-  h('div', { class: 'cwrap', onclick: open }, cover(r.image)),
+  h('div', { class: 'cwrap', 'aria-label': r.title, onclick: open }, cover(r.image)),
   h('div', { class: 't', title: r.title, onclick: open }, r.title),
   h('div', { class: 'a' }, r.author || ''));
   return card;
@@ -1132,7 +1160,7 @@ function homeCard(e, key) {
   const started = e.position > 5 && e.duration && !e.played;
   const len = e.duration ? (started ? t('ep.left', { t: fmtMin(Math.max(0, e.duration - e.position)) }) : fmtMin(e.duration)) : '';
   return h('div', { class: 'card', 'data-ep': e.id, oncontextmenu: (ev) => { ev.preventDefault(); epMenu(e, ev.clientX, ev.clientY, extra); } },
-    h('div', { class: 'cwrap', title: t('ep.play'), onclick: () => playEpisode(e.id) }, cover(e.image_url || e.show_image), h('div', { class: 'pl', html: icon('play', 34) }),
+    h('div', { class: 'cwrap', title: t('ep.play'), 'aria-label': t('a11y.playEp', { t: e.title }) + (len ? ' – ' + len : ''), onclick: () => playEpisode(e.id) }, cover(e.image_url || e.show_image), h('div', { class: 'pl', html: icon('play', 34) }),
       started ? h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, (e.position / e.duration) * 100)}%` })) : null),
     h('div', { class: 't', title: e.title, onclick: () => openEpisode(e.id) }, e.title),
     h('div', { class: 'a' }, [e.show_title, len].filter(Boolean).join(' · ')));
@@ -1142,8 +1170,8 @@ function homeCard(e, key) {
 function homeRow(sec) {
   const def = HOME_SECS[sec.key] || { title: () => sec.key };
   const row = h('div', { class: 'hscroll' }, sec.items.map((x) => (def.podcasts ? podCard(x) : homeCard(x, sec.key))));
-  const prev = h('button', { class: 'icon-btn', title: t('home.prev'), html: icon('chevron', 16), onclick: () => row.scrollBy({ left: -row.clientWidth * 0.9, behavior: 'smooth' }) });
-  const next = h('button', { class: 'icon-btn flip', title: t('home.next'), html: icon('chevron', 16), onclick: () => row.scrollBy({ left: row.clientWidth * 0.9, behavior: 'smooth' }) });
+  const prev = h('button', { class: 'icon-btn', title: t('home.prev'), html: icon('chevron', 16), onclick: () => row.scrollBy({ left: -row.clientWidth * 0.9, behavior: scrollMode() }) });
+  const next = h('button', { class: 'icon-btn flip', title: t('home.next'), html: icon('chevron', 16), onclick: () => row.scrollBy({ left: row.clientWidth * 0.9, behavior: scrollMode() }) });
   const arrows = h('div', { class: 'arrows' }, prev, next);
   const paint = () => {
     const max = row.scrollWidth - row.clientWidth;
@@ -1847,6 +1875,7 @@ function updateNowPlaying() {
   $('#np-title').textContent = e ? e.title : t('np.none');
   $('#np-sub').textContent = e ? e.show_title : ' ';
   $('#np-title').classList.toggle('lnk', !!e); $('#np-sub').classList.toggle('lnk', !!e);
+  actAs($('#np-title'), !!e); actAs($('#np-sub'), !!e);
   $('#np-title').title = e ? t('np.openEp') : ''; $('#np-sub').title = e ? t('np.openShow') : '';
   $('#np-chap').title = t('p.chapters');
   $('#stage-title').textContent = e ? e.title : '';
@@ -2124,6 +2153,9 @@ const KEY_ACTIONS = [
   ['mute', '', () => { media.muted = !media.muted; toast(t(media.muted ? 'keys.muted' : 'keys.unmuted')); }],
   ['sleep', '', () => el.sleep.click()],
   ['search', '', () => menuCommand('search')],
+  // accessibility (a11y.js): F6 = next area (sidebar, content, player); jump to the player
+  ['region', 'F6', () => nextArea()],
+  ['toPlayer', '', () => focusArea('player')],
 ];
 // Combinations the program itself uses (menu commands, text editing, focus): they cannot be assigned
 const KEY_RESERVED = /^(?:(?:Ctrl|Meta)\+(?:Shift\+)?(?:KeyF|Comma|KeyN|KeyR|KeyQ|KeyW|KeyH|KeyM|KeyC|KeyV|KeyX|KeyA|KeyZ|KeyY|Digit[1-9]|ArrowLeft|ArrowRight)|(?:Shift\+)?(?:Tab|Escape|Enter|F1|F5))$/;
@@ -2146,6 +2178,8 @@ document.addEventListener('keydown', (e) => {
   if (/INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'range' && a.type !== 'checkbox') return;
   if (a.isContentEditable || overlay.querySelector('.sheet-back')) return;
   const combo = comboOf(e); if (!combo) return;
+  // (a control that has the keyboard focus keeps Space/Enter for itself - only after a mouse click they stay with the player)
+  if ((combo === 'Space' || combo === 'Enter') && a !== document.body && a.matches(':focus-visible')) return;
   if (/^Arrow/.test(combo) && e.target.matches('input[type=range]')) return;
   const act = KEY_ACTIONS.find(([id]) => keyOf(id) === combo);
   if (act) { e.preventDefault(); act[2](); }
@@ -2301,6 +2335,7 @@ function paintChapters() {
 function paintChapterName() {
   const c = state.chapters[chapIdx];
   $('#np-chap').textContent = c ? c.title || t('ch.n', { n: chapIdx + 1 }) : '';
+  actAs($('#np-chap'), !!c);
 }
 media.addEventListener('durationchange', paintChapters);
 media.addEventListener('timeupdate', () => {
@@ -2469,7 +2504,7 @@ function transcriptView(tr, id) {
   // scrolls the box so that the element is in its middle
   const center = (node, smooth) => {
     const top = node.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
-    list.scrollTo({ top: Math.max(0, top - list.clientHeight / 2 + node.offsetHeight / 2), behavior: smooth ? 'smooth' : 'auto' });
+    list.scrollTo({ top: Math.max(0, top - list.clientHeight / 2 + node.offsetHeight / 2), behavior: smooth ? scrollMode() : 'auto' });
   };
   let lastSpeaker = null;
   w.segs = tr.segments.map((sg, i) => {
@@ -2687,7 +2722,7 @@ api.on('dl:state', (d) => {
   patchEpisode(d.id, { dl_state: d.state === 'done' ? 'done' : d.state });
   if (d.state === 'done' && SET.notifyDl !== false && !document.hasFocus()) { dlDoneIds.push(d.id); clearTimeout(dlDoneTimer); dlDoneTimer = setTimeout(notifyDownloads, 2000); }
   if (d.state === 'done') toast(t('toast.dlDone'));
-  if (d.state === 'error') toast(t('toast.dlFail'));
+  if (d.state === 'error') toast(t('toast.dlFail'), 2600, true);
 });
 // Download progress: only update the progress ring (no rebuild of the list)
 api.on('dl:progress', (d) => {
@@ -3438,11 +3473,12 @@ async function openSettings() {
   const seg = h('div', { class: 'seg' }, [['auto', 'set.themeAuto'], ['light', 'set.themeLight'], ['dark', 'set.themeDark']].map(([v, k]) =>
     h('button', { class: v === SET.theme ? 'on' : '', onclick: async () => { await saveSetting({ theme: v }); openSettings(); } }, t(k))));
   // The settings are divided into tabs; settingsTab remembers the open tab (the window is rebuilt after many changes)
-  const panel = (id, ...kids) => h('div', { class: 'set-panel' + (settingsTab === id ? '' : ' hidden'), 'data-tab': id }, kids);
-  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, [['ui', 'set.tabUi'], ['pod', 'set.tabPodcasts'], ['dl', 'nav.downloads'], ['notify', 'set.notify'], ['sync', 'set.sync'], ['backup', 'bk.tab'], ...(MOBILE ? [] : [['keys', 'keys.tab']]), ['misc', 'set.tabMisc']].map(([id, key]) =>
-    h('button', { class: settingsTab === id ? 'on' : '', role: 'tab', onclick: (ev) => {
+  const panel = (id, ...kids) => h('div', { class: 'set-panel' + (settingsTab === id ? '' : ' hidden'), 'data-tab': id, id: 'set-panel-' + id, role: 'tabpanel', 'aria-labelledby': 'set-tab-' + id }, kids);
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, [['ui', 'set.tabUi'], ['pod', 'set.tabPodcasts'], ['dl', 'nav.downloads'], ['notify', 'set.notify'], ['sync', 'set.sync'], ['backup', 'bk.tab'], ['a11y', 'a11y.tab'], ...(MOBILE ? [] : [['keys', 'keys.tab']]), ['misc', 'set.tabMisc']].map(([id, key]) =>
+    // (aria-selected/aria-controls: screen readers name the chosen tab; only it can be reached with Tab, the arrow keys choose another)
+    h('button', { class: settingsTab === id ? 'on' : '', role: 'tab', id: 'set-tab-' + id, 'aria-controls': 'set-panel-' + id, 'aria-selected': String(settingsTab === id), tabindex: settingsTab === id ? '0' : '-1', onclick: (ev) => {
       settingsTab = id;
-      tabBar.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === ev.currentTarget));
+      tabBar.querySelectorAll('button').forEach((x) => { const on = x === ev.currentTarget; x.classList.toggle('on', on); x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1; });
       sheet.querySelectorAll('.set-panel').forEach((p) => p.classList.toggle('hidden', p.dataset.tab !== id));
     } }, t(key))));
   const sheet = h('div', { class: 'sheet set', role: 'dialog' },
@@ -3542,6 +3578,8 @@ async function openSettings() {
     panel('sync', await syncSection(), await wordpressSection(), await gpodderSection()),
     // Tab 'Backup': backup and restore of all data
     panel('backup', await backupSection()),
+    // Tab 'Accessibility': font size, focus ring, contrast, symbols, motion, messages (see a11y.js; all off by default)
+    panel('a11y', a11ySection()),
     // Tab 'Keyboard': own keyboard shortcuts of the player (desktop)
     MOBILE ? null : panel('keys', keysSection()),
     h('div', { class: 'set-ver' }, h('button', { class: 'link-btn', title: t('menu.about'), onclick: openAbout }, 'AUTEVICO Mediaverse Podcasts ' + (SET.version || ''))));
@@ -3822,8 +3860,8 @@ async function dlRulesSection(row, sel) {
     h('div', { class: 'set-hint' }, t('set.usage', { u: fmtBytes(st.bytes) }) + (st.overLimit ? ' ' + t('set.overLimit') : '') + ' ' + t('set.rulesHint')),
     h('h3', { class: 'set-h' }, t('set.autoDlHead')),
     h('label', { class: 'set-check first' }, chk('dlNoMetered'), t('set.noMetered')),
-    h('div', { class: 'set-check time-row' }, chk('dlTimeOn', null, async (ev) => { await saveSetting({ dlTimeOn: ev.target.checked }); openSettings(); }),
-      h('span', null, t('set.timeFrom')), timeInp('dlFrom'), h('span', null, t('set.timeTo')), timeInp('dlTo')),
+    h('div', { class: 'set-check time-row' }, ariaL(chk('dlTimeOn', null, async (ev) => { await saveSetting({ dlTimeOn: ev.target.checked }); openSettings(); }), t('set.timeFrom') + ' … ' + t('set.timeTo')),
+      h('span', null, t('set.timeFrom')), ariaL(timeInp('dlFrom'), t('set.timeFrom')), h('span', null, t('set.timeTo')), ariaL(timeInp('dlTo'), t('set.timeTo'))),
     h('div', { class: 'set-hint' }, t('set.autoDlHint') + (st.pending ? ' ' + t('set.pending', { n: st.pending }) + (st.block ? ' (' + t('set.why.' + st.block) + ')' : '') : '')),
   ];
 }
@@ -4057,7 +4095,7 @@ api.on('wp:status', (st) => { wpStatus = st; if (wpPaint) wpPaint(); });
 api.on('settings:changed', (s) => {
   const langBefore = SET.lang;
   SET = { ...SET, ...s };
-  applyAccent(); applyDiscoverUI(); applyStatsUI(); updateSkipUI(); soundApply(); shakeWatch();
+  applyAccent(); applyDiscoverUI(); applyStatsUI(); updateSkipUI(); soundApply(); shakeWatch(); applyA11y();
   if (SET.lang !== langBefore) { applyLang(); rerender(); }
   else if (state.route && state.route.name === 'latest') rerender(); // (the period of 'Latest episodes' may have changed)
   if (state.route && !viewOn(state.route.name)) go({ name: startView() }, { replace: true });
@@ -4143,7 +4181,7 @@ setIcon('#btn-settings', 'gear', 20);
 // and restore the last played episode in a paused state
 (async function init() {
   try { SET = { ...SET, ...(await api.settings.get()) }; } catch {}
-  applyAccent(); applyLang();
+  applyAccent(); applyLang(); if (typeof applyA11y === 'function') applyA11y();
   UI_MARKS.push(['ui settings', Date.now()]);
   await Promise.all([loadShows(), queueRefresh(), loadPrivateShows()]);
   soundApply(); // (before the last episode is restored: its source depends on it)

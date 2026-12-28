@@ -123,7 +123,9 @@ pub fn keep_awake(core: &Arc<Core>) {
     }
 }
 
-/// Applies the color scheme of the settings to the window (title bar and system controls): 'light', 'dark' or 'system'
+/// Applies the color scheme of the settings to the window (title bar and system controls): 'light', 'dark' or 'system' - and the font
+/// size of the accessibility settings (fontScale, as zoom of the whole page like the zoom of a browser, so that the layout, menus and
+/// mouse positions stay consistent; Android cannot zoom the WebView this way: there the UI scales itself, see ui/a11y.js)
 pub fn apply_theme(core: &Arc<Core>) {
     let t = match core.set().s("theme").as_str() {
         "light" => Some(tauri::Theme::Light),
@@ -132,6 +134,11 @@ pub fn apply_theme(core: &Arc<Core>) {
     };
     if let Some(w) = core.app.get_webview_window("main") {
         let _ = w.set_theme(t);
+        #[cfg(not(target_os = "android"))]
+        {
+            let z = core.set().i("fontScale").clamp(80, 200) as f64 / 100.0;
+            let _ = w.set_zoom(z);
+        }
     }
 }
 

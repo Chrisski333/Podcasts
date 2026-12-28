@@ -247,6 +247,8 @@ impl Core {
             "historyOn": g("historyOn"), "reviewHide": g("reviewHide"), "trIndex": g("trIndex"),
             "audioLevel": g("audioLevel"), "voiceBoost": g("voiceBoost"), "sleepFade": g("sleepFade"), "sleepShake": g("sleepShake"),
             "autoBackup": g("autoBackup"), "keys": g("keys"),
+            "fontScale": g("fontScale"), "a11yFocus": g("a11yFocus"), "a11yContrast": g("a11yContrast"), "a11yIcons": g("a11yIcons"),
+            "a11yMotion": g("a11yMotion"), "toastLong": g("toastLong"),
             "gpService": g("gpService"), "gpServer": g("gpServer"), "gpUser": g("gpUser"), "gpHasPass": !s.s("gpPass").is_empty(),
             "wpUrl": g("wpUrl"), "wpUser": g("wpUser"),
             "systemLangs": langs, "version": self.version,

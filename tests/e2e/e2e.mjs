@@ -18,7 +18,7 @@
 //
 // Requirements (Linux): a debug build (cargo build in src-tauri), tauri-driver (cargo install tauri-driver), WebKitWebDriver (package
 // webkit2gtk-driver) and a display (xvfb-run on a server). Run with: npm run e2e
-import { Builder } from 'selenium-webdriver';
+import { Builder, Key } from 'selenium-webdriver';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -329,7 +329,7 @@ try {
   assert.equal(await A.d.executeScript('return parseClock("1:02:03") + "," + parseClock("90") + "," + parseClock("x:1")'), '3723,90,null');
 
   step('own keyboard shortcuts');
-  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 13, 'all actions listed');
+  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 15, 'all actions listed');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: { bookmark: 'Shift+KeyM' } }).then(done);`);
   assert.equal((await call(A.d, 'settings.get')).keys.bookmark, 'Shift+KeyM', 'stored');
   const press = (code, key, shift) => A.d.executeScript(`document.body.focus(); document.dispatchEvent(new KeyboardEvent('keydown', { code: '${code}', key: '${key}', shiftKey: ${!!shift}, bubbles: true }))`);
@@ -344,6 +344,95 @@ try {
   assert.equal(await A.d.executeScript('return KEY_RESERVED.test("Ctrl+KeyF") && !KEY_RESERVED.test("Shift+KeyM") && keyLabel("")'), await A.d.executeScript('return t("keys.none")'));
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: {} }).then(done);`);
   assert.equal(await A.d.executeScript('return keyOf("bookmark")'), 'KeyB', 'default again');
+
+  /* 5g. accessibility (a11y.js): automatic check of every view, the settings, a menu and a window with axe-core; then real key presses */
+  step('accessibility: automatic check (axe-core)');
+  await A.d.executeScript(fs.readFileSync(path.join(root, 'node_modules', 'axe-core', 'axe.min.js'), 'utf8') + '\n;return true');
+  // only 'serious' and 'critical' findings count; contrast is checked separately below (higher contrast is a setting, off by default)
+  const axeRun = (ctx, rules) => A.d.executeAsyncScript(`const done = arguments[arguments.length - 1];
+    axe.run(${ctx}, ${JSON.stringify(rules)}).then((r) => done(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => v.id + ': ' + v.nodes.slice(0, 4).map((n) => n.target.join(' ') + (n.failureSummary ? ' [' + n.failureSummary.split('\\n').slice(1, 2).join('') + ']' : '')).join(' | ')))).catch((e) => done(['axe error ' + e]));`);
+  const noContrast = { rules: { 'color-contrast': { enabled: false } } };
+  const views = await A.d.executeScript('return [...document.querySelectorAll(".nav-i")].map((b) => b.dataset.nav)');
+  const axeIssues = [];
+  const goView = (r) => A.d.executeAsyncScript(`const done = arguments[0]; closeOverlay(); go(${JSON.stringify(r)}).then(() => setTimeout(done, 400));`);
+  for (const v of [...views.map((name) => ({ name })), { name: 'show', id: ep.show_id }]) {
+    await goView(v);
+    for (const x of await axeRun('document', noContrast)) axeIssues.push(v.name + ' > ' + x);
+  }
+  // the settings window with every tab, a context menu, the window of an episode
+  await A.d.executeAsyncScript('const done = arguments[0]; openSettings().then(() => setTimeout(done, 300));');
+  for (const tab of await A.d.executeScript('return [...document.querySelectorAll(".sheet.set [role=tab]")].map((b) => b.id)')) {
+    await A.d.executeScript(`document.getElementById('${tab}').click()`);
+    for (const x of await axeRun('document', noContrast)) axeIssues.push(tab + ' > ' + x);
+  }
+  await A.d.executeScript(`closeOverlay(); epMenu(state.ep || { id: ${ep.id}, show_id: ${ep.show_id} }, 100, 100)`);
+  for (const x of await axeRun('document', noContrast)) axeIssues.push('menu > ' + x);
+  await A.d.executeAsyncScript(`const done = arguments[0]; closeOverlay(); openEpisode(${ep.id}).then(() => setTimeout(done, 300));`);
+  for (const x of await axeRun('document', noContrast)) axeIssues.push('episode window > ' + x);
+  await A.d.executeScript('closeOverlay()');
+  // higher contrast: the main views reach the contrast of WCAG AA (light and dark are checked by the theme of the test machine)
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yContrast: true }).then(() => { applyA11y(); done(); });`);
+  for (const v of [{ name: 'shows' }, { name: 'show', id: ep.show_id }, { name: 'nowplaying' }]) {
+    await goView(v);
+    for (const x of await axeRun('document', { runOnly: ['color-contrast'] })) axeIssues.push('contrast ' + v.name + ' > ' + x);
+  }
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yContrast: false }).then(() => { applyA11y(); done(); });`);
+  assert.deepEqual(axeIssues, [], 'accessibility findings:\n' + axeIssues.join('\n'));
+
+  step('accessibility: keyboard');
+  const keys = (...k) => A.d.actions().sendKeys(...k).perform();
+  const active = () => A.d.executeScript('const a = document.activeElement; return { tag: a.tagName, role: a.getAttribute("role"), row: a.closest(".ep") ? +a.closest(".ep").dataset.ep : null, menu: !!a.closest("[role=menu]"), overlay: overlay.contains(a), text: (a.getAttribute("aria-label") || a.textContent || "").slice(0, 60) }');
+  await goView({ name: 'show', id: ep.show_id });
+  const rows = await A.d.executeScript('return [...document.querySelectorAll("#main .ep[data-ep]")].map((r) => +r.dataset.ep)');
+  assert.ok(rows.length >= 2, 'episode rows: ' + rows);
+  await A.d.executeScript(`document.querySelector('#main .ep[data-ep="${rows[0]}"] [role=button]').focus()`);
+  await keys(Key.ARROW_DOWN);
+  assert.equal((await active()).row, rows[1], 'arrow down: next row');
+  await keys(Key.ARROW_UP);
+  assert.equal((await active()).row, rows[0], 'arrow up: back');
+  // context menu with Shift+F10: the first entry has the focus, arrow down moves, Esc closes and gives the focus back to the row
+  await A.d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
+  await sleep(150);
+  let ac = await active();
+  assert.ok(ac.menu && ac.role === 'menuitem', 'menu open with the focus: ' + JSON.stringify(ac));
+  await keys(Key.ARROW_DOWN);
+  assert.ok((await active()).menu, 'still in the menu');
+  await keys(Key.ESCAPE);
+  await sleep(150);
+  ac = await active();
+  assert.ok(!ac.menu && ac.row === rows[0], 'focus back on the row: ' + JSON.stringify(ac));
+  // Enter on the cover plays the episode
+  await keys(Key.ENTER);
+  let playing = null;
+  for (let k = 0; k < 20 && playing !== rows[0]; k++) { await sleep(150); playing = await A.d.executeScript('return state.ep && state.ep.id'); }
+  assert.equal(playing, rows[0], 'Enter plays');
+  await A.d.executeScript('media.pause()');
+  // windows: Tab stays inside, Esc closes
+  await A.d.executeAsyncScript('const done = arguments[0]; openSettings().then(() => setTimeout(done, 300));');
+  for (let k = 0; k < 40; k++) await keys(Key.TAB);
+  assert.ok((await active()).overlay, 'Tab stays inside the settings');
+  assert.equal(await A.d.executeScript('return document.getElementById("app").inert'), true, 'the rest of the window is inert');
+  await keys(Key.ESCAPE);
+  await sleep(150);
+  assert.equal(await A.d.executeScript('return overlay.childElementCount + "," + document.getElementById("app").inert'), '0,false');
+  // the live region announces messages; F6 goes to the next area
+  await A.d.executeScript('toast("Hello screen reader")');
+  await sleep(200);
+  assert.equal(await A.d.executeScript('return document.querySelector(".sr-only[role=status]").textContent'), 'Hello screen reader');
+  await A.d.executeScript('document.querySelector(".nav-i").focus()');
+  await keys(Key.F6);
+  assert.ok(await A.d.executeScript('return document.getElementById("main").contains(document.activeElement)'), 'F6: content');
+  await keys(Key.F6);
+  assert.ok(await A.d.executeScript('return document.getElementById("player").contains(document.activeElement)'), 'F6: player');
+  // the settings of the tab 'Accessibility' are off by default and switch the classes
+  const a11yDefaults = await call(A.d, 'settings.get');
+  assert.deepEqual([a11yDefaults.fontScale, a11yDefaults.a11yFocus, a11yDefaults.a11yContrast, a11yDefaults.a11yIcons, a11yDefaults.a11yMotion, a11yDefaults.toastLong], [100, false, false, false, false, false]);
+  assert.equal(await A.d.executeScript('return document.documentElement.className.includes("a11y-")'), false, 'nothing switched on');
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yIcons: true, a11yMotion: true, a11yFocus: true, fontScale: 125 }).then(() => { applyA11y(); done(); });`);
+  assert.equal(await A.d.executeScript('const c = document.documentElement.classList; return [c.contains("a11y-icons"), c.contains("a11y-motion"), c.contains("a11y-focus"), scrollMode()].join()'), 'true,true,true,auto');
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yIcons: false, a11yMotion: false, a11yFocus: false, fontScale: 100 }).then(() => { applyA11y(); done(); });`);
+  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 15, 'with the keys of the areas');
 
   step('sound: loudness and voices through Web Audio');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ audioLevel: true, voiceBoost: true }).then(() => { soundApply(); done(); });`);

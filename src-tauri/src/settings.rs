@@ -78,6 +78,8 @@ pub const SYNCED: [&str; 30] = [
 ///     both off by default)
 ///   sleepFade = the sleep timer fades the volume out during its last minute and offers to extend it; sleepShake = shaking the phone
 ///     extends the sleep timer (Android only); both off by default
+/// - fontScale, a11yFocus, a11yContrast, a11yIcons, a11yMotion, toastLong: accessibility (ui/a11y.js) - font size in percent (100),
+///   clear focus ring, higher contrast, states also as symbols, reduced motion, longer messages; all off by default, per device
 /// - keys: own keyboard shortcuts of the player (action -> key combination, only the changed ones); per device
 /// - updateAuto: download updates in the background and install them when the program quits (see update.rs); on by default, per device
 /// - autoBackup: a backup once a week into the folder 'Backups' (see backup.rs); off by default, kept per device (not synchronised)
@@ -91,7 +93,8 @@ pub fn defaults() -> Map<String, Value> {
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
         "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false,
-        "autoBackup": false, "keys": {}
+        "autoBackup": false, "keys": {},
+        "fontScale": 100, "a11yFocus": false, "a11yContrast": false, "a11yIcons": false, "a11yMotion": false, "toastLong": false
     });
     v.as_object().unwrap().clone()
 }
@@ -201,6 +204,10 @@ impl Settings {
         if let Some(v) = str_of("theme").filter(|v| ["auto", "light", "dark"].contains(v)) {
             set("theme", json!(v));
         }
+        // Font size in percent (zoom of the window, see platform::apply_theme)
+        if let Some(v) = int_of("fontScale").filter(|v| (80..=200).contains(v)) {
+            set("fontScale", json!(v));
+        }
         if let Some(v) = int_of("dlParallel").filter(|v| (1..=5).contains(v)) {
             set("dlParallel", json!(v));
         }
@@ -208,7 +215,7 @@ impl Settings {
             set("downloadDir", json!(v));
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
-            "syncSettings", "updateCheck", "updateAuto", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "trIndex", "audioLevel", "voiceBoost",
+            "syncSettings", "updateCheck", "updateAuto", "a11yFocus", "a11yContrast", "a11yIcons", "a11yMotion", "toastLong", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "trIndex", "audioLevel", "voiceBoost",
             "sleepFade", "sleepShake", "autoBackup"]
         {
             if let Some(v) = bool_of(k) {
@@ -306,6 +313,19 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Accessibility: everything off by default, the font size only within 80-200 %
+    #[test]
+    fn accessibility() {
+        let mut s = Settings { v: defaults(), file: PathBuf::from("/nonexistent/settings.json") };
+        assert_eq!(s.i("fontScale"), 100);
+        assert!(["a11yFocus", "a11yContrast", "a11yIcons", "a11yMotion", "toastLong"].iter().all(|k| !s.b(k)));
+        s.apply(&json!({ "fontScale": 125, "a11yContrast": true }), None);
+        assert_eq!(s.i("fontScale"), 125);
+        assert!(s.b("a11yContrast"));
+        s.apply(&json!({ "fontScale": 500 }), None);
+        assert_eq!(s.i("fontScale"), 125, "out of range ignored");
+    }
 
     /// Own keyboard shortcuts: only plain combinations are taken over
     #[test]

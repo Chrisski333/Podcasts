@@ -67,7 +67,9 @@ CREATE TABLE IF NOT EXISTS shows(
   -- Time stamps of the synchronisation across devices (see SYNC_FIELDS below)
   sub_ts INTEGER NOT NULL DEFAULT 0,
   auto_ts INTEGER NOT NULL DEFAULT 0,
-  notify_ts INTEGER NOT NULL DEFAULT 0
+  notify_ts INTEGER NOT NULL DEFAULT 0,
+  -- Links to support the show from the feed (<podcast:funding>) as a JSON array [{ url, text }]
+  funding TEXT NOT NULL DEFAULT '[]'
 );
 -- Fast access to the subscribed shows
 CREATE INDEX IF NOT EXISTS idx_shows_sub ON shows(subscribed);
@@ -227,6 +229,26 @@ CREATE INDEX IF NOT EXISTS idx_people_key ON people(name_key);
 CREATE INDEX IF NOT EXISTS idx_people_show ON people(show_id);
 CREATE INDEX IF NOT EXISTS idx_people_ep ON people(episode_id) WHERE episode_id IS NOT NULL;
 
+-- Live broadcasts of the shows from their feeds (<podcast:liveItem>, see feedparse.rs): replaced with every change of the feed.
+-- status 'pending' (announced), 'live' or 'ended'; start_at/end_at in ms (0 = not given); url = the stream ('' = none yet),
+-- link = page to follow it elsewhere. Not episodes: they are neither downloaded nor counted, and keep no playback position.
+CREATE TABLE IF NOT EXISTS live_items(
+  id INTEGER PRIMARY KEY,
+  show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+  guid TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  start_at INTEGER NOT NULL DEFAULT 0,
+  end_at INTEGER NOT NULL DEFAULT 0,
+  url TEXT NOT NULL DEFAULT '',
+  mime TEXT NOT NULL DEFAULT '',
+  is_video INTEGER NOT NULL DEFAULT 0,
+  link TEXT,
+  image_url TEXT,
+  snippet TEXT NOT NULL DEFAULT '',
+  UNIQUE(show_id, guid)
+);
+
 -- Loaded chapter and transcript files, already read (see extras.rs): address -> JSON of the result, time of loading
 CREATE TABLE IF NOT EXISTS ext_cache(
   url TEXT PRIMARY KEY,
@@ -362,6 +384,10 @@ fn migrate(c: &Connection) -> Result<()> {
     }
     if !has("episodes", "ep_type")? {
         c.execute_batch("ALTER TABLE episodes ADD COLUMN ep_type TEXT NOT NULL DEFAULT ''")?;
+    }
+    // 3.3.1: support links (the table live_items is created by the schema; the feeds are read anew once, see PARSER_VERSION)
+    if !has("shows", "funding")? {
+        c.execute_batch("ALTER TABLE shows ADD COLUMN funding TEXT NOT NULL DEFAULT '[]'")?;
     }
     Ok(())
 }

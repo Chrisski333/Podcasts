@@ -164,6 +164,58 @@ jobs:
               [ -f "$f.sig" ] || npx tauri signer sign "$f"
             done
           fi
+      # Test of the Windows setup (src-tauri/windows/installer.nsi) and of the .msi (main.wxs) without their pages (/S, /qn): installed for all users when nothing else is
+      # asked for (Program Files, uninstall entry in HKLM with the mode 'AllUsers'), with /CurrentUser only for this user (in the user's
+      # folder, HKCU); no desktop shortcut either way; the uninstaller removes both again. (The runner has administrator rights, so the
+      # restart with them - the case of a standard user - is not tested here.)
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem src-tauri/target -Recurse -Filter '*-setup.exe' | Where-Object { $_.FullName -match '\\release\\bundle\\nsis\\' } | Select-Object -First 1).FullName
+          if (-not $setup) { throw 'no setup found' }
+          $name = 'AUTEVICO Mediaverse Podcasts'
+          $key = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$name"
+          function Check($ok, $msg) { if (-not $ok) { throw "Setup test failed: $msg" } else { Write-Host "ok: $msg" } }
+          function NoDesktopShortcut() {
+            Check (-not (Test-Path "$env:PUBLIC\Desktop\$name.lnk")) 'no desktop shortcut for all users'
+            Check (-not (Test-Path ([Environment]::GetFolderPath('Desktop') + "\$name.lnk"))) 'no desktop shortcut for the user'
+          }
+          # (the uninstaller runs in place with _?=, otherwise it copies itself and Start-Process would not wait for it)
+          function Uninstall($root) {
+            $dir = (Get-ItemProperty "${root}:\$key").InstallLocation.Trim('"')
+            Start-Process "$dir\uninstall.exe" -ArgumentList "/S _?=$dir" -Wait
+            Check (-not (Test-Path "${root}:\$key")) "uninstall entry in $root removed"
+            Check (-not (Test-Path "$dir\mediaverse-podcasts.exe")) 'program removed'
+            Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          }
+
+          Start-Process $setup -ArgumentList '/S' -Wait
+          Check (Test-Path "HKLM:\$key") 'installed for all users by default (HKLM)'
+          Check ((Get-ItemProperty "HKLM:\$key").AllUsers -eq '1') 'mode AllUsers saved'
+          $dir = (Get-ItemProperty "HKLM:\$key").InstallLocation.Trim('"')
+          Check ($dir.StartsWith($env:ProgramFiles)) "in Program Files ($dir)"
+          Check (Test-Path "$dir\mediaverse-podcasts.exe") 'program file there'
+          Check (-not (Test-Path "HKCU:\$key")) 'nothing for the user only'
+          NoDesktopShortcut
+          Uninstall 'HKLM'
+
+          Start-Process $setup -ArgumentList '/S /CurrentUser' -Wait
+          Check (Test-Path "HKCU:\$key") 'installed for the user with /CurrentUser (HKCU)'
+          Check (-not (Test-Path "HKLM:\$key")) 'nothing for all users'
+          $dir = (Get-ItemProperty "HKCU:\$key").InstallLocation.Trim('"')
+          Check ($dir.StartsWith($env:LOCALAPPDATA)) "in the user's folder ($dir)"
+          Check (Test-Path "$dir\mediaverse-podcasts.exe") 'program file there'
+          NoDesktopShortcut
+          Uninstall 'HKCU'
+
+          # The .msi (src-tauri/windows/main.wxs): for all users, no desktop shortcut unless INSTALLDESKTOPSHORTCUT=1
+          $msi = (Get-ChildItem src-tauri/target -Recurse -Filter '*.msi' | Where-Object { $_.FullName -match '\\release\\bundle\\msi\\' } | Select-Object -First 1).FullName
+          Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
+          Check (Test-Path "$env:ProgramFiles\$name\mediaverse-podcasts.exe") 'msi installed for all users'
+          NoDesktopShortcut
+          Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /norestart" -Wait
+          Check (-not (Test-Path "$env:ProgramFiles\$name\mediaverse-podcasts.exe")) 'msi removed'
       # Upload the packages into the release under short names without spaces (--clobber replaces files of the same name when a version
       # is built again)
       - shell: bash

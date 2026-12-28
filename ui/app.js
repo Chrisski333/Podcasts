@@ -99,6 +99,7 @@ const ICONS = {
   airplay: `<path ${S} d="M7 17H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h14A1.5 1.5 0 0 1 20.5 5v10.5A1.5 1.5 0 0 1 19 17h-2"/><path fill="currentColor" d="M12 13.5l5 6.5H7z"/>`,
   output: `<rect ${S} x="5.5" y="2.5" width="13" height="19" rx="2.5"/><circle ${S} cx="12" cy="14.5" r="3.6"/><circle fill="currentColor" cx="12" cy="7.2" r="1.5"/>`,
   person: `<circle ${S} cx="12" cy="8" r="4"/><path ${S} d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/>`,
+  heart: `<path ${S} d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>`,
   link: `<path ${S} d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>`,
   volume: `<path ${S} d="M4 9.5v5h4l5 4v-13l-5 4zM16.5 9a4 4 0 0 1 0 6"/>`,
   refresh: `<path ${S} d="M20 11a8 8 0 1 0-2 5.5M20 4v7h-7"/>`,
@@ -1209,6 +1210,10 @@ const VIEWS = {
       state.viewRefresh = (any) => (any('shows', 'feeds', 'sync') && state.shows.length ? go(route, { replace: true }) : null);
       return;
     }
+    // running live broadcasts of the subscribed shows (not while searching)
+    const live = q ? [] : await api.live.now().catch(() => []);
+    if (live.length) page.append(h('h2', { class: 'sec' }, h('span', { class: 'live-dot', 'aria-hidden': 'true' }), t('live.nowTitle')),
+      h('div', { class: 'live-list' }, live.map((l) => liveRow(l, { id: l.show_id, title: l.show_title, image_url: l.show_image }, true))));
     const sections = await api.home.sections({ q, fields });
     if (!sections.length) { page.append(q ? noHits(q) : h('div', { class: 'empty' }, t('v.uptodate')), extHost); fillExt(); return; }
     sections.forEach((sec, i) => { page.append(homeRow(sec)); if (i === Math.min(1, sections.length - 1)) page.append(extHost); });
@@ -1378,7 +1383,8 @@ const VIEWS = {
     const page = h('div', { class: 'page' }, pageHead(t('nav.nowplaying'), searchSub(q)));
     main.append(page);
     const e = state.ep ? await api.eps.get(state.ep.id) : null;
-    if (!e) page.append(h('div', { class: 'empty np-none' }, ic('nowplaying', 40), h('h3', null, t('np.nothing')), t('np.nothingSub')));
+    if (state.ep && state.ep.live) page.append(liveNowPlaying(state.ep));
+    else if (!e) page.append(h('div', { class: 'empty np-none' }, ic('nowplaying', 40), h('h3', null, t('np.nothing')), t('np.nothingSub')));
     else {
       const x = await loadExtras(e.id);
       const playBtn = h('button', { class: 'btn', onclick: () => togglePlay() });
@@ -1518,6 +1524,14 @@ const VIEWS = {
     const draw = () => { disposeView(); listHost.replaceChildren(episodeList({ kind: 'show', showId: s.id, q, fields, ...(season !== null ? { season } : {}) }, { showName: false, empty: q ? noHits(q) : undefined })); };
     const seasonHost = h('div');
     const trailerHost = h('div');
+    // live broadcasts of the show (running, announced, recently ended) above the trailer
+    // (drawn again after updates of the feeds - a broadcast may have started or ended)
+    const liveHost = h('div');
+    const drawLive = () => api.live.show(s.id).then((list) => {
+      if (liveHost.isConnected) liveHost.replaceChildren(...(list.length ? [h('h2', { class: 'sec' }, t('live.title')), h('div', { class: 'live-list' }, list.map((l) => liveRow(l, s)))] : []));
+    });
+    drawLive();
+    state.viewRefresh = (any) => (any('feeds', 'sync') ? drawLive() : null);
     api.shows.seasons(s.id).then(({ seasons, trailer }) => {
       if (!seasonHost.isConnected) return;
       if (seasons.length >= 2) {
@@ -1551,7 +1565,7 @@ const VIEWS = {
             h('button', { class: 'btn sec', onclick: async () => { toast(t('show.refreshing')); try { await api.shows.refresh(s.id); toast(t('show.refreshed')); } catch (e) { toast(t('show.error', { e: errText(e) })); } } }, ic('refresh', 16), t('show.refresh')),
             subscribed ? auto : null,
             subscribed ? h('button', { class: 'btn sec', onclick: async () => { await api.shows.markAllPlayed(s.id); } }, t('show.markAll')) : null))),
-      peopleHost, trailerHost,
+      peopleHost, fundingRow(s), liveHost, trailerHost,
       h('div', { class: 'page-h', style: 'margin-top:8px' }, h('h2', { class: 'sec', style: 'margin:0' }, t('show.eps', { n: s.ep_count })), q ? h('span', { class: 'sub' }, searchSub(q)) : null),
       seasonHost, listHost);
     main.append(page);
@@ -1781,6 +1795,12 @@ async function playEpisode(id, { autostart = true, at = null } = {}) {
   if (state.ep && state.ep.id === id) { if (autostart) togglePlay(); return; }
   const e = await api.eps.get(id);
   if (!e) return;
+  startEpisode(e, { autostart, at });
+}
+// Loads an episode object into the player and starts it (autostart) - an episode of the database, or a live broadcast (e.live, see
+// playLive: it has no position, statistics, chapters or bookmarks and is not remembered as the last episode)
+function startEpisode(e, { autostart = true, at = null } = {}) {
+  const id = e.id;
   saveProgress(true); listenTick = 0; flushListen();
   autoDeleteIfPlayed(); // the previous episode may have become played
   state.ep = e;
@@ -1790,8 +1810,10 @@ async function playEpisode(id, { autostart = true, at = null } = {}) {
   media.playbackRate = state.speed;
   const start = at != null ? at : e.played ? 0 : Math.max(0, e.position - (e.position > 10 ? 2 : 0));
   media.addEventListener('loadedmetadata', () => { if (start > 0 && Number.isFinite(media.duration) && start < media.duration - 5) media.currentTime = start; }, { once: true });
-  try { localStorage.setItem('lastEp', String(id)); } catch {}
-  if (state.queueIds.has(id)) { queueRemove(id, true); }
+  if (!e.live) {
+    try { localStorage.setItem('lastEp', String(id)); } catch {}
+    if (state.queueIds.has(id)) { queueRemove(id, true); }
+  }
   updateNowPlaying();
   reportPlaying();
   // a started video is shown large; one restored at program start (paused) only in the small window, so that it does not cover the view
@@ -1808,7 +1830,9 @@ const refreshRows = () => state.lists.forEach((l) => l.redrawWhere(() => true));
 // Source of an episode: the downloaded file (from the local media server of the core, see media.rs), otherwise the address from the
 // feed (streaming). Through the media server it is streamed when the podcast has a login (private feed - the server adds it, see auth.rs)
 // or while the sound processing is in use (it needs media that allow it, see the section 'Sound').
-const mediaSrc = (e) => (e.dl_state === 'done' ? api.mediaUrl(e.id) : privateShows.has(e.show_id) || sound.src ? api.streamUrl(e.id) : e.audio_url);
+// A live broadcast (e.live) is streamed in the same way, by the id of the broadcast (api.liveUrl).
+const mediaSrc = (e) => (e.live ? (privateShows.has(e.show_id) || sound.src ? api.liveUrl(e.liveId) : e.audio_url)
+  : e.dl_state === 'done' ? api.mediaUrl(e.id) : privateShows.has(e.show_id) || sound.src ? api.streamUrl(e.id) : e.audio_url);
 // Shows with a login (see auth.rs), loaded at the start and after changes of the shows
 let privateShows = new Set();
 const loadPrivateShows = async () => { try { privateShows = new Set(await api.auth.shows()); } catch {} };
@@ -1867,7 +1891,7 @@ media.addEventListener('playing', () => { pausedAt = 0; });
 // When the internet connection returns and playback had been interrupted, it resumes automatically
 window.addEventListener('online', () => { if (state.needsReload && state.wasPlaying) { state.wasPlaying = false; reloadSource(true); toast(t('play.restored')); } });
 // Title display of the player: a click on the episode title opens its details, a click on the podcast name opens the show page
-$('#np-title').onclick = () => { if (state.ep) openEpisode(state.ep.id); };
+$('#np-title').onclick = () => { if (state.ep) { if (state.ep.live) { closeOverlay(); go({ name: 'show', id: state.ep.show_id }); } else openEpisode(state.ep.id); } };
 $('#np-sub').onclick = () => { if (state.ep) { closeOverlay(); go({ name: 'show', id: state.ep.show_id }); } };
 // Updates title display, cover, system controls (media keys/lock screen) and the window title ('Podcast - Episode')
 function updateNowPlaying() {
@@ -1893,14 +1917,14 @@ function updateNowPlaying() {
 let listenAcc = 0, listenTick = 0;
 // Reports the collected listening time of the current episode and resets the counter
 function flushListen() {
-  if (listenAcc >= 1 && state.ep && SET.stats !== false) api.stats.add(state.ep.id, listenAcc);
+  if (listenAcc >= 1 && state.ep && !state.ep.live && SET.stats !== false) api.stats.add(state.ep.id, listenAcc);
   listenAcc = 0;
 }
 // The playback position is saved at most every 5 seconds (unless forced, e.g. on pause)
 let lastSave = 0;
 // Saves position/duration of the episode; shortly before the end (last 8 s for episodes longer than 1 minute) it counts as completely heard
 function saveProgress(force, played) {
-  const e = state.ep; if (!e || !Number.isFinite(media.duration)) return;
+  const e = state.ep; if (!e || e.live || !Number.isFinite(media.duration)) return;
   const now = Date.now();
   if (!force && now - lastSave < 5000) return;
   lastSave = now;
@@ -1924,10 +1948,11 @@ function autoDeleteIfPlayed() {
 let scrubbing = false;
 // Updates the time displays (elapsed / remaining) and the progress slider
 function paintTime() {
-  const d = media.duration, t = media.currentTime;
-  el.cur.textContent = fmtClock(t);
-  el.rem.textContent = Number.isFinite(d) ? '-' + fmtClock(d - t) : (state.ep && state.ep.duration ? '-' + fmtClock(state.ep.duration - t) : '0:00');
-  if (!scrubbing && Number.isFinite(d) && d > 0) { el.scrub.value = (t / d) * 1000; rangeFill(el.scrub); }
+  const d = media.duration, at = media.currentTime;
+  el.cur.textContent = fmtClock(at);
+  // (a live broadcast has no end: 'LIVE' instead of the remaining time)
+  el.rem.textContent = state.ep && state.ep.live ? t('live.badge') : Number.isFinite(d) ? '-' + fmtClock(d - at) : (state.ep && state.ep.duration ? '-' + fmtClock(state.ep.duration - at) : '0:00');
+  if (!scrubbing && Number.isFinite(d) && d > 0) { el.scrub.value = (at / d) * 1000; rangeFill(el.scrub); }
 }
 // Events of the media element: timeupdate (running playback: count listening time, remember position, update display),
 // play/pause (icon, saving, report listening time), error (connection lost -> remember and show a notice), ended (episode finished)
@@ -1949,6 +1974,8 @@ media.addEventListener('playing', () => { state.wasPlaying = false; });
 // Episode finished: mark as played and - if present - start the next episode from the queue (unless the sleep timer 'at end of episode' is set)
 media.addEventListener('ended', async () => {
   state.wantPlay = false;
+  // (a live stream that ends: the broadcast is over - nothing to mark, the queue is not continued)
+  if (state.ep && state.ep.live) { setIcon(el.play, 'play', 28); toast(t('live.over')); return; }
   listenTick = 0; flushListen();
   saveProgress(true, true);
   patchEpisode(state.ep.id, { played: 1, position: 0 });
@@ -2145,7 +2172,7 @@ const KEY_ACTIONS = [
   ['fwd', 'ArrowRight', () => seekBy(SET.skipFwd)],
   ['next', '', () => skipToNext()],
   ['bookmark', 'KeyB', () => { if (state.ep) addBookmark(false); }],
-  ['share', '', () => { if (state.ep) shareEpisode(state.ep.id, media.currentTime); }],
+  ['share', '', () => { if (state.ep && !state.ep.live) shareEpisode(state.ep.id, media.currentTime); }],
   ['speedUp', '', () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(state.speed) + 1)] || 1)],
   ['speedDown', '', () => setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(state.speed) - 1)] || 1)],
   ['volUp', '', () => stepVolume(0.1)],
@@ -2285,6 +2312,68 @@ function restoreScroll(top) {
   const step = () => { main.scrollTop = top; if (Math.abs(main.scrollTop - top) > 2 && ++n < 90) requestAnimationFrame(step); };
   step();
 }
+/* ================= Live broadcasts and support links ================= */
+// Live broadcasts (Podcasting 2.0 <podcast:liveItem>, see live_items in db.rs): a show can announce a broadcast ('pending', with its
+// start), run it ('live') and end it ('ended'). They are listed on the show page (section 'Live') and - while running - at the top of the
+// start page; a notification tells when a subscribed show goes live (see notify_live in updater.rs). A running broadcast with a stream
+// is played in the player like an episode, but without position, statistics, chapters or bookmarks (startEpisode with e.live); the
+// remaining time shows 'LIVE'. A page to follow it elsewhere (<podcast:contentLink>) opens in the browser.
+const liveStateText = (l) => {
+  const st = l.state || l.status;
+  if (st === 'live') return l.start_at ? t('live.since', { t: fmtDateTime(l.start_at) }) : t('live.badge');
+  if (st === 'pending') return l.start_at ? t('live.at', { t: fmtDateTime(l.start_at) }) : t('live.soon');
+  return l.start_at ? t('live.endedAt', { t: fmtDateTime(l.start_at) }) : t('live.ended');
+};
+// One broadcast: cover, state (a red dot while running), title, text; buttons 'Listen live' (running, with a stream) and 'Open page'.
+// withShow = also the name of the show (start page).
+function liveRow(l, show, withShow) {
+  const st = l.state || l.status;
+  const playing = () => state.ep && state.ep.live && state.ep.liveId === l.id && !media.paused;
+  const playBtn = st === 'live' && l.url ? h('button', { class: 'btn sm', onclick: () => playLive(l, show) }) : null;
+  const paint = () => { if (playBtn) playBtn.replaceChildren(ic(playing() ? 'pause' : 'play', 14), t(playing() ? 'ep.pause' : 'live.listen')); };
+  paint();
+  if (playBtn) { const on = () => { if (!playBtn.isConnected) { media.removeEventListener('play', on); media.removeEventListener('pause', on); return; } paint(); }; media.addEventListener('play', on); media.addEventListener('pause', on); }
+  return h('div', { class: 'live-row ' + st },
+    cover(l.image_url || show.image_url),
+    h('div', { class: 'm' },
+      h('div', { class: 'live-st' }, st === 'live' ? h('span', { class: 'live-dot', 'aria-hidden': 'true' }) : null, liveStateText(l)),
+      h('div', { class: 't' }, l.title),
+      withShow ? h('div', { class: 'a lnk', onclick: () => go({ name: 'show', id: show.id }) }, show.title) : null,
+      l.snippet ? h('div', { class: 'd' }, l.snippet) : null,
+      h('div', { class: 'btns' }, playBtn,
+        l.link ? h('button', { class: 'btn sec sm', onclick: () => api.openExternal(l.link) }, ic('link', 14), t('live.open')) : null)));
+}
+// Plays a running broadcast (or pauses it, if it is the one playing)
+function playLive(l, show) {
+  if (state.ep && state.ep.live && state.ep.liveId === l.id) { togglePlay(); return; }
+  startEpisode({ id: -l.id, live: true, liveId: l.id, title: l.title, show_id: show.id, show_title: show.title, image_url: l.image_url || null,
+    show_image: show.image_url || null, audio_url: l.url, mime: l.mime, is_video: !!l.is_video, description: l.snippet || '', duration: 0, position: 0, played: 0 });
+}
+// 'Now playing' of a broadcast: cover, state, title, show, play button and the page link
+function liveNowPlaying(e) {
+  const playBtn = h('button', { class: 'btn', onclick: () => togglePlay() });
+  const paint = () => playBtn.replaceChildren(ic(media.paused ? 'play' : 'pause', 16), t(media.paused ? 'live.listen' : 'ep.pause'));
+  const on = () => { if (!playBtn.isConnected) { media.removeEventListener('play', on); media.removeEventListener('pause', on); return; } paint(); };
+  paint(); media.addEventListener('play', on); media.addEventListener('pause', on);
+  return h('div', { class: 'show-head np-head' }, cover(e.image_url || e.show_image),
+    h('div', { style: 'flex:1;min-width:0' },
+      h('div', { class: 'np-meta live-st' }, h('span', { class: 'live-dot', 'aria-hidden': 'true' }), t('live.badge')),
+      h('h1', { class: 'np-h1' }, e.title),
+      h('div', { class: 'au' }, h('span', { class: 'lnk', onclick: () => go({ name: 'show', id: e.show_id }) }, e.show_title)),
+      h('div', { class: 'btns' }, playBtn),
+      e.description ? h('div', { class: 'desc np-desc' }, e.description) : null));
+}
+// Support links of a show (Podcasting 2.0 <podcast:funding>, shows.funding): buttons 'Support' with the text of the podcaster (or the
+// name of the site) below the people; they open in the browser. null if the show has none.
+function fundingRow(s) {
+  let list = [];
+  try { list = JSON.parse(s.funding || '[]'); } catch { /* broken value: no links */ }
+  if (!Array.isArray(list) || !list.length) return null;
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+  return h('div', { class: 'funding' }, h('span', { class: 'funding-l' }, ic('heart', 15), t('fund.title')),
+    list.map((f) => h('button', { class: 'btn sec sm', title: f.url, onclick: () => api.openExternal(f.url) }, (f.text || '').trim() || host(f.url))));
+}
+
 /* ================= Chapters, transcript, people ================= */
 // Chapters and transcripts come from the feed (Podcasting 2.0 / Podlove) or the ID3 tag of MP3 files and are loaded by the core
 // when needed (see extras.rs). The player shows the current chapter after the podcast name and marks the chapters on the progress slider;
@@ -2309,9 +2398,9 @@ const chapterAt = (list, t) => { let i = -1; for (let k = 0; k < list.length; k+
 async function refreshExtras() {
   const e = state.ep;
   state.chapters = []; state.epMarks = []; chapIdx = -1; paintChapters();
-  if (e) { markBtn.removeAttribute('disabled'); refreshEpMarks(); }
+  if (e && !e.live) { markBtn.removeAttribute('disabled'); refreshEpMarks(); } else markBtn.setAttribute('disabled', '');
   el.chap.disabled = el.trans.disabled = true;
-  if (!e) return;
+  if (!e || e.live) return;
   const x = await loadExtras(e.id);
   if (state.ep !== e || !x) return;
   el.trans.disabled = !x.transcript;
@@ -2358,7 +2447,7 @@ setIcon(markBtn, 'flag', 20);
 markBtn.setAttribute('disabled', '');
 // Sets a bookmark at the current position of the playing episode; ask = ask for a note first
 async function addBookmark(ask) {
-  const e = state.ep; if (!e) return;
+  const e = state.ep; if (!e || e.live) return; // (no bookmarks in live broadcasts)
   const at = Math.max(0, media.currentTime || 0);
   let note = '';
   if (ask) { note = await askNote(t('bm.addAt', { t: fmtStamp(at) }), ''); if (note === null) return; }
@@ -2706,6 +2795,11 @@ api.on('notify:new', (list) => {
       if (eps.length === 1) openEpisode(eps[0].id);
     });
   } else notify(t('notify.newEps', { n: total }), showList(list.map((x) => x.show.title)), () => go({ name: 'latest' }));
+});
+// A subscribed show went live (see notify_live in updater.rs): the click opens the show page
+api.on('notify:live', ({ show, item }) => {
+  if (SET.notifyNew === false) return;
+  notify(t('live.notify', { s: show.title }), item.title, () => go({ name: 'show', id: show.id }));
 });
 let dlDoneIds = [], dlDoneTimer = null;
 async function notifyDownloads() {
@@ -3327,7 +3421,7 @@ if (api.platform !== 'darwin') document.addEventListener('keydown', (e) => {
 // synchronisation and the clean-up). The controls of the system (media keys, Control Center on macOS, media overlay on Windows, MPRIS on
 // Linux) come from the Media Session of the WebView (see navigator.mediaSession in the player section).
 function reportPlaying() {
-  api.setPlaying({ playing: !!state.ep && !media.paused, hasEpisode: !!state.ep, id: state.ep ? state.ep.id : 0 });
+  api.setPlaying({ playing: !!state.ep && !media.paused, hasEpisode: !!state.ep, id: state.ep && !state.ep.live ? state.ep.id : 0 });
 }
 
 // Settings: SET mirrors the settings from the core (settings.json); saveSetting() stores changes there
@@ -4105,7 +4199,7 @@ api.on('settings:changed', (s) => {
 // Values of another device were taken over: the loaded, paused episode jumps to the new position (the lists are reloaded by 'data:changed')
 api.on('sync:applied', async ({ eps }) => {
   const e = state.ep;
-  if (!e || !eps.includes(e.id) || !media.paused) return;
+  if (!e || e.live || !eps.includes(e.id) || !media.paused) return;
   const n = await api.eps.get(e.id); if (!n) return;
   e.position = n.position; e.played = n.played;
   if (Number.isFinite(media.duration)) media.currentTime = n.played ? 0 : Math.min(n.position, media.duration);

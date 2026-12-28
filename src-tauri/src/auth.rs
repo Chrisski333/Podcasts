@@ -93,6 +93,16 @@ pub async fn for_episode(core: &Arc<Core>, ep: i64) -> Option<(Cred, String)> {
     Some(((s(&r, "user").to_string(), crate::secrets::open(s(&r, "secret"))), s(&r, "feed_url").to_string()))
 }
 
+/// Login and feed address of the podcast of a live broadcast (live_items), if it has a login
+pub async fn for_live(core: &Arc<Core>, live: i64) -> Option<(Cred, String)> {
+    let r = core
+        .db
+        .read(move |c| crate::db::row(c, "SELECT a.user, a.secret, s.feed_url FROM live_items l JOIN shows s ON s.id = l.show_id JOIN feed_auth a ON a.show_id = s.id WHERE l.id=?", [live]))
+        .await
+        .ok()??;
+    Some(((s(&r, "user").to_string(), crate::secrets::open(s(&r, "secret"))), s(&r, "feed_url").to_string()))
+}
+
 /// Does the podcast of this episode have a login?
 pub async fn is_private(core: &Arc<Core>, ep: i64) -> bool {
     core.db

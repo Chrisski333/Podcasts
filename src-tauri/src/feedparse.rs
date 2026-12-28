@@ -548,6 +548,36 @@ pub struct Transcript {
     pub rel: String,
 }
 
+/// A link to support a show (Podcasting 2.0 <podcast:funding url="...">Support us</podcast:funding>; a show may give several)
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
+pub struct Funding {
+    pub url: String,
+    /// Text of the link as the podcaster wrote it ('' = none, the UI then shows the host name)
+    pub text: String,
+}
+
+/// A live broadcast of a show (Podcasting 2.0 <podcast:liveItem status start end> in the channel): announced ('pending'), running
+/// ('live') or over ('ended'). Its <enclosure> is the stream, <podcast:contentLink href> (or <link>) a page to follow it elsewhere.
+/// Live items are not episodes: they are kept apart (table live_items, see db.rs) and replaced with every change of the feed.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct LiveItem {
+    pub guid: String,
+    pub title: String,
+    /// 'pending', 'live' or 'ended'
+    pub status: String,
+    /// Planned or actual start and end in ms since 1970 (0 = not given)
+    pub start: i64,
+    pub end: i64,
+    /// Address of the stream ('' = none, e.g. only announced) and its MIME type
+    pub url: String,
+    pub mime: String,
+    pub is_video: bool,
+    /// Page to follow the broadcast elsewhere (website, video platform)
+    pub link: Option<String>,
+    pub image: Option<String>,
+    pub snippet: String,
+}
+
 /// Data of a show from its feed
 #[derive(Debug, Clone, Default)]
 pub struct Show {
@@ -564,6 +594,10 @@ pub struct Show {
     pub new_feed_url: Option<String>,
     pub persons: Vec<Person>,
     pub is_video: bool,
+    /// Links to support the show (<podcast:funding>)
+    pub funding: Vec<Funding>,
+    /// Live broadcasts (<podcast:liveItem>)
+    pub live: Vec<LiveItem>,
 }
 
 /// An episode from the feed (only entries with an audio/video file)
@@ -656,6 +690,55 @@ fn persons(node: &El) -> Vec<Person> {
         .collect()
 }
 
+/// The support links of a channel (<podcast:funding>, at most 10, only web addresses)
+fn funding(ch: &El) -> Vec<Funding> {
+    let mut v: Vec<Funding> = Vec::new();
+    for f in ch.children("podcast:funding") {
+        if let Some(url) = web_url(f.attr("url"))
+            && !v.iter().any(|x| x.url == url)
+        {
+            v.push(Funding { url, text: strip_tags(&f.text()).chars().take(120).collect() });
+        }
+    }
+    v.truncate(10);
+    v
+}
+
+/// The live broadcasts of a channel (<podcast:liveItem>, at most 20; entries without a valid status are left out). An item without a
+/// guid is identified by its stream address, else by title and start.
+fn live_items(ch: &El) -> Vec<LiveItem> {
+    ch.children("podcast:liveItem")
+        .filter_map(|it| {
+            let status = it.attr("status").unwrap_or("").trim().to_ascii_lowercase();
+            if !matches!(status.as_str(), "pending" | "live" | "ended") {
+                return None;
+            }
+            let (url, mime) = match it.child("enclosure") {
+                Some(e) => (web_url(e.attr("url")).unwrap_or_default(), e.attr("type").unwrap_or("").trim().chars().take(60).collect::<String>()),
+                None => (String::new(), String::new()),
+            };
+            let title = strip_tags(&it.ctext("title"));
+            let start = parse_date(it.attr("start").unwrap_or(""));
+            let guid = [it.ctext("guid").trim().to_string(), url.clone(), format!("{title}@{start}")].into_iter().find(|g| !g.is_empty() && g != "@0")?;
+            let desc = if it.ctext("description").is_empty() { it.ctext("itunes:summary") } else { it.ctext("description") };
+            Some(LiveItem {
+                guid: guid.chars().take(500).collect(),
+                title: if title.is_empty() { "(live)".into() } else { title.chars().take(300).collect() },
+                status,
+                start,
+                end: parse_date(it.attr("end").unwrap_or("")),
+                is_video: mime.to_ascii_lowercase().starts_with("video/") || video_url(&url),
+                url,
+                mime,
+                link: web_url(it.child("podcast:contentLink").and_then(|c| c.attr("href"))).or_else(|| web_url(Some(&it.ctext("link")))),
+                image: it.child("itunes:image").and_then(|i| i.attr("href")).and_then(|h| web_url(Some(h))),
+                snippet: clip(&strip_tags(&desc), SNIP_MAX),
+            })
+        })
+        .take(20)
+        .collect()
+}
+
 /// The transcript files of an item
 fn transcripts(it: &El) -> Vec<Transcript> {
     it.children("podcast:transcript")
@@ -724,6 +807,8 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
         new_feed_url: Some(ch.ctext("itunes:new-feed-url")).filter(|s| !s.is_empty()),
         persons: persons(ch),
         is_video: false,
+        funding: funding(ch),
+        live: live_items(ch),
     };
     let mut episodes = Vec::new();
     for it in ch.children("item") {
@@ -779,7 +864,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
 /// Fingerprint of a feed: SHA-1 of its text plus PARSER_VERSION. If a feed has the same fingerprint as at its last update, nothing in it
 /// changed: it is then neither read nor written again (most feeds do not change between two updates, and most servers do not support
 /// conditional requests). PARSER_VERSION is raised whenever the reading of feeds changes, so that every feed is read anew once.
-const PARSER_VERSION: &str = "3.0.2";
+const PARSER_VERSION: &str = "3.3.1";
 pub fn fingerprint(xml: &str) -> String {
     let mut h = Sha1::new();
     h.update(PARSER_VERSION.as_bytes());
@@ -898,5 +983,33 @@ mod tests {
         assert!(parse_date("Mon, 3 Jun 2025 10:00 CEST") > 0);
         assert!(parse_date("2025-06-03T10:00:00Z") > 0);
         assert!(parse_date("Monday, 03 June 2025 10:00:00 +0200") > 0);
+    }
+
+    /// Support links (<podcast:funding>) and live broadcasts (<podcast:liveItem>) of a channel, also under another prefix
+    #[test]
+    fn funding_and_live_items() {
+        let xml = r#"<rss xmlns:pi="https://podcastindex.org/namespace/1.0"><channel><title>T</title>
+            <pi:funding url="https://example.org/a">Support</pi:funding><pi:funding url="https://example.org/a">Twice</pi:funding>
+            <pi:funding url="ftp://x">No web</pi:funding><pi:funding url="https://example.org/b"/>
+            <pi:liveItem status="LIVE" start="2025-06-03T10:00:00Z" end="2025-06-03T11:00:00+00:00">
+              <title>On air</title><guid>g1</guid><enclosure url="https://s.example.org/live.mp3" type="audio/mpeg"/>
+              <pi:contentLink href="https://example.org/watch">Watch</pi:contentLink></pi:liveItem>
+            <pi:liveItem status="pending" start="2025-07-01T18:00:00Z"><title>Soon</title><link>https://example.org/soon</link></pi:liveItem>
+            <pi:liveItem status="other"><title>Bad</title><guid>g3</guid></pi:liveItem>
+            <item><title>E</title><enclosure url="https://example.org/e.mp3" type="audio/mpeg"/></item></channel></rss>"#;
+        let f = parse(xml).unwrap();
+        assert_eq!(
+            f.show.funding,
+            vec![Funding { url: "https://example.org/a".into(), text: "Support".into() }, Funding { url: "https://example.org/b".into(), text: String::new() }]
+        );
+        assert_eq!(f.show.live.len(), 2, "the entry with an unknown state is left out");
+        let (a, b) = (&f.show.live[0], &f.show.live[1]);
+        assert_eq!((a.guid.as_str(), a.status.as_str(), a.title.as_str()), ("g1", "live", "On air"));
+        assert_eq!(a.end - a.start, 3_600_000);
+        assert_eq!((a.url.as_str(), a.mime.as_str(), a.link.as_deref()), ("https://s.example.org/live.mp3", "audio/mpeg", Some("https://example.org/watch")));
+        // (without guid and stream: identified by title and start; the link from <link>)
+        assert_eq!((b.status.as_str(), b.url.as_str(), b.link.as_deref()), ("pending", "", Some("https://example.org/soon")));
+        assert!(b.guid.starts_with("Soon@") && b.start > 0);
+        assert_eq!(f.episodes.len(), 1, "live items are no episodes");
     }
 }

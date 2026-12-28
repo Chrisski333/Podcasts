@@ -14,6 +14,14 @@ The installable packages of every version are on the [releases page](https://git
 Windows (installer `.exe` and `.msi`), macOS (`.dmg`, one universal app for Apple silicon and Intel) and Linux (`.AppImage`, `.deb`,
 `.rpm`). The WordPress plugin for the synchronisation is attached to every release as `mediaverse-podcasts-sync.zip`.
 
+Windows setup (`.exe`, since 3.3.1; template `src-tauri/windows/installer.nsi`): it starts with a choice of language - preselected is the
+language of Windows, or English if the program has no translation for it - and installs **for all users** of the computer by default
+(Program Files); "Only for me" installs into the own profile without administrator rights. If the account is no administrator, Windows
+asks for the password of an administrator (UAC) when "for all users" is chosen. A shortcut on the desktop is only created if it is
+ticked on the last page (off by default). Silent installs: `/S` (all users, needs an elevated prompt), `/S /CurrentUser` (only for
+me). The `.msi` is meant for administrators (deployment): always for all users, in English, without a desktop shortcut unless
+`INSTALLDESKTOPSHORTCUT=1` is given (`msiexec /i <file>.msi INSTALLDESKTOPSHORTCUT=1`).
+
 Android (test version): the pre-release [android-test](https://github.com/Chrisski333/Podcasts/releases/tag/android-test) holds an
 `.apk` for phones with 64-bit ARM (nearly all current ones). Open it on the phone; Android asks once to allow installing apps from that
 source. It is a test version: the layout is adapted to phones (the sidebar opens with the button at the top left, the back button goes
@@ -206,6 +214,14 @@ program, so a change in `ui/` needs a new build.
   the passage with its time, a click plays from there. The normal search can include transcripts too (search options). The search index
   (SQLite FTS5) is filled in the background: the transcripts of the episodes of the last year, ten per minute, not over metered
   connections (settings, tab "Other").
+- **Live broadcasts** (`<podcast:liveItem>`, since 3.3.1; table `live_items`): broadcasts a show announces in its feed are listed on its
+  show page (section "Live": running ones with a red dot, announced ones with their start, ended ones of the last 30 days, at most 3).
+  "Listen live" plays the stream in the player - without position, statistics, chapters or bookmarks, the remaining time shows "LIVE"; private
+  feeds stream with their login through the media server (`/<secret>/l/<id>`). "Open page" opens `<podcast:contentLink>` (or the
+  `<link>`) in the browser. Running broadcasts of subscribed shows are listed at the top of the start page ("Live now"), and a notification
+  tells when one goes live (with "New episodes" notifications on and notifications of the show not switched off).
+- **Support links** (`<podcast:funding>`, since 3.3.1; column `shows.funding`): the ways to support a show named in its feed (donations,
+  memberships; only http/https addresses, at most 10) are shown as buttons "Support" on the show page and open in the browser.
 - **Seasons and trailers** (`<itunes:season>`, `<itunes:episode>`, `<itunes:episodeType>`, `<podcast:season>`, `<podcast:episode>`): the show page
   offers a choice of seasons (the episodes of a season in their order) and shows the trailer at the top; episodes show season and number,
   trailers and bonus episodes are marked.

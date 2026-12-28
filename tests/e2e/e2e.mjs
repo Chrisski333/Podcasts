@@ -65,6 +65,24 @@ ${se === 2 ? '<podcast:season name="Second">2</podcast:season><podcast:episode>1
 ${i === 1 ? `<podcast:transcript url="http://127.0.0.1:${port}/t/3.vtt" type="text/vtt"/>` : ''}
 <enclosure url="http://127.0.0.1:${port}/a/3-${i}.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>2</itunes:duration></item>`).join('\n')}
 </channel></rss>`;
+// Feed 9: live broadcasts (<podcast:liveItem>; the state of the first one is set by the test, liveStatus) and support links
+// (<podcast:funding>, one without a text); an entry with an unknown state is left out. The stream is a long WAV file.
+let liveStatus = 'pending';
+const LIVE_AUDIO = wav(60);
+const feed9 = () => `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
+<title>Test live</title><description>Live broadcasts</description><itunes:author>Tester</itunes:author><language>en</language>
+<podcast:funding url="https://example.org/support">Support us</podcast:funding><podcast:funding url="https://www.example.org/donate"></podcast:funding>
+<podcast:funding url="javascript:alert(1)">Bad</podcast:funding>
+<podcast:liveItem status="${liveStatus}" start="${new Date(Date.now() - 6e5).toISOString()}" end="${new Date(Date.now() + 36e5).toISOString()}">
+<title>Live show</title><guid>live-1</guid><description>We are live</description><podcast:contentLink href="https://example.org/watch">Watch</podcast:contentLink>
+<enclosure url="http://127.0.0.1:${port}/live.wav" type="audio/wav" length="0"/></podcast:liveItem>
+<podcast:liveItem status="ended" start="${new Date(Date.now() - 3 * 864e5).toISOString()}"><title>Old show</title><guid>live-0</guid>
+<enclosure url="http://127.0.0.1:${port}/live.wav" type="audio/wav" length="0"/></podcast:liveItem>
+<podcast:liveItem status="bogus"><title>Broken</title><guid>live-x</guid></podcast:liveItem>
+<item><title>Episode 9.1</title><guid>t9-e1</guid><pubDate>${new Date(Date.now() - 864e5).toUTCString()}</pubDate>
+<enclosure url="http://127.0.0.1:${port}/a/9-1.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>2</itunes:duration></item>
+</channel></rss>`;
 // A faulty WebVTT file: no header, no blank lines between the cues, times without fraction - and served as plain text
 const BROKEN_VTT = '1\n00:00:01 --> 00:00:03\nHello zebra world\n2\n00:00:03 --> 00:00:05\nSecond line\n';
 // Private feeds (7, 8) and their audio: only with the login user / secret (HTTP Basic), otherwise 401
@@ -75,6 +93,8 @@ const server = http.createServer((req, res) => {
   if (/^\/(p\d+\.xml|pa\/)/.test(req.url) && req.headers.authorization !== AUTH) { res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }); res.end(); }
   else if ((m = /^\/p(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(pfeed(+m[1])); }
   else if (/^\/pa\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
+  else if (req.url === '/f9.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed9()); }
+  else if (req.url === '/live.wav') { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': LIVE_AUDIO.length }); res.end(LIVE_AUDIO); }
   else if (req.url === '/f3.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed3()); }
   else if (req.url === '/t/3.vtt') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(BROKEN_VTT); }
   else if ((m = /^\/f(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed(+m[1])); }
@@ -345,6 +365,59 @@ try {
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: {} }).then(done);`);
   assert.equal(await A.d.executeScript('return keyOf("bookmark")'), 'KeyB', 'default again');
 
+  /* 5f. live broadcasts (<podcast:liveItem>) and support links (<podcast:funding>) */
+  step('live broadcasts and support links');
+  const goView = (r) => A.d.executeAsyncScript(`const done = arguments[0]; closeOverlay(); go(${JSON.stringify(r)}).then(() => setTimeout(done, 400));`);
+  const prevEp = await A.d.executeScript('return state.ep && state.ep.id');
+  const r9 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f9.xml`);
+  let lv = await call(A.d, 'live.show', r9.showId);
+  assert.deepEqual(lv.map((l) => [l.title, l.state]), [['Live show', 'pending'], ['Old show', 'ended']], 'announced and ended, unknown state left out: ' + JSON.stringify(lv.map((l) => [l.title, l.state])));
+  assert.equal(lv[0].link, 'https://example.org/watch');
+  assert.deepEqual(await call(A.d, 'live.now'), [], 'nothing running yet');
+  assert.deepEqual(JSON.parse((await call(A.d, 'shows.get', r9.showId)).funding).map((f) => [f.url, f.text]),
+    [['https://example.org/support', 'Support us'], ['https://www.example.org/donate', '']], 'support links (no javascript: address)');
+  // the show goes live: notification (the system notification is caught) and 'Live now'
+  await A.d.executeScript('window.__notes = []; api.notify = (title, body) => { __notes.push([title, body]); return Promise.resolve(false); }');
+  liveStatus = 'live';
+  await call(A.d, 'shows.refresh', r9.showId);
+  const now = await call(A.d, 'live.now');
+  assert.deepEqual(now.map((l) => [l.title, l.show_title]), [['Live show', 'Test live']]);
+  assert.equal((await call(A.d, 'live.show', r9.showId))[0].id, lv[0].id, 'the broadcast keeps its id');
+  let notes = [];
+  for (let k = 0; k < 20 && !notes.length; k++) { await sleep(200); notes = await A.d.executeScript('return __notes'); }
+  assert.deepEqual(notes, [['Test live is live now', 'Live show']], 'notification');
+  // show page: support links and the section 'Live'; 'Listen live' plays the stream
+  await goView({ name: 'show', id: r9.showId });
+  const page9 = await A.d.executeScript(`return { fund: [...document.querySelectorAll('#main .funding button')].map((b) => b.textContent),
+    rows: [...document.querySelectorAll('#main .live-row')].map((r) => r.className + ':' + r.querySelector('.t').textContent) }`);
+  assert.deepEqual(page9.fund, ['Support us', 'example.org']);
+  assert.deepEqual(page9.rows, ['live-row live:Live show', 'live-row ended:Old show']);
+  await A.d.executeScript('document.querySelector("#main .live-row.live .btns .btn:not(.sec)").click()');
+  let lp = null;
+  for (let k = 0; k < 30 && !(lp && lp.playing); k++) {
+    await sleep(200);
+    lp = await A.d.executeScript('return { live: !!(state.ep && state.ep.live), title: $("#np-title").textContent, rem: el.rem.textContent, src: media.src, playing: !media.paused && media.currentTime > 0 }');
+  }
+  assert.ok(lp.live && lp.title === 'Live show' && lp.src.endsWith('/live.wav'), 'live stream in the player: ' + JSON.stringify(lp));
+  assert.ok(lp.playing, 'the stream plays');
+  assert.equal(lp.rem, 'LIVE', 'instead of the remaining time');
+  assert.equal(await A.d.executeScript('return markBtn.disabled'), true, 'no bookmarks in a live broadcast');
+  await A.d.executeScript('togglePlay()');
+  // the start page lists the running broadcast
+  await goView({ name: 'home' });
+  assert.equal(await A.d.executeScript('return [...document.querySelectorAll("#main .live-row .t")].map((x) => x.textContent).join()'), 'Live show');
+  // the broadcast ends
+  liveStatus = 'ended';
+  await call(A.d, 'shows.refresh', r9.showId);
+  assert.deepEqual(await call(A.d, 'live.now'), [], 'nothing running any more');
+  assert.deepEqual((await call(A.d, 'live.show', r9.showId)).map((l) => l.state), ['ended', 'ended']);
+  // (running again for the accessibility check of its page below; the show is unsubscribed, its page stays reachable)
+  liveStatus = 'live';
+  await call(A.d, 'shows.refresh', r9.showId);
+  // (the episode of before back in the player, paused, for the next steps)
+  if (prevEp) await A.d.executeAsyncScript(`const done = arguments[0]; playEpisode(${prevEp}, { autostart: false }).then(done);`);
+  await call(A.d, 'shows.unsubscribe', r9.showId);
+
   /* 5g. accessibility (a11y.js): automatic check of every view, the settings, a menu and a window with axe-core; then real key presses */
   step('accessibility: automatic check (axe-core)');
   await A.d.executeScript(fs.readFileSync(path.join(root, 'node_modules', 'axe-core', 'axe.min.js'), 'utf8') + '\n;return true');
@@ -355,8 +428,7 @@ try {
   const noContrast = { rules: { 'color-contrast': { enabled: false } } };
   const views = await A.d.executeScript('return [...document.querySelectorAll(".nav-i")].map((b) => b.dataset.nav)');
   const axeIssues = [];
-  const goView = (r) => A.d.executeAsyncScript(`const done = arguments[0]; closeOverlay(); go(${JSON.stringify(r)}).then(() => setTimeout(done, 400));`);
-  for (const v of [...views.map((name) => ({ name })), { name: 'show', id: ep.show_id }]) {
+  for (const v of [...views.map((name) => ({ name })), { name: 'show', id: ep.show_id }, { name: 'show', id: r9.showId }]) {
     await goView(v);
     for (const x of await axeRun('document', noContrast)) axeIssues.push(v.name + ' > ' + x);
   }

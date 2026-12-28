@@ -26,7 +26,9 @@ pub struct Updater {
 /// notifications on are collected for the notification - only episodes published in the last 7 days, so that a podcast that republishes
 /// its archive or moves to a new address does not flood the notifications.
 pub async fn refresh(core: &Arc<Core>, id: i64, force: bool) -> anyhow::Result<Vec<i64>> {
+    let live_before = live_ids(core, id).await;
     let (ids, auto) = feeds::refresh_show(core, id, force).await?;
+    notify_live(core, id, &live_before).await;
     if auto && !ids.is_empty() {
         crate::downloads::auto_download(core, ids.iter().take(3).copied().collect());
     }
@@ -50,6 +52,38 @@ pub async fn refresh(core: &Arc<Core>, id: i64, force: bool) -> anyhow::Result<V
         }
     }
     Ok(ids)
+}
+
+/// Ids of the broadcasts of a show that are live now (see live_items in db.rs)
+async fn live_ids(core: &Arc<Core>, id: i64) -> Vec<i64> {
+    core.db.read(move |c| db::col::<i64, _>(c, "SELECT id FROM live_items WHERE show_id=? AND status='live'", [id])).await.unwrap_or_default()
+}
+
+/// After an update: if a subscribed show with notifications on has gone live (a broadcast is 'live' now that was not before, and its end
+/// has not passed), the UI is told ('notify:live' { show: { id, title }, item: { id, title } } - it shows the notification in its language,
+/// if notifications of new episodes are on). Only one notification per update, for the newest broadcast.
+async fn notify_live(core: &Arc<Core>, id: i64, before: &[i64]) {
+    let before = before.to_vec();
+    let now = now_ms();
+    let found = core
+        .db
+        .read(move |c| {
+            let Some(show) = db::row(c, "SELECT id, title FROM shows WHERE id=? AND subscribed=1 AND notify=1", [id])? else { return Ok(None) };
+            let items = rows(c, "SELECT id, title FROM live_items WHERE show_id=? AND status='live' AND (end_at=0 OR end_at>=?) ORDER BY start_at DESC", rusqlite::params![id, now])?;
+            Ok(items
+                .into_iter()
+                .find(|r| !before.contains(&db::i(r, "id")))
+                .map(|item| json!({ "show": { "id": show["id"], "title": show["title"] }, "item": item })))
+        })
+        .await
+        .ok()
+        .flatten();
+    if let Some(n) = found
+        && core.set().b("notifyNew")
+    {
+        core.emit("notify:live", n);
+        core.data_changed("feeds");
+    }
 }
 
 /// New episodes for the notification: collected and passed on to the UI as one message ('notify:new' - the UI shows the notification in

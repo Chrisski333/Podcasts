@@ -15,7 +15,10 @@
 //!   - while the sound processing (loudness, voices; see 'Sound' in app.js) is on: Web Audio only gets the samples of media that allow
 //!     it (CORS) - the media server's answers do (Access-Control-Allow-Origin), most podcast hosts don't.
 //!
-//! Only episodes known in the database can be requested, never arbitrary addresses.
+//! Live broadcasts (since 3.3.1, <podcast:liveItem>): http://127.0.0.1:<port>/<secret>/l/<live item id> passes the stream of a live item
+//! through in the same way, for the same two cases.
+//!
+//! Only episodes and live broadcasts known in the database can be requested, never arbitrary addresses.
 
 use crate::core::{lock, now_ms, Core};
 use crate::db::one;
@@ -240,19 +243,23 @@ async fn serve_conn(core: Arc<Core>, mut sock: tokio::net::TcpStream, secret: &s
             sock.write_all(b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD\r\nAccess-Control-Allow-Headers: range\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n").await?;
             continue;
         }
-        // /<secret>/<id> or /<secret>/s/<id> (streaming, see the top of this file)
+        // /<secret>/<id>, /<secret>/s/<id> (streaming, see the top of this file) or /<secret>/l/<id> (a live stream, id of live_items)
         let mut seg = path.trim_start_matches('/').split('/');
         let ok_secret = seg.next() == Some(secret);
         let mut next = seg.next();
-        let stream = next == Some("s");
-        if stream {
+        let kind = match next {
+            Some("s") => Some(Src::Episode),
+            Some("l") => Some(Src::Live),
+            _ => None,
+        };
+        if kind.is_some() {
             next = seg.next();
         }
         let id: Option<i64> = next.and_then(|x| x.split(['?', '.']).next()).and_then(|x| x.parse().ok());
-        if stream {
+        if let Some(kind) = kind {
             match (ok_secret, id) {
                 (true, Some(id)) if method == "GET" || method == "HEAD" => {
-                    if !proxy(&core, &mut sock, id, range.as_deref(), method == "HEAD").await? {
+                    if !proxy(&core, &mut sock, kind, id, range.as_deref(), method == "HEAD").await? {
                         return Ok(()); // (answer without a known length: the connection ends with it)
                     }
                     continue;
@@ -313,8 +320,19 @@ async fn send_file(sock: &mut tokio::net::TcpStream, file: &Path, range: Option<
 
 /// Passes an episode's address from the feed through (see the top of this file). Returns whether the connection can stay open (false
 /// if the length of the answer was not known and the end of the answer is the end of the connection).
-async fn proxy(core: &Arc<Core>, sock: &mut tokio::net::TcpStream, id: i64, range: Option<&str>, head_only: bool) -> Result<bool> {
-    let url = core.db.read(move |c| one::<String, _>(c, "SELECT audio_url FROM episodes WHERE id=?", [id])).await.ok().flatten().filter(|u| crate::feeds::is_web(u));
+/// What a streamed address belongs to: an episode (episodes.audio_url) or a live broadcast (live_items.url)
+#[derive(Clone, Copy)]
+enum Src {
+    Episode,
+    Live,
+}
+
+async fn proxy(core: &Arc<Core>, sock: &mut tokio::net::TcpStream, kind: Src, id: i64, range: Option<&str>, head_only: bool) -> Result<bool> {
+    let sql = match kind {
+        Src::Episode => "SELECT audio_url FROM episodes WHERE id=?",
+        Src::Live => "SELECT url FROM live_items WHERE id=?",
+    };
+    let url = core.db.read(move |c| one::<String, _>(c, sql, [id])).await.ok().flatten().filter(|u| crate::feeds::is_web(u));
     let Some(url) = url else {
         sock.write_all(b"HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n").await?;
         return Ok(true);
@@ -325,7 +343,11 @@ async fn proxy(core: &Arc<Core>, sock: &mut tokio::net::TcpStream, id: i64, rang
     if let Some(r) = range {
         req = req.header("Range", r);
     }
-    if let Some(((u, p), feed)) = crate::auth::for_episode(core, id).await
+    let login = match kind {
+        Src::Episode => crate::auth::for_episode(core, id).await,
+        Src::Live => crate::auth::for_live(core, id).await,
+    };
+    if let Some(((u, p), feed)) = login
         && crate::auth::may_send(&feed, &url, true)
     {
         req = req.basic_auth(u, Some(p));

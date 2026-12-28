@@ -760,3 +760,26 @@ select.inp { height: 32px; padding: 0 8px; max-width: none; }
 .a11y-motion #player, .a11y-motion #topbar.scrolled, .a11y-motion .menu, .a11y-motion .sheet-back { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .a11y-motion #player { background: var(--bg2); }
 .a11y-motion #topbar.scrolled { background: var(--bg); }
+
+/* Live broadcasts (3.3.1, <podcast:liveItem>, see liveRow in app.js): rows with cover, state, title, text and buttons; a red dot while a
+   broadcast is running (also before the heading 'Live now' on the start page and in 'Now playing') */
+.live-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
+.live-row { display: flex; gap: 14px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card, transparent); }
+.live-row > .cover { width: 72px; flex: none; }
+.live-row .m { flex: 1; min-width: 0; }
+.live-row .t { font-weight: 600; margin: 2px 0; }
+.live-row .a { color: var(--fg2); font-size: 13px; display: inline-block; }
+.live-row .d { color: var(--fg2); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+.live-row .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.live-row.ended { opacity: .7; }
+.live-st { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--fg2); }
+.live-row.live .live-st, .np-meta.live-st { color: #d42a2a; }
+.live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #e0312f; margin-right: 6px; vertical-align: middle; animation: live-pulse 1.6s ease-in-out infinite; }
+.live-st .live-dot { margin-right: 0; }
+@keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.a11y-motion .live-dot { animation: none; }
+
+/* Support links of a show (3.3.1, <podcast:funding>, see fundingRow in app.js) */
+.funding { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.funding-l { display: inline-flex; align-items: center; gap: 6px; color: var(--fg2); font-size: 13px; margin-right: 2px; }
+.funding-l svg { color: #d4456b; }

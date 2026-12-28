@@ -221,6 +221,8 @@ fn dup_result(d: (i64, String)) -> Value {
 ///   - Fields manually changed by the user (see user_edits) are NOT overwritten with feed values.
 ///   - Episodes are inserted/updated via UPSERT (unique by show_id + guid); playback position and downloads are preserved.
 ///   - The people of the show and its episodes (table people) are replaced as a whole.
+///   - The live broadcasts (table live_items) and support links (shows.funding) follow the feed: live items no longer in the feed are
+///     removed, the others keep their id (so that a running live stream, played through the media server by that id, goes on).
 ///
 /// Returns (show id, ids of the newly added episodes).
 pub fn apply_feed(c: &Connection, feed_url: &str, f: &Feed, etag: Option<&str>, lm: Option<&str>, subscribe: bool) -> Result<(i64, Vec<i64>)> {
@@ -241,12 +243,28 @@ pub fn apply_feed(c: &Connection, feed_url: &str, f: &Feed, etag: Option<&str>, 
         exec(
             c,
             "UPDATE shows SET title=?, author=?, description=?, image_url=?, link=?, cats=?, language=?, copyright=?, is_video=?, subscribed=?,
-               added_at=CASE WHEN ?=1 AND subscribed=0 THEN ? ELSE added_at END, last_refresh=?, etag=?, last_modified=? WHERE id=?",
+               added_at=CASE WHEN ?=1 AND subscribed=0 THEN ? ELSE added_at END, last_refresh=?, etag=?, last_modified=?, funding=? WHERE id=?",
             params![
                 keep("title", &s.title), keep("author", &s.author), keep("description", &s.description), s.image, s.link, cats,
-                keep("language", &s.language), keep("copyright", &s.copyright), s.is_video as i64, sub, sub, now, now, etag, lm, id
+                keep("language", &s.language), keep("copyright", &s.copyright), s.is_video as i64, sub, sub, now, now, etag, lm,
+                serde_json::to_string(&s.funding)?, id
             ],
         )?;
+        // Live broadcasts: those no longer in the feed are removed, the others updated or added (by guid, keeping their id)
+        let guids = serde_json::to_string(&s.live.iter().map(|l| l.guid.as_str()).collect::<Vec<_>>())?;
+        exec(c, "DELETE FROM live_items WHERE show_id=? AND guid NOT IN (SELECT value FROM json_each(?))", params![id, guids])?;
+        {
+            let mut ins = c.prepare_cached(
+                "INSERT INTO live_items(show_id, guid, title, status, start_at, end_at, url, mime, is_video, link, image_url, snippet)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT(show_id, guid) DO UPDATE SET title=excluded.title, status=excluded.status, start_at=excluded.start_at,
+                   end_at=excluded.end_at, url=excluded.url, mime=excluded.mime, is_video=excluded.is_video, link=excluded.link,
+                   image_url=excluded.image_url, snippet=excluded.snippet",
+            )?;
+            for l in &s.live {
+                ins.execute(params![id, l.guid, l.title, l.status, l.start, l.end, l.url, l.mime, l.is_video as i64, l.link, l.image, l.snippet])?;
+            }
+        }
         let before: i64 = one(c, "SELECT COALESCE(MAX(id), 0) FROM episodes", [])?.unwrap_or(0);
         {
             let mut ins = c.prepare_cached(

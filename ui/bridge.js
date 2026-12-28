@@ -16,7 +16,7 @@
   // Creates a function that calls the channel 'ch' of the core with any arguments
   const inv = (ch) => (...args) => T.core.invoke('call', { ch, args: args.map((a) => (a === undefined ? null : a)) });
   // Events the UI may receive (all others are ignored)
-  const EVENTS = new Set(['data:changed', 'dl:state', 'dl:progress', 'refresh:state', 'opml:progress', 'menu:cmd', 'notify:new', 'sync:status',
+  const EVENTS = new Set(['data:changed', 'dl:state', 'dl:progress', 'refresh:state', 'opml:progress', 'menu:cmd', 'notify:new', 'notify:live', 'sync:status',
     'sync:applied', 'settings:changed', 'update:state', 'gp:status', 'wp:status',
     // Chromecast (see cast.rs) and the buttons of the Android notification, lock screen, widget and Android Auto (see mobile.rs)
     'cast:devices', 'cast:status', 'media:remote']);
@@ -30,6 +30,8 @@
     mediaUrl: (id) => env.media + id,
     // Address of an episode streamed through the local media server (private feeds with a login, sound processing; see media.rs)
     streamUrl: (id) => env.media + 's/' + id,
+    // Address of a live stream (<podcast:liveItem>) through the local media server (private feeds, sound processing; see media.rs)
+    liveUrl: (id) => env.media + 'l/' + id,
     shows: {
       list: inv('shows:list'), get: inv('shows:get'), preview: inv('shows:preview'), subscribe: inv('shows:subscribe'),
       subscribeId: inv('shows:subscribeId'), unsubscribe: inv('shows:unsubscribe'), setAuto: inv('shows:setAuto'),
@@ -56,6 +58,8 @@
       transcript: inv('eps:transcript'), trIndex: inv('trindex:status'),
     },
     people: { show: inv('people:show'), get: inv('people:get') },
+    // Live broadcasts (<podcast:liveItem>): of a show, and the running ones of the subscribed shows
+    live: { show: inv('live:show'), now: inv('live:now') },
     update: { state: inv('update:state'), check: inv('update:check'), install: inv('update:install') },
     queue: {
       ids: inv('queue:ids'), add: inv('queue:add'), remove: inv('queue:remove'), clear: inv('queue:clear'), pop: inv('queue:pop'),

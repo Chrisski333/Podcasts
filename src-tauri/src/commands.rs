@@ -738,6 +738,39 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             Value::Null
         }
         // People: the ones of a show (whole show), and one person with the shows and the number of episodes in which they appear
+        // Live broadcasts (<podcast:liveItem>, see live_items in db.rs). The status of the feed is taken as it is, except that a broadcast
+        // marked 'live' whose end has passed counts as ended (feeds are often updated late).
+        //   live:show (show id) -> the broadcasts of a show for its page: running ones first, then the announced ones by start, then the
+        //                          ended ones of the last 30 days (newest first, at most 3)
+        //   live:now             -> the running broadcasts of the subscribed shows (start page), with title and cover of the show
+        "live:show" => {
+            let now = now_ms();
+            json!(rd(core, move |c| rows(
+                c,
+                "SELECT * FROM (SELECT l.*, CASE WHEN l.status='live' AND l.end_at>0 AND l.end_at<?1 THEN 'ended' ELSE l.status END AS state
+                   FROM live_items l WHERE l.show_id=?2)
+                 WHERE state<>'ended' OR start_at=0 OR start_at>?1-30*86400000
+                 ORDER BY CASE state WHEN 'live' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+                   CASE WHEN state='pending' THEN start_at ELSE -start_at END
+                 LIMIT 20",
+                params![now, id],
+            ).map(|v| {
+                // (at most 3 ended ones)
+                let mut ended = 0;
+                v.into_iter().filter(|r| r["state"] != "ended" || { ended += 1; ended <= 3 }).collect::<Vec<_>>()
+            }))
+            .await?)
+        }
+        "live:now" => {
+            let now = now_ms();
+            json!(rd(core, move |c| rows(
+                c,
+                "SELECT l.*, 'live' AS state, s.title AS show_title, s.image_url AS show_image FROM live_items l JOIN shows s ON s.id=l.show_id
+                 WHERE s.subscribed=1 AND l.status='live' AND (l.end_at=0 OR l.end_at>=?) ORDER BY l.start_at DESC",
+                [now],
+            ))
+            .await?)
+        }
         "people:show" => {
             json!(rd(core, move |c| rows(c, "SELECT name, name_key, role, img, href FROM people WHERE show_id=? AND episode_id IS NULL GROUP BY name_key, role ORDER BY id", [id])).await?)
         }

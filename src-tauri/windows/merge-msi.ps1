@@ -27,11 +27,13 @@ if (-not $base) { Write-Host 'merge-msi: no language versions of the .msi found 
 $torch = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter 'torch.exe' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'WixTools' } | Select-Object -First 1
 if (-not $torch) { throw 'merge-msi: torch.exe (WiX toolset) not found' }
 
-# Windows Installer automation (late bound COM: methods and indexed properties through InvokeMember)
+# Windows Installer automation (late bound COM: methods and indexed properties through InvokeMember). The arguments are unwrapped from
+# PowerShell's PSObject first - COM refuses wrapped values (DISP_E_TYPEMISMATCH).
 $installer = New-Object -ComObject WindowsInstaller.Installer
-function Call($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'InvokeMethod', $null, $obj, $params) }
-function GetProp($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'GetProperty', $null, $obj, $params) }
-function SetProp($obj, [string]$name, [object[]]$params) { [void]$obj.GetType().InvokeMember($name, 'SetProperty', $null, $obj, $params) }
+function Plain([object[]]$params) { , @(foreach ($x in $params) { if ($null -ne $x) { $x.PSObject.BaseObject } else { $null } }) }
+function Call($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'InvokeMethod', $null, $obj, (Plain $params)) }
+function GetProp($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'GetProperty', $null, $obj, (Plain $params)) }
+function SetProp($obj, [string]$name, [object[]]$params) { [void]$obj.GetType().InvokeMember($name, 'SetProperty', $null, $obj, (Plain $params)) }
 # (open modes: 0 = read only, 1 = transact)
 function ProductCode([string]$path) {
   $db = Call $installer 'OpenDatabase' @($path, 0)
@@ -44,7 +46,7 @@ function ProductCode([string]$path) {
   $code
 }
 
-$out = Join-Path $base.DirectoryName ($base.Name -replace '_en-US\.msi$', '.msi')
+$out = [string](Join-Path $base.DirectoryName ($base.Name -replace '_en-US\.msi$', '.msi'))
 Copy-Item $base.FullName $out -Force
 $code = ProductCode $out
 $work = Join-Path $env:RUNNER_TEMP 'msi-merge'
@@ -54,7 +56,7 @@ foreach ($culture in $langs.Keys) {
   $m = $msis | Where-Object { $_.Name -match "_$culture\.msi$" } | Select-Object -First 1
   if (-not $m) { throw "merge-msi: no package for $culture" }
   # (same ProductCode as the base)
-  $copy = Join-Path $work "$culture.msi"
+  $copy = [string](Join-Path $work "$culture.msi")
   Copy-Item $m.FullName $copy -Force
   $db = Call $installer 'OpenDatabase' @($copy, 1)
   $view = Call $db 'OpenView' @("UPDATE ``Property`` SET ``Value``='$code' WHERE ``Property``='ProductCode'")
@@ -63,17 +65,18 @@ foreach ($culture in $langs.Keys) {
   [void](Call $db 'Commit' @())
   [System.Runtime.InteropServices.Marshal]::ReleaseComObject($db) | Out-Null
   # (the language transform base -> this language)
-  $mst = Join-Path $work "$culture.mst"
+  $mst = [string](Join-Path $work "$culture.mst")
   & $torch.FullName -nologo -t language $out $copy -out $mst
   if ($LASTEXITCODE -ne 0) { throw "merge-msi: torch failed for $culture ($LASTEXITCODE)" }
   # (embedded once per language id of this language)
   $db = Call $installer 'OpenDatabase' @($out, 1)
   $view = Call $db 'OpenView' @('SELECT `Name`, `Data` FROM `_Storages`')
+  [void](Call $view 'Execute' @())
   foreach ($id in $langs[$culture]) {
     $rec = Call $installer 'CreateRecord' @(2)
     SetProp $rec 'StringData' @(1, "$id")
     [void](Call $rec 'SetStream' @(2, $mst))
-    [void](Call $view 'Modify' @(3, $rec))   # 3 = msiViewModifyAssign
+    [void](Call $view 'Modify' @(3, $rec))   # 3 = msiViewModifyAssign (like WiSubStg.vbs of the Windows SDK)
     $ids += $id
   }
   [void](Call $view 'Close' @())

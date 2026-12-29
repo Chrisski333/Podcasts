@@ -258,6 +258,7 @@ jobs:
           Msi "/i `"$msi`" INSTALLDESKTOPSHORTCUT=1 TRANSFORMS=:1031" 'msi installed in German with desktop shortcut'
           Check (Test-Path "$env:PUBLIC\Desktop\$name.lnk") 'msi: desktop shortcut with INSTALLDESKTOPSHORTCUT=1'
           $lang = ProductInfo 'Language'
+          if ($lang -ne '1031') { Select-String -Path "$env:RUNNER_TEMP\msi.log" -Pattern 'transform|ProductLanguage|TRANSFORMS' | Select-Object -First 40 | ForEach-Object { $_.Line } }
           Check ($lang -eq '1031') "msi: German transform applied (language $lang)"
           Msi "/x `"$msi`"" 'msi removed again'
           Check (-not (Test-Path "$env:PUBLIC\Desktop\$name.lnk")) 'msi: desktop shortcut removed'

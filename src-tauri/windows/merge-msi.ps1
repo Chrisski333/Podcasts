@@ -74,6 +74,17 @@ foreach ($culture in $langs.Keys) {
   $mst = [string](Join-Path $work "$culture.mst")
   & $torch.FullName -nologo -t language $out $copy -out $mst
   if ($LASTEXITCODE -ne 0) { throw "merge-msi: torch failed for $culture ($LASTEXITCODE)" }
+  # (check: the base with the transform must have the language of this version)
+  $want = $langs[$culture][0]
+  $db = Call $installer 'OpenDatabase' @($out, 0)
+  [void](Call $db 'ApplyTransform' @($mst, 0))
+  $view = Call $db 'OpenView' @("SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductLanguage'")
+  [void](Call $view 'Execute' @())
+  $rec = Call $view 'Fetch' @()
+  $got = GetProp $rec 'StringData' @(1)
+  [void](Call $view 'Close' @())
+  Release @($rec, $view, $db)
+  if ("$got" -ne "$want") { throw "merge-msi: the transform for $culture gives the language $got instead of $want" }
   # (embedded once per language id of this language)
   $db = Call $installer 'OpenDatabase' @($out, 1)
   $view = Call $db 'OpenView' @('SELECT `Name`, `Data` FROM `_Storages`')

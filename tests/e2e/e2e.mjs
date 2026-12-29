@@ -461,6 +461,51 @@ try {
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ podroll: true }).then(done);`);
   await call(A.d, 'shows.unsubscribe', r10.showId);
 
+  /* 5f3. smart playlists (smartlist.rs): rules, limit and order, updating by themselves, no episodes by hand, the view and the editor */
+  step('smart playlists');
+  const url2 = `http://127.0.0.1:${port}/f2.xml`;
+  const titlesOf = async (sc) => (await call(A.d, 'eps.range', sc, 0, 50)).map((x) => x.title);
+  assert.deepEqual(await call(A.d, 'playlists.preview', { conds: [{ k: 'shows', v: [url2] }] }), { n: 3, secs: 6 }, 'preview of the rules');
+  const smartId = await call(A.d, 'playlists.createSmart', 'Smart test', { conds: [{ k: 'shows', v: [url2] }, { k: 'state', v: 'unplayed' }, { k: 'bogus', v: 1 }], sort: 'oldest', limit: 2 });
+  const smartSc = { kind: 'playlist', playlistId: smartId };
+  assert.deepEqual(await titlesOf(smartSc), ['Episode 2.3', 'Episode 2.2'], 'oldest first, at most 2');
+  assert.equal(await call(A.d, 'eps.count', smartSc), 2);
+  const smart = await call(A.d, 'playlists.get', smartId);
+  assert.equal(smart.n, 2);
+  assert.deepEqual(smart.rules.conds.map((c) => c.k), ['shows', 'state'], 'unknown rules dropped');
+  // the list follows the episodes: a played one drops out, the next one comes in
+  const e23 = (await call(A.d, 'eps.range', { kind: 'show', showId: r2.showId }, 0, 10)).find((x) => x.title === 'Episode 2.3');
+  await call(A.d, 'eps.setPlayed', e23.id, true);
+  assert.deepEqual(await titlesOf(smartSc), ['Episode 2.2', 'Episode 2.1'], 'played episode dropped out');
+  await call(A.d, 'eps.setPlayed', e23.id, false);
+  assert.equal(await call(A.d, 'playlists.add', smartId, e23.id), false, 'no episodes by hand');
+  // 'at least one rule', newest first; the search field searches inside the list
+  await call(A.d, 'playlists.setRules', smartId, { match: 'any', conds: [{ k: 'text', v: 'Episode 2.1' }, { k: 'text', v: 'Episode 2.3' }], sort: 'newest' });
+  assert.deepEqual(await titlesOf(smartSc), ['Episode 2.1', 'Episode 2.3'], 'one rule is enough');
+  assert.deepEqual(await titlesOf({ ...smartSc, q: '2.3' }), ['Episode 2.3'], 'search inside the list');
+  // the playlist picker of an episode does not offer smart playlists
+  assert.ok((await call(A.d, 'playlists.list')).some((x) => x.id === smartId && x.rules && x.n === 2));
+  // the view: 'Smart playlist' in the info line, 'Edit rules', and the editor with its preview
+  await goView({ name: 'playlist', id: smartId });
+  let smartView = null;
+  for (let k = 0; k < 20 && !(smartView && smartView.rows === 2); k++) {
+    await sleep(200);
+    smartView = await A.d.executeScript(`return { info: document.querySelector('#main .pl-head .au').textContent, edit: [...document.querySelectorAll('#main .pl-head .btn')].some((b) => b.textContent === 'Edit rules'),
+      rows: document.querySelectorAll('#main .ep[data-ep]').length }`);
+  }
+  assert.ok(smartView.info.startsWith('Smart playlist · 2 episodes') && smartView.edit && smartView.rows === 2, 'view of a smart playlist: ' + JSON.stringify(smartView));
+  await A.d.executeScript(`[...document.querySelectorAll('#main .pl-head .btn')].find((b) => b.textContent === 'Edit rules').click()`);
+  let prev = '';
+  for (let k = 0; k < 20 && !prev; k++) { await sleep(200); prev = await A.d.executeScript(`const p = document.querySelector('.sheet.smart .sm-preview'); return p ? p.textContent : ''`); }
+  assert.ok(prev.startsWith('Currently: 2 episodes'), 'preview in the editor: ' + prev);
+  assert.equal(await A.d.executeScript(`return document.querySelectorAll('.sheet.smart .sm-rule').length`), 2, 'the rules in the editor');
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'smart-editor.png'), await A.d.takeScreenshot(), 'base64');
+  // editing: remove the second rule and save - then only 'Episode 2.1' (and same titles of other podcasts: none)
+  await A.d.executeScript(`document.querySelectorAll('.sheet.smart .sm-rule .icon-btn')[1].click()`);
+  await A.d.executeScript(`[...document.querySelectorAll('.sheet.smart .btns .btn')].find((b) => b.textContent === 'Save').click()`);
+  await sleep(300);
+  assert.deepEqual(await titlesOf(smartSc), ['Episode 2.1'], 'rules saved from the editor');
+
   /* 5g. accessibility (a11y.js): automatic check of every view, the settings, a menu and a window with axe-core; then real key presses */
   step('accessibility: automatic check (axe-core)');
   await A.d.executeScript(fs.readFileSync(path.join(root, 'node_modules', 'axe-core', 'axe.min.js'), 'utf8') + '\n;return true');
@@ -471,7 +516,7 @@ try {
   const noContrast = { rules: { 'color-contrast': { enabled: false } } };
   const views = await A.d.executeScript('return [...document.querySelectorAll(".nav-i")].map((b) => b.dataset.nav)');
   const axeIssues = [];
-  for (const v of [...views.map((name) => ({ name })), { name: 'show', id: ep.show_id }, { name: 'show', id: r9.showId }, { name: 'show', id: r10.showId }]) {
+  for (const v of [...views.map((name) => ({ name })), { name: 'show', id: ep.show_id }, { name: 'show', id: r9.showId }, { name: 'show', id: r10.showId }, { name: 'playlist', id: smartId }]) {
     await goView(v);
     for (const x of await axeRun('document', noContrast)) axeIssues.push(v.name + ' > ' + x);
   }
@@ -485,6 +530,13 @@ try {
   for (const x of await axeRun('document', noContrast)) axeIssues.push('menu > ' + x);
   await A.d.executeAsyncScript(`const done = arguments[0]; closeOverlay(); openEpisode(${ep.id}).then(() => setTimeout(done, 300));`);
   for (const x of await axeRun('document', noContrast)) axeIssues.push('episode window > ' + x);
+  // the editor of smart playlists, with a rule of every kind
+  await A.d.executeAsyncScript(`const done = arguments[0]; closeOverlay(); openSmartEditor(null).then(() => {
+    const add = document.querySelector('.sheet.smart .sm-add');
+    for (const k of SMART_KINDS.slice(1)) { add.click(); const s = [...document.querySelectorAll('.sheet.smart .sm-rule')].pop().querySelector('select'); s.value = k; s.dispatchEvent(new Event('change')); }
+    setTimeout(done, 400); });`);
+  assert.equal(await A.d.executeScript(`return document.querySelectorAll('.sheet.smart .sm-rule').length`), 10, 'a rule of every kind');
+  for (const x of await axeRun('document', noContrast)) axeIssues.push('smart playlist editor > ' + x);
   await A.d.executeScript('closeOverlay()');
   // higher contrast: the main views reach the contrast of WCAG AA (light and dark are checked by the theme of the test machine)
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yContrast: true }).then(() => { applyA11y(); done(); });`);
@@ -494,6 +546,7 @@ try {
   }
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yContrast: false }).then(() => { applyA11y(); done(); });`);
   assert.deepEqual(axeIssues, [], 'accessibility findings:\n' + axeIssues.join('\n'));
+  await call(A.d, 'playlists.delete', smartId);
 
   step('accessibility: keyboard');
   const keys = (...k) => A.d.actions().sendKeys(...k).perform();

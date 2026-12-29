@@ -122,7 +122,7 @@ npm run e2e                     # end-to-end test of the real program (Linux: ne
 
 The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
-playback through the local media server, queue, playlists, the synchronisation of two devices through a folder and accessibility
+playback through the local media server, queue, playlists, smart playlists, the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
 program, so a change in `ui/` needs a new build.
@@ -175,6 +175,15 @@ program, so a change in `ui/` needs a new build.
   Playing a playlist puts its other episodes at the top of Up Next (what was there follows); starting an episode in the view of a playlist
   puts the episodes after it at the top of Up Next. Tables `playlists` (`uid` across devices) / `playlist_items`; synchronised across
   devices (newest version of a playlist wins, deletions in `playlist_gone`).
+- **Smart playlists** (since 3.3.3; `src-tauri/src/smartlist.rs`, column `playlists.rules`): "Smart playlist" in the view "Playlists"
+  creates a list that fills itself by rules instead of chosen episodes: status (unplayed, played, started, not started), podcast,
+  category, language, downloaded, saved, length at least / at most (minutes), published in the last N days, title contains a text -
+  "all rules" or "at least one rule", a sort order (newest, oldest, shortest, longest, by podcast) and an optional maximum number.
+  Only episodes of subscribed podcasts are taken. Only the rules are stored; they are turned into SQL (fixed pieces, values as
+  parameters) every time the list is shown, counted or played, so it is always up to date. The editor shows how many episodes match
+  while editing; "Edit rules" on the list's page changes them. Episodes cannot be added, moved or removed by hand; playing, renaming,
+  deleting, backups and the synchronisation (the rules travel with the playlist; podcasts are named by their feed address) work as for
+  other playlists. Versions before 3.3.3 show a synchronised smart playlist as an empty playlist.
 - **Help**: question mark next to the gear, macOS menu "Help" (Cmd+?) and F1 - topics on the left, text on the right, in all languages
   of the UI (`ui/help.js`).
 - **Library**: shows, latest episodes, playlists, saved, downloaded. "Latest episodes" shows the episodes published within the period chosen in the
@@ -429,6 +438,7 @@ src-tauri/src/
   directory.rs        Apple directory and Podcast Index (charts, search, trends)
   home.rs             the sections of 'Recommendations'
   podroll.rs          podroll: the podcasts recommended in the feeds (looking them up, start page section)
+  smartlist.rs        smart playlists: their rules and the SQL made from them
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)
   trindex.rs          search index of the transcripts (background loading, FTS5)

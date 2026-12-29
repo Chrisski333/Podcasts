@@ -69,6 +69,7 @@
     playlists: {
       list: inv('playlists:list'), get: inv('playlists:get'), create: inv('playlists:create'), rename: inv('playlists:rename'),
       delete: inv('playlists:delete'), add: inv('playlists:add'), remove: inv('playlists:remove'), move: inv('playlists:move'),
+      createSmart: inv('playlists:createSmart'), setRules: inv('playlists:setRules'), preview: inv('playlists:preview'),
       play: inv('playlists:play'),
     },
     dl: {

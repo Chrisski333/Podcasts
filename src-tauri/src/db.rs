@@ -172,12 +172,14 @@ CREATE TABLE IF NOT EXISTS queue(
 );
 
 -- Playlists: name and episodes in their order (ord). An episode is at most once in a playlist. uid = id of the playlist across devices.
+-- rules = the rules of a smart playlist as JSON (it has no entries in playlist_items, see smartlist.rs); NULL = an ordinary playlist.
 CREATE TABLE IF NOT EXISTS playlists(
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  uid TEXT
+  uid TEXT,
+  rules TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pl_uid ON playlists(uid);
 CREATE TABLE IF NOT EXISTS playlist_items(
@@ -397,6 +399,10 @@ fn migrate(c: &Connection) -> Result<()> {
     if !has("shows", "podroll")? {
         c.execute_batch("ALTER TABLE shows ADD COLUMN pod_guid TEXT NOT NULL DEFAULT ''; ALTER TABLE shows ADD COLUMN podroll TEXT NOT NULL DEFAULT '[]'")?;
     }
+    // 3.3.3: smart playlists
+    if !has("playlists", "rules")? {
+        c.execute_batch("ALTER TABLE playlists ADD COLUMN rules TEXT")?;
+    }
     Ok(())
 }
 
@@ -594,7 +600,7 @@ fn field_on(fields: &Value, k: &str) -> bool {
 }
 
 /// The search text prepared for LIKE: the special characters \ % _ are escaped so that they are searched literally
-fn like(q: &str) -> String {
+pub(crate) fn like(q: &str) -> String {
     let mut s = String::from("%");
     for ch in q.chars() {
         if matches!(ch, '\\' | '%' | '_') {
@@ -656,7 +662,8 @@ struct Scope {
 ///   downloads   running/waiting downloads first, then the downloaded episodes in the order sc.sort (default: most recently downloaded first)
 ///   saved       saved episodes
 ///   queue       the queue in its order
-///   playlist    the episodes of a playlist in their order (sc.playlistId)
+///   playlist    the episodes of a playlist in their order (sc.playlistId); a smart playlist becomes 'smart' (see smartlist::resolve)
+///   smart       the episodes of the rule set sc.rules in its order (see smartlist.rs)
 ///   history     the episodes heard, most recently heard first (heard after sc.after, the time the history was cleared; without the ones
 ///               the user removed from it, see hist_hide). Playbacks on other devices count too: the synchronisation sets last_played.
 ///   person      episodes in which a person appears (sc.person = name_key, see the table people)
@@ -727,6 +734,13 @@ fn scope(sc: &Value) -> Scope {
             params.push(SqlValue::Integer(i(sc, "playlistId")));
             order = "pi.ord".into();
         }
+        // (the rule set picks the episodes - with its limit - in a sub-query; the outer query keeps its order and adds the search)
+        "smart" => {
+            let (w, p, o, limit) = crate::smartlist::cond(&sc["rules"]);
+            wh.push(format!("e.id IN (SELECT e.id FROM episodes e JOIN shows s ON s.id = e.show_id WHERE {w} ORDER BY {o} LIMIT {limit})"));
+            params.extend(p);
+            order = o;
+        }
         _ => wh.push("0".into()),
     }
     // Optional filters (used by the 'Downloads' view)
@@ -763,7 +777,8 @@ fn scope(sc: &Value) -> Scope {
 
 /// Number of entries of a view
 pub fn count(c: &Connection, sc: &Value) -> Result<i64> {
-    let s = scope(sc);
+    let smart = crate::smartlist::resolve(c, sc)?;
+    let s = scope(smart.as_ref().unwrap_or(sc));
     let sql = format!("SELECT COUNT(*) {} {}", s.from, s.where_);
     Ok(one::<i64, _>(c, &sql, rusqlite::params_from_iter(s.params))?.unwrap_or(0))
 }
@@ -771,6 +786,8 @@ pub fn count(c: &Connection, sc: &Value) -> Result<i64> {
 /// One section (offset/limit) of a view - the UI only loads the currently visible pages on demand (virtual list). While the transcripts
 /// are searched, every episode also gets its best hit in the transcript (column tr_hit, see trindex::HIT_SQL).
 pub fn range(c: &Connection, sc: &Value, offset: i64, limit: i64) -> Result<Vec<Value>> {
+    let smart = crate::smartlist::resolve(c, sc)?;
+    let sc = smart.as_ref().unwrap_or(sc);
     let sco = scope(sc);
     let hit = crate::trindex::fts_query(s(sc, "q"))
         .filter(|_| s(sc, "kind") == "transcripts" || field_on(sc.get("fields").unwrap_or(&Value::Null), "tr"));

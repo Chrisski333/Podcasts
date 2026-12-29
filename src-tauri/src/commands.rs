@@ -79,12 +79,31 @@ fn playlist_covers(c: &Connection, id: i64) -> Result<(Vec<String>, bool)> {
     Ok(if imgs.len() > 16 { (imgs[..15].to_vec(), true) } else { (imgs, false) })
 }
 
-/// A playlist row with its covers
+/// A playlist row with its covers. A smart playlist (column rules) gets its number, length and covers from its rules (they are worked
+/// out every time, see smartlist.rs) and its rules as 'rules' (an ordinary playlist: rules = null).
 fn with_covers(c: &Connection, mut p: Value) -> Result<Value> {
-    let (covers, more) = playlist_covers(c, i(&p, "id"))?;
+    let rules = p.get("rules").and_then(Value::as_str).and_then(|t| serde_json::from_str::<Value>(t).ok()).and_then(|v| crate::smartlist::clean(&v));
+    let (covers, more) = match &rules {
+        Some(r) => {
+            let (n, secs, covers, more) = crate::smartlist::summary(c, r)?;
+            p["n"] = json!(n);
+            p["secs"] = json!(secs);
+            (covers, more)
+        }
+        None => playlist_covers(c, i(&p, "id"))?,
+    };
+    p["rules"] = rules.unwrap_or(Value::Null);
     p["covers"] = json!(covers);
     p["more"] = json!(more);
     Ok(p)
+}
+
+/// The episodes of a playlist in their order (ordinary: its entries; smart: what its rules find now)
+fn playlist_ids(c: &Connection, id: i64) -> Result<Vec<i64>> {
+    match crate::smartlist::rules_of(c, id)? {
+        Some(r) => crate::smartlist::ids(c, &r),
+        None => col::<i64, _>(c, "SELECT episode_id FROM playlist_items WHERE playlist_id=? ORDER BY ord", [id]),
+    }
 }
 
 /// Moves the entry with the episode `ep` in the queue (pid None) or in the playlist `pid`: to = 'up' | 'down' | 'top' | 'bottom' or the new
@@ -965,7 +984,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         "playlists:list" => rd(core, |c| {
             let list = rows(
                 c,
-                "SELECT p.id, p.name, p.updated_at, COUNT(i.episode_id) AS n, COALESCE(SUM(e.duration), 0) AS secs
+                "SELECT p.id, p.name, p.updated_at, p.rules, COUNT(i.episode_id) AS n, COALESCE(SUM(e.duration), 0) AS secs
                  FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id = p.id LEFT JOIN episodes e ON e.id = i.episode_id GROUP BY p.id ORDER BY p.name COLLATE NOCASE",
                 [],
             )?;
@@ -975,7 +994,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         "playlists:get" => rd(core, move |c| {
             let p = row(
                 c,
-                "SELECT p.id, p.name, COUNT(i.episode_id) AS n, COALESCE(SUM(e.duration), 0) AS secs FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id = p.id
+                "SELECT p.id, p.name, p.rules, COUNT(i.episode_id) AS n, COALESCE(SUM(e.duration), 0) AS secs FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id = p.id
                  LEFT JOIN episodes e ON e.id = i.episode_id WHERE p.id = ? GROUP BY p.id",
                 [id],
             )?;
@@ -990,6 +1009,35 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             let pid = wr(core, move |c| create_playlist(c, &name, &ids)).await?;
             core.data_changed("playlists");
             json!(pid)
+        }
+        // Smart playlists (see smartlist.rs): create one with a name and rules (returns its id), change the rules of one (an ordinary
+        // playlist stays ordinary), and the number and length of the episodes rules would find now (preview in the editor)
+        "playlists:createSmart" => {
+            let name = arg_s(a, 0);
+            let rules = crate::smartlist::clean(arg(a, 1)).ok_or_else(|| anyhow::anyhow!("invalid rules"))?.to_string();
+            let pid = wr(core, move |c| {
+                let now = now_ms();
+                let uid = hex::encode(rand::random::<[u8; 16]>());
+                exec(c, "INSERT INTO playlists(name, created_at, updated_at, uid, rules) VALUES(?, ?, ?, ?, ?)", params![clean_name(&name), now, now, uid, rules])?;
+                Ok(c.last_insert_rowid())
+            })
+            .await?;
+            core.data_changed("playlists");
+            json!(pid)
+        }
+        "playlists:setRules" => {
+            let rules = crate::smartlist::clean(arg(a, 1)).ok_or_else(|| anyhow::anyhow!("invalid rules"))?.to_string();
+            wr(core, move |c| exec(c, "UPDATE playlists SET rules=?, updated_at=? WHERE id=? AND rules IS NOT NULL", params![rules, now_ms(), id])).await?;
+            core.data_changed("playlists");
+            Value::Null
+        }
+        "playlists:preview" => {
+            let rules = crate::smartlist::clean(arg(a, 0)).ok_or_else(|| anyhow::anyhow!("invalid rules"))?;
+            rd(core, move |c| {
+                let (n, secs, _, _) = crate::smartlist::summary(c, &rules)?;
+                Ok(json!({ "n": n, "secs": secs }))
+            })
+            .await?
         }
         "playlists:rename" => {
             let name = clean_name(&arg_s(a, 1));
@@ -1010,7 +1058,10 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         "playlists:add" => {
             let ep = arg_i(a, 1);
             let added = wr(core, move |c| {
-                if one::<i64, _>(c, "SELECT 1 FROM playlist_items WHERE playlist_id=? AND episode_id=?", [id, ep])?.is_some() {
+                // (a smart playlist takes no episodes by hand; the UI does not offer it)
+                if one::<i64, _>(c, "SELECT 1 FROM playlist_items WHERE playlist_id=? AND episode_id=?", [id, ep])?.is_some()
+                    || crate::smartlist::rules_of(c, id)?.is_some()
+                {
                     return Ok(false);
                 }
                 exec(
@@ -1059,7 +1110,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         "playlists:play" => {
             let from = arg(a, 1).clone();
             let r = wr(core, move |c| {
-                let ids = col::<i64, _>(c, "SELECT episode_id FROM playlist_items WHERE playlist_id=? ORDER BY ord", [id])?;
+                let ids = playlist_ids(c, id)?;
                 let start = if from.is_null() { Some(0) } else { ids.iter().position(|x| Some(*x) == from.as_i64().or_else(|| from.as_f64().map(|f| f as i64))) };
                 let Some(start) = start.filter(|_| !ids.is_empty()) else { return Ok(None) };
                 let next: Vec<i64> = ids[start + 1..].to_vec();

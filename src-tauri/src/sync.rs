@@ -15,7 +15,7 @@
 //!   - Every value has the time stamp of its last change (columns *_ts, set by the triggers in db.rs). Merging takes the newer value per
 //!     field ('last change wins'); a value taken over keeps the time stamp of the device it came from, so it is not sent back as a change.
 //!     The queue is synchronised as a whole (the newest queue wins). Playlists are recognised by their uid; per playlist the newest version
-//!     wins as a whole (name and episodes, time = updated_at); a deleted playlist (playlist_gone) is deleted on the other devices unless it
+//!     wins as a whole (name and episodes or rules, time = updated_at); a deleted playlist (playlist_gone) is deleted on the other devices unless it
 //!     was changed there after the deletion.
 //!   - Podcasts and episodes are recognised by the feed address (normalised, see feeds::norm_url) and the guid of the episode; podcasts that
 //!     are subscribed on another device are subscribed here (the feed is loaded), episodes that are not known here yet are fetched by
@@ -30,7 +30,7 @@
 //!   shows: [[feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts]],
 //!   eps:   [[show index, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide]],
 //!   queue: { ts, items: [[show index, guid]] },
-//!   playlists: [[uid, name, ts, [[show index, guid]]]], plGone: [[uid, ts]],
+//!   playlists: [[uid, name, ts, [[show index, guid]], rules]], plGone: [[uid, ts]] (rules: of a smart playlist, since 3.3.3, else null),
 //!   marks: [[uid, show index, guid, at, note, ts, deleted]] (bookmarks, since 3.1.0; older versions ignore them),
 //!   settings: { values: { key: value }, ts: { key: ms } } (only if the device synchronises its settings) }
 
@@ -663,12 +663,14 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
     let items: Vec<Value> =
         rows(c, "SELECT e.show_id, e.guid FROM queue q JOIN episodes e ON e.id = q.episode_id ORDER BY q.ord", [])?.iter().filter_map(|r| Some(json!([ix(r)?, s(r, "guid")]))).collect();
     let mut playlists = vec![];
-    for p in rows(c, "SELECT id, uid, name, updated_at FROM playlists WHERE uid IS NOT NULL ORDER BY id", [])? {
+    for p in rows(c, "SELECT id, uid, name, updated_at, rules FROM playlists WHERE uid IS NOT NULL ORDER BY id", [])? {
         let its: Vec<Value> = rows(c, "SELECT e.show_id, e.guid FROM playlist_items i JOIN episodes e ON e.id = i.episode_id WHERE i.playlist_id=? ORDER BY i.ord", [i(&p, "id")])?
             .iter()
             .filter_map(|r| Some(json!([ix(r)?, s(r, "guid")])))
             .collect();
-        playlists.push(json!([s(&p, "uid"), s(&p, "name"), i(&p, "updated_at"), its]));
+        // (5th element: the rules of a smart playlist, null for an ordinary one - older versions ignore it)
+        let rules = p["rules"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).and_then(|v| crate::smartlist::clean(&v)).unwrap_or(Value::Null);
+        playlists.push(json!([s(&p, "uid"), s(&p, "name"), i(&p, "updated_at"), its, rules]));
     }
     let gone: Vec<Value> = rows(c, "SELECT uid, ts FROM playlist_gone", [])?.iter().map(|g| json!([s(g, "uid"), i(g, "ts")])).collect();
     let marks = crate::bookmarks::snapshot(c, &|sid| idx.get(&sid).copied())?;
@@ -959,6 +961,7 @@ fn merge_playlists(c: &Connection, docs: &[Value], aliases: &HashMap<String, i64
         ts: i64,
         items: Vec<Value>,
         ids: Vec<Option<i64>>,
+        rules: Option<String>,
     }
     let shows = show_map(c, aliases)?;
     let (mut remote, mut gone_r): (HashMap<String, Remote>, HashMap<String, i64>) = Default::default();
@@ -979,7 +982,8 @@ fn merge_playlists(c: &Connection, docs: &[Value], aliases: &HashMap<String, i64
             }
             if remote.get(uid).is_none_or(|o| ts > o.ts) {
                 let name: String = pl[1].as_str().filter(|x| !x.is_empty()).unwrap_or("Playlist").chars().take(200).collect();
-                remote.insert(uid.to_string(), Remote { name, ts, items: pl[3].as_array().cloned().unwrap_or_default(), ids: ids.clone() });
+                let rules = crate::smartlist::clean(&pl[4]).map(|r| r.to_string());
+                remote.insert(uid.to_string(), Remote { name, ts, items: pl[3].as_array().cloned().unwrap_or_default(), ids: ids.clone(), rules });
             }
         }
     }
@@ -987,7 +991,7 @@ fn merge_playlists(c: &Connection, docs: &[Value], aliases: &HashMap<String, i64
         return Ok(false);
     }
     let mut local: HashMap<String, Value> =
-        rows(c, "SELECT id, uid, name, updated_at FROM playlists WHERE uid IS NOT NULL", [])?.into_iter().map(|p| (s(&p, "uid").to_string(), p)).collect();
+        rows(c, "SELECT id, uid, name, updated_at, rules FROM playlists WHERE uid IS NOT NULL", [])?.into_iter().map(|p| (s(&p, "uid").to_string(), p)).collect();
     let gone_l: HashMap<String, i64> = rows(c, "SELECT uid, ts FROM playlist_gone", [])?.iter().map(|g| (s(g, "uid").to_string(), i(g, "ts"))).collect();
     let mut changed = false;
     for (uid, ts) in &gone_r {
@@ -1032,7 +1036,8 @@ fn merge_playlists(c: &Connection, docs: &[Value], aliases: &HashMap<String, i64
         let ts = if complete { p.ts } else { p.ts - 1 };
         if let Some(l) = l {
             let cur: Vec<i64> = crate::db::col(c, "SELECT episode_id FROM playlist_items WHERE playlist_id=? ORDER BY ord", [i(l, "id")])?;
-            if s(l, "name") == p.name && cur == want {
+            let lr = l["rules"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).and_then(|v| crate::smartlist::clean(&v)).map(|r| r.to_string());
+            if s(l, "name") == p.name && cur == want && lr == p.rules {
                 if i(l, "updated_at") != ts {
                     exec(c, "UPDATE playlists SET updated_at=? WHERE id=?", params![ts, i(l, "id")])?;
                 }
@@ -1041,11 +1046,11 @@ fn merge_playlists(c: &Connection, docs: &[Value], aliases: &HashMap<String, i64
         }
         let id = match l {
             Some(l) => {
-                exec(c, "UPDATE playlists SET name=?, updated_at=? WHERE id=?", params![p.name, ts, i(l, "id")])?;
+                exec(c, "UPDATE playlists SET name=?, updated_at=?, rules=? WHERE id=?", params![p.name, ts, p.rules, i(l, "id")])?;
                 i(l, "id")
             }
             None => {
-                exec(c, "INSERT INTO playlists(name, created_at, updated_at, uid) VALUES(?, ?, ?, ?)", params![p.name, p.ts, ts, uid])?;
+                exec(c, "INSERT INTO playlists(name, created_at, updated_at, uid, rules) VALUES(?, ?, ?, ?, ?)", params![p.name, p.ts, ts, uid, p.rules])?;
                 c.last_insert_rowid()
             }
         };
@@ -1139,6 +1144,8 @@ mod tests {
             exec(c, "INSERT INTO playlists(name, created_at, updated_at, uid) VALUES('L', 1, 1, '0123456789abcdef')", [])?;
             exec(c, "INSERT INTO playlist_items(playlist_id, episode_id, ord) VALUES(1, 1, 1)", [])?;
             exec(c, "UPDATE playlists SET updated_at=10 WHERE id=1", [])?;
+            // (a smart playlist: only its rules travel)
+            exec(c, r#"INSERT INTO playlists(name, created_at, updated_at, uid, rules) VALUES('S', 1, 7, 'fedcba9876543210', '{"match":"all","conds":[{"k":"state","v":"unplayed"}],"sort":"oldest","limit":3}')"#, [])?;
             Ok(())
         })
         .unwrap();
@@ -1159,6 +1166,13 @@ mod tests {
             assert_eq!(one::<i64, _>(c, "SELECT subscribed FROM shows WHERE id=1", [])?, Some(1));
             assert_eq!(crate::db::col::<i64, _>(c, "SELECT episode_id FROM queue ORDER BY ord", [])?, vec![2]);
             assert_eq!(one::<String, _>(c, "SELECT name FROM playlists WHERE uid='0123456789abcdef'", [])?.as_deref(), Some("L"));
+            assert_eq!(one::<String, _>(c, "SELECT rules FROM playlists WHERE uid='0123456789abcdef'", [])?, None);
+            let sid = one::<i64, _>(c, "SELECT id FROM playlists WHERE uid='fedcba9876543210'", [])?.unwrap();
+            let rules = crate::smartlist::rules_of(c, sid)?.unwrap();
+            assert_eq!(rules["sort"], "oldest");
+            assert_eq!(rules["limit"], 3);
+            // (on B episode 1 is unplayed too: both unplayed episodes, the oldest first)
+            assert_eq!(crate::smartlist::ids(c, &rules)?, vec![1, 2]);
             assert!(has_show(c, 1));
             Ok(())
         })

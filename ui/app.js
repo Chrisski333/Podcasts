@@ -725,8 +725,8 @@ async function refreshLists() {
 }
 
 /* ================= Playlists ================= */
-// Number of episodes and length of a playlist ('12 episodes · 5 hrs 10 min')
-const playlistInfo = (p) => [t('info.epsCount', { n: p.n }), p.secs ? fmtDur(p.secs) : ''].filter(Boolean).join(' · ');
+// Number of episodes and length of a playlist ('12 episodes · 5 hrs 10 min'); a smart playlist is named as such
+const playlistInfo = (p) => [p.rules ? t('smart.badge') : '', t('info.epsCount', { n: p.n }), p.secs ? fmtDur(p.secs) : ''].filter(Boolean).join(' · ');
 // Picture of a playlist: with episodes of one podcast its cover; with several podcasts their covers side by side like the apps in a
 // folder on Android (2×2 up to 4 podcasts, 3×3 up to 9, 4×4 up to 16; with more than 16 the first 15 and a field with three dots);
 // an empty playlist shows the placeholder with its icon
@@ -772,6 +772,7 @@ async function deletePlaylist(p, leave) {
 function playlistMenu(p, x, y) {
   popup(x, y, [
     { label: t('pl.play'), icon: 'play', run: () => playPlaylist(p) },
+    ...(p.rules ? [{ label: t('smart.edit'), icon: 'sliders', run: () => openSmartEditor(p) }] : []),
     { label: t('pl.rename'), icon: 'playlist', run: () => renamePlaylist(p) },
     '-',
     { label: t('pl.delete'), icon: 'trash', run: () => deletePlaylist(p, false) },
@@ -780,7 +781,8 @@ function playlistMenu(p, x, y) {
 // Menu 'Add to playlist': the playlists (a check mark at the ones that contain the episode already is not needed - adding twice is
 // reported) and 'New playlist…', which asks for a name and creates the playlist with this episode
 async function playlistPicker(e, x, y, keep) {
-  const list = await api.playlists.list();
+  // (smart playlists fill themselves - episodes cannot be added to them by hand)
+  const list = (await api.playlists.list()).filter((p) => !p.rules);
   popup(x, y, [
     ...list.map((p) => ({ label: `${p.name} (${p.n})`, icon: 'playlist', run: async () => { toast(t((await api.playlists.add(p.id, e.id)) ? 'pl.added' : 'pl.already', { n: p.name })); } })),
     ...(list.length ? ['-'] : []),
@@ -790,6 +792,96 @@ async function playlistPicker(e, x, y, keep) {
     } },
   ]);
 }
+/* ---------- Smart playlists (see smartlist.rs) ---------- */
+// The kinds of rules in the order of the menu, and the value a new rule of each kind starts with
+const SMART_KINDS = ['state', 'shows', 'cats', 'langs', 'downloaded', 'saved', 'minDur', 'maxDur', 'age', 'text'];
+const SMART_START = { state: 'unplayed', shows: [], cats: [], langs: [], downloaded: true, saved: true, minDur: 10, maxDur: 30, age: 7, text: '' };
+const SMART_SORTS = ['newest', 'oldest', 'shortest', 'longest', 'show'];
+// Editor of a smart playlist: p = the playlist to change, or null for a new one. Name (only when new), 'all rules' / 'at least one
+// rule', the rules (each: kind, value, remove), sort order and highest number. Below the number and length of the episodes the rules
+// find now, updated while editing. Saving creates the playlist (and opens it) or stores the new rules.
+async function openSmartEditor(p) {
+  closeOverlay();
+  const r = p && p.rules ? JSON.parse(JSON.stringify(p.rules)) : { match: 'all', conds: [{ k: 'state', v: 'unplayed' }], sort: 'newest', limit: 0 };
+  const sel = (opts, value, onchange, label) => {
+    const el = h('select', { class: 'sel inp', 'aria-label': label }, opts.map(([v, l]) => h('option', { value: String(v), ...(String(v) === String(value) ? { selected: '' } : {}) }, l)));
+    el.onchange = () => onchange(el.value);
+    return el;
+  };
+  const numInp = (value, max, onchange, label) => {
+    const el = h('input', { class: 'inp sm-num', type: 'number', min: '0', max: String(max), step: '1', value: String(value), 'aria-label': label });
+    el.oninput = () => onchange(Math.max(0, Math.min(max, Math.round(+el.value || 0))));
+    return el;
+  };
+  // a list of check boxes (podcasts, categories, languages); the rule holds the chosen values
+  const checks = (c, items, label) => h('div', { class: 'sm-box', role: 'group', 'aria-label': label }, items.length ? items.map(([v, l]) => {
+    const cb = h('input', { type: 'checkbox', ...(c.v.includes(v) ? { checked: '' } : {}) });
+    cb.onchange = () => { c.v = cb.checked ? [...c.v, v] : c.v.filter((x) => x !== v); changed(); };
+    return h('label', { class: 'chk' }, cb, h('span', null, l));
+  }) : h('div', { class: 'ro' }, t('smart.nothing')));
+  const kindName = (k) => t('smart.k.' + k);
+  // the value control of a rule
+  const valueOf = (c) => {
+    const name = kindName(c.k);
+    switch (c.k) {
+      case 'state': return sel(['unplayed', 'played', 'started', 'new'].map((v) => [v, t('smart.s.' + v)]), c.v, (v) => { c.v = v; changed(); }, name);
+      case 'downloaded': case 'saved': return sel([['true', t('smart.yes')], ['false', t('smart.no')]], c.v, (v) => { c.v = v === 'true'; changed(); }, name);
+      case 'minDur': case 'maxDur': return h('span', { class: 'sm-unit' }, numInp(c.v, 1440, (v) => { c.v = v; changed(); }, name), t('smart.minutes'));
+      case 'age': return h('span', { class: 'sm-unit' }, numInp(c.v, 3650, (v) => { c.v = v; changed(); }, name), t('smart.days'));
+      case 'text': { const el = h('input', { class: 'inp', type: 'text', value: c.v, spellcheck: 'false', 'aria-label': name }); el.oninput = () => { c.v = el.value; changed(); }; return el; }
+      case 'shows': return checks(c, [...state.shows].sort((a, b) => a.title.localeCompare(b.title, LOC)).map((s) => [s.feed_url, s.title]), name);
+      case 'cats': return checks(c, filterCats(), name);
+      case 'langs': return checks(c, filterLangs(), name);
+    }
+    return null;
+  };
+  const rulesHost = h('div', { class: 'sm-rules' });
+  const drawRules = () => {
+    rulesHost.replaceChildren(...r.conds.map((c, k) => h('div', { class: 'sm-rule' },
+      h('div', { class: 'sm-line' },
+        sel(SMART_KINDS.map((x) => [x, kindName(x)]), c.k, (x) => { r.conds[k] = { k: x, v: JSON.parse(JSON.stringify(SMART_START[x])) }; drawRules(); changed(); }, t('smart.kind')),
+        ...(['shows', 'cats', 'langs'].includes(c.k) ? [] : [valueOf(c)]),
+        h('button', { class: 'icon-btn', title: t('smart.remove'), 'aria-label': t('smart.remove'), html: icon('close', 16), onclick: () => { r.conds.splice(k, 1); drawRules(); changed(); } })),
+      ['shows', 'cats', 'langs'].includes(c.k) ? valueOf(c) : null)));
+    if (!r.conds.length) rulesHost.append(h('div', { class: 'ro' }, t('smart.noRules')));
+  };
+  // number and length of what the rules find now (a little after the last change)
+  const preview = h('div', { class: 'ro sm-preview', 'aria-live': 'polite' });
+  let timer = 0, seq = 0;
+  const changed = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const my = ++seq, x = await api.playlists.preview(r).catch(() => null);
+      if (my === seq && x) preview.textContent = t('smart.now', { x: [t('info.epsCount', { n: x.n }), x.secs ? fmtDur(x.secs) : ''].filter(Boolean).join(' · ') });
+    }, 250);
+  };
+  const name = h('input', { class: 'inp', type: 'text', value: t('smart.defaultName'), spellcheck: 'false', 'aria-label': t('smart.name') });
+  const save = async () => {
+    if (p) { await api.playlists.setRules(p.id, r); closeOverlay(); toast(t('smart.saved')); return; }
+    const n = name.value.trim() || t('smart.defaultName');
+    const id = await api.playlists.createSmart(n, r);
+    closeOverlay(); toast(t('pl.created', { n })); go({ name: 'playlist', id });
+  };
+  const fld = (label, ctl) => h('div', { class: 'fld' }, h('label', null, label), ctl);
+  const sheet = h('div', { class: 'sheet export smart', role: 'dialog', 'aria-label': p ? t('smart.editTitle') : t('smart.newTitle') },
+    h('button', { class: 'icon-btn x', title: t('set.close'), onclick: closeOverlay, html: icon('close', 18) }),
+    h('h2', null, p ? t('smart.editTitle') : t('smart.newTitle')),
+    h('div', { class: 'set-ver left' }, t('smart.hint')),
+    p ? null : fld(t('smart.name'), name),
+    fld(t('smart.match'), sel([['all', t('smart.all')], ['any', t('smart.any')]], r.match, (v) => { r.match = v; changed(); }, t('smart.match'))),
+    rulesHost,
+    h('button', { class: 'btn sec sm-add', onclick: () => { if (r.conds.length >= 20) return; r.conds.push({ k: 'state', v: 'unplayed' }); drawRules(); changed(); } }, ic('plus', 16), t('smart.add')),
+    h('div', { class: 'sm-two' },
+      fld(t('smart.sort'), sel(SMART_SORTS.map((v) => [v, t('smart.sort.' + v)]), r.sort, (v) => { r.sort = v; changed(); }, t('smart.sort'))),
+      fld(t('smart.limit'), h('span', { class: 'sm-unit' }, numInp(r.limit || 0, 1000, (v) => { r.limit = v; changed(); }, t('smart.limit')), t('smart.limitHint')))),
+    preview,
+    h('div', { class: 'btns end' }, h('button', { class: 'btn sec', onclick: closeOverlay }, t('info.cancel')), h('button', { class: 'btn', onclick: save }, p ? t('pl.save') : t('pl.create'))));
+  drawRules(); changed();
+  overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
+  (p ? sheet.querySelector('select') : name).focus();
+  if (!p) name.select();
+}
+
 // Small dialogs: a name (resolves to the trimmed text or null) and a confirmation (true / false); Esc / Cancel = null / false
 function askName(title, value, okLabel) {
   return new Promise((resolve) => {
@@ -1465,7 +1557,9 @@ const VIEWS = {
     let list = await api.playlists.list();
     if (q) list = list.filter((p) => p.name.toLocaleLowerCase(LOC).includes(q.toLocaleLowerCase(LOC)));
     const page = h('div', { class: 'page' }, pageHead(t('nav.playlists'), [list.length ? t('pl.countN', { n: list.length }) : '', searchSub(q)].filter(Boolean).join(' · '),
-      h('button', { class: 'btn sec', onclick: async () => { const name = await askName(t('pl.newTitle'), t('pl.defaultName'), t('pl.create')); if (name) { const id = await api.playlists.create(name, []); toast(t('pl.created', { n: name })); go({ name: 'playlist', id }); } } }, ic('plus', 16), t('pl.new'))));
+      h('div', { class: 'btns' },
+        h('button', { class: 'btn sec', onclick: () => openSmartEditor(null) }, ic('sliders', 16), t('smart.new')),
+        h('button', { class: 'btn sec', onclick: async () => { const name = await askName(t('pl.newTitle'), t('pl.defaultName'), t('pl.create')); if (name) { const id = await api.playlists.create(name, []); toast(t('pl.created', { n: name })); go({ name: 'playlist', id }); } } }, ic('plus', 16), t('pl.new')))));
     main.append(page);
     const body = h('div');
     page.append(body);
@@ -1505,14 +1599,16 @@ const VIEWS = {
       h('div', { class: 'show-head pl-head' }, coverHost,
         h('div', { style: 'flex:1;min-width:0' }, title, info,
           h('div', { class: 'btns' }, playBtn,
+            p.rules ? h('button', { class: 'btn sec', onclick: () => openSmartEditor(p) }, ic('sliders', 16), t('smart.edit')) : null,
             h('button', { class: 'btn sec', onclick: () => renamePlaylist(p) }, t('pl.rename')),
             h('button', { class: 'btn sec', onclick: () => deletePlaylist(p, true) }, ic('trash', 16), t('pl.delete'))))),
       h('div', { class: 'page-h', style: 'margin-top:8px' }, epsHead, q ? h('span', { class: 'sub' }, searchSub(q)) : null),
-      episodeList({ kind: 'playlist', playlistId: p.id, q, fields }, { empty: q ? noHits(q) : h('div', { class: 'empty sm' }, t('pl.empty')),
+      episodeList({ kind: 'playlist', playlistId: p.id, q, fields }, { empty: q ? noHits(q) : h('div', { class: 'empty sm' }, t(p.rules ? 'smart.empty' : 'pl.empty')),
         // starting an episode here: the following episodes of the playlist become 'Up next'
         play: (ep) => playFromPlaylist(p.id, ep.id),
-        reorder: q ? null : { key: 'pl' + p.id, move: (id, to) => api.playlists.move(p.id, id, to) },
-        menu: (ep) => [
+        // (a smart playlist has the order of its rules: no moving or removing by hand)
+        reorder: q || p.rules ? null : { key: 'pl' + p.id, move: (id, to) => api.playlists.move(p.id, id, to) },
+        menu: (ep) => p.rules ? [] : [
           { label: t('m.up'), icon: 'chevron', run: () => api.playlists.move(p.id, ep.id, 'up') },
           { label: t('m.down'), icon: 'chevron', run: () => api.playlists.move(p.id, ep.id, 'down') },
           { label: t('m.top'), icon: 'chevron', run: () => api.playlists.move(p.id, ep.id, 'top') },

@@ -786,3 +786,19 @@ select.inp { height: 32px; padding: 0 8px; max-width: none; }
 
 /* Podroll (3.3.2, see podCard in app.js): the check mark before 'Subscribed' on the card of a podcast already subscribed */
 .card.pod .a svg { vertical-align: -1px; margin-right: 4px; color: var(--accent); }
+
+/* Smart playlists: the rule editor (see openSmartEditor in app.js) */
+.sheet.smart .sm-rules { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 10px; }
+.sheet.smart .sm-rule { border: 1px solid var(--line); border-radius: var(--radius-in); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.sheet.smart .sm-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sheet.smart .sm-line > .sel { flex: 0 1 220px; }
+.sheet.smart .sm-line > .inp:not(.sel), .sheet.smart .sm-line > .sel + .sel { flex: 1 1 160px; }
+.sheet.smart .sm-line > .icon-btn { margin-left: auto; }
+.sheet.smart .sm-unit { display: inline-flex; align-items: center; gap: 8px; color: var(--fg2); }
+.sheet.smart .sm-num { width: 90px; }
+.sheet.smart .sm-box { max-height: 170px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 12px; }
+.sheet.smart .sm-box .chk { display: flex; align-items: center; gap: 8px; padding: 3px 2px; cursor: pointer; min-width: 0; }
+.sheet.smart .sm-box .chk span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet.smart .sm-two { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
+.sheet.smart .sm-two .fld { flex: 1 1 220px; }
+.sheet.smart .sm-preview { font-weight: 600; color: var(--fg); }

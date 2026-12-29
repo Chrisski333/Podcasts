@@ -1,5 +1,5 @@
 //! Integration with the operating system: progress of the downloads on the taskbar button / Dock icon, keeping the computer awake, the
-//! menu bar of macOS, the color scheme of the window, notifications and the system dialogs (open/save files, choose folders).
+//! menu bar of macOS, the icon in the system tray / menu bar (since 3.5.0), the color scheme of the window, notifications and the system dialogs (open/save files, choose folders).
 //!
 //! Playback controls outside the window (media keys, the media overlay of Windows, 'Now Playing' of macOS, MPRIS on Linux) come from the
 //! Media Session API of the WebView, which the UI fills (navigator.mediaSession in app.js) - no code of its own is needed here.
@@ -19,7 +19,7 @@ use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri_plugin_dialog::DialogExt;
 
 /// English texts of the menu (used until the UI sends the texts of the chosen language, see 'menu:labels')
-const MENU_EN: [(&str, &str); 47] = [
+const MENU_EN: [(&str, &str); 52] = [
     ("about", "About AUTEVICO Mediaverse Podcasts"), ("settings", "Settings…"), ("hide", "Hide Podcasts"), ("hideOthers", "Hide Others"),
     ("showAll", "Show All"), ("quit", "Quit Podcasts"), ("file", "File"), ("addFeed", "Add Feed…"), ("import", "Import OPML…"),
     ("export", "Export OPML…"), ("refresh", "Refresh All"), ("close", "Close Window"), ("edit", "Edit"), ("undo", "Undo"), ("redo", "Redo"),
@@ -30,6 +30,8 @@ const MENU_EN: [(&str, &str); 47] = [
     ("fwd", "Skip Forward"), ("window", "Window"), ("minimize", "Minimize"), ("zoom", "Zoom"), ("front", "Bring All to Front"), ("help", "Help"),
     ("helpItem", "AUTEVICO Mediaverse Podcasts Help"), ("services", "Services"), ("transcripts", "Transcripts"), ("bookmarks", "Bookmarks"),
     ("favorites", "Favorites"),
+    // (the menu of the tray icon, since 3.5.0)
+    ("trayShow", "Show Window"), ("trayPlay", "Play"), ("trayPause", "Pause"), ("trayIdle", "Nothing playing"), ("mini", "Mini Player"),
 ];
 
 /// State of the menu: texts and the switches that show or hide entries
@@ -64,6 +66,167 @@ pub struct Platform {
     /// keeps the device from sleeping while audio plays)
     #[cfg(desktop)]
     awake: Mutex<Option<keepawake::KeepAwake>>,
+    /// The tray icon (see update_tray): what it shows now
+    tray: Mutex<TrayState>,
+    /// The window as it was before the mini player (see set_mini); None = not in the mini player
+    #[cfg(desktop)]
+    mini: Mutex<Option<MiniPrev>>,
+}
+
+/// Size, position and state of the window before it became the mini player (restored when it leaves it)
+#[cfg(desktop)]
+struct MiniPrev {
+    size: Option<tauri::PhysicalSize<u32>>,
+    pos: Option<tauri::PhysicalPosition<i32>>,
+    maximized: bool,
+}
+
+/// The mini player (since 3.5.0): the main window becomes small (420 x 150), stays in front of other windows and moves to the bottom
+/// right corner of its screen; the UI shows only the player then (class 'mini', see app.js). Off again: size, position and a maximised
+/// state come back. The playback is not interrupted - it is the same window. Returns whether the window is the mini player now.
+/// (desktop only; Android/iOS always false)
+#[cfg(mobile)]
+pub fn set_mini(_core: &Arc<Core>, _on: bool) -> bool {
+    false
+}
+#[cfg(desktop)]
+pub fn set_mini(core: &Arc<Core>, on: bool) -> bool {
+    use tauri::{LogicalSize, PhysicalPosition};
+    let Some(w) = core.app.get_webview_window("main") else { return false };
+    let mut prev = lock(&core.platform.mini);
+    if on && prev.is_none() {
+        let maximized = w.is_maximized().unwrap_or(false);
+        *prev = Some(MiniPrev { size: w.inner_size().ok(), pos: w.outer_position().ok(), maximized });
+        let _ = w.set_fullscreen(false);
+        if maximized {
+            let _ = w.unmaximize();
+        }
+        let (mw, mh) = (420.0, 150.0);
+        let _ = w.set_min_size(Some(LogicalSize::new(320.0, 130.0)));
+        let _ = w.set_size(LogicalSize::new(mw, mh));
+        let _ = w.set_always_on_top(true);
+        // Bottom right of the usable area of the screen (without the taskbar / Dock), 24 points from its edges
+        if let Ok(Some(m)) = w.current_monitor() {
+            let a = m.work_area();
+            let f = m.scale_factor();
+            let (ww, wh) = w.outer_size().map(|s| (s.width as f64, s.height as f64)).unwrap_or((mw * f, mh * f));
+            let x = a.position.x as f64 + a.size.width as f64 - ww - 24.0 * f;
+            let y = a.position.y as f64 + a.size.height as f64 - wh - 24.0 * f;
+            let _ = w.set_position(PhysicalPosition::new(x.max(a.position.x as f64) as i32, y.max(a.position.y as f64) as i32));
+        }
+    } else if !on && let Some(p) = prev.take() {
+        let _ = w.set_always_on_top(false);
+        let _ = w.set_min_size(Some(LogicalSize::new(900.0, 600.0)));
+        if let Some(sz) = p.size {
+            let _ = w.set_size(sz);
+        }
+        if let Some(pos) = p.pos {
+            let _ = w.set_position(pos);
+        }
+        if p.maximized {
+            let _ = w.maximize();
+        }
+    }
+    prev.is_some()
+}
+
+/// State of the tray icon: the loaded episode and whether it plays (from the UI, see 'app:playing'), and the contents the icon was last
+/// built with (to rebuild its menu only when something changed)
+#[derive(Default)]
+#[cfg_attr(mobile, allow(dead_code))] // (only read by the tray icon of the desktop)
+struct TrayState {
+    title: String,
+    playing: bool,
+    built: Option<String>,
+}
+
+/// The UI reports the loaded episode (its title, empty = none) and whether it plays: updates the tray icon
+pub fn set_now_playing(core: &Arc<Core>, title: &str, playing: bool) {
+    {
+        let mut t = lock(&core.platform.tray);
+        t.title = title.chars().take(80).collect();
+        t.playing = playing;
+    }
+    update_tray(core);
+}
+
+/// The icon in the system tray (Windows: notification area; Linux: the indicator area of the desktop; macOS: an extra in the menu bar),
+/// shown while the setting 'tray' is on. Its menu: the loaded episode (as a disabled line), play/pause, skip back/forward, the mini
+/// player, show the window and quit. Its clicks arrive like clicks of the menu bar (menu_event); a left click on the icon itself brings
+/// the window to the front (Windows; Linux and macOS open the menu). The menu is rebuilt only when its contents changed.
+/// (no-op on Android/iOS)
+#[cfg(mobile)]
+pub fn update_tray(_core: &Arc<Core>) {}
+#[cfg(desktop)]
+pub fn update_tray(core: &Arc<Core>) {
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    const ID: &str = "podcasts";
+    let app = &core.app;
+    if !core.set().b("tray") {
+        lock(&core.platform.tray).built = None;
+        let _ = app.remove_tray_by_id(ID);
+        return;
+    }
+    let labels = lock(&core.platform.menu).labels.clone();
+    let l = |k: &str| labels.get(k).cloned().unwrap_or_default();
+    let (title, playing) = {
+        let t = lock(&core.platform.tray);
+        (t.title.clone(), t.playing)
+    };
+    // The contents: when they are the same as last time, nothing is to be done
+    let sig = format!("{title}\u{1}{playing}\u{1}{}", labels.values().map(String::as_str).collect::<Vec<_>>().join("\u{1}"));
+    if app.tray_by_id(ID).is_some() && lock(&core.platform.tray).built.as_deref() == Some(sig.as_str()) {
+        return;
+    }
+    let menu = (|| -> tauri::Result<Menu<tauri::Wry>> {
+        let item = |id: &str, text: String, on: bool| MenuItemBuilder::with_id(id, text).enabled(on).build(app);
+        let has = !title.is_empty();
+        MenuBuilder::new(app)
+            .item(&item("trayNow", if has { title.clone() } else { l("trayIdle") }, false)?)
+            .item(&PredefinedMenuItem::separator(app)?)
+            .item(&item("playPause", l(if playing { "trayPause" } else { "trayPlay" }), has)?)
+            .item(&item("back", l("back"), has)?)
+            .item(&item("fwd", l("fwd"), has)?)
+            .item(&PredefinedMenuItem::separator(app)?)
+            .item(&item("mini", l("mini"), true)?)
+            .item(&item("front", l("trayShow"), true)?)
+            .item(&PredefinedMenuItem::separator(app)?)
+            .item(&item("quitApp", l("quit"), true)?)
+            .build()
+    })();
+    let Ok(menu) = menu else { return };
+    let tip = if title.is_empty() { APP_NAME.to_string() } else { format!("{APP_NAME}\n{title}") };
+    if let Some(tray) = app.tray_by_id(ID) {
+        let _ = tray.set_menu(Some(menu));
+        let _ = tray.set_tooltip(Some(&tip));
+    } else {
+        let mut b = TrayIconBuilder::with_id(ID)
+            .menu(&menu)
+            .tooltip(&tip)
+            // (Windows: the left button brings the window to the front, the right one opens the menu; macOS opens the menu with either)
+            .show_menu_on_left_click(cfg!(target_os = "macos"))
+            .on_tray_icon_event(|tray, e| {
+                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e
+                    && let Some(core) = tray.app_handle().try_state::<Arc<Core>>()
+                {
+                    core.show_window();
+                }
+            });
+        if let Some(icon) = app.default_window_icon() {
+            b = b.icon(icon.clone());
+        }
+        // (fails where the desktop has no tray, e.g. some Linux desktops without an indicator extension: the program goes on without it)
+        if b.build(app).is_err() {
+            return;
+        }
+    }
+    lock(&core.platform.tray).built = Some(sig);
+}
+
+/// May closing the window leave the program running in the tray? (Windows/Linux with the tray icon and 'closeToTray' on; macOS always
+/// only hides the window, see create_window in lib.rs)
+pub fn close_to_tray(core: &Arc<Core>) -> bool {
+    cfg!(desktop) && core.set().b("tray") && core.set().b("closeToTray") && lock(&core.platform.tray).built.is_some()
 }
 
 /// true if the program builds its own menu bar: always on macOS (which always shows one); PODCASTS_MAC_MENU=1 builds it on other systems
@@ -171,6 +334,7 @@ pub fn set_menu_labels(core: &Arc<Core>, d: &Value) {
     if mac_menu() {
         build_menu(core);
     }
+    update_tray(core);
 }
 
 /// Builds the menu bar (macOS): its texts come from the UI. A click sends 'menu:cmd' with the command name to the UI, which carries it
@@ -251,6 +415,8 @@ pub fn build_menu(core: &Arc<Core>) {
             .item(&PredefinedMenuItem::minimize(app, Some(&l("minimize")))?)
             .item(&PredefinedMenuItem::maximize(app, Some(&l("zoom")))?)
             .item(&sep()?)
+            .item(&item("mini", l("mini"), Some("CmdOrCtrl+Shift+M"))?)
+            .item(&sep()?)
             .item(&item("front", l("front"), None)?)
             .build()?;
         let help = SubmenuBuilder::new(app, l("help")).item(&item("help", l("helpItem"), Some("CmdOrCtrl+?"))?).build()?;
@@ -265,7 +431,14 @@ pub fn build_menu(core: &Arc<Core>) {
 pub fn menu_event(core: &Arc<Core>, id: &str) {
     if id == "front" {
         core.show_window();
+    } else if id == "quitApp" {
+        // (from the tray menu: quits as Cmd+Q does - the window may only be hidden)
+        core.app.exit(0);
     } else {
+        // (the mini player needs the window: it is shown first)
+        if id == "mini" {
+            core.show_window();
+        }
         core.emit("menu:cmd", Value::String(id.to_string()));
     }
 }

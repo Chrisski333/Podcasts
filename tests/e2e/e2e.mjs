@@ -53,6 +53,7 @@ const feed = (n) => `<?xml version="1.0" encoding="UTF-8"?>
 <itunes:category text="Science"/><itunes:image href="http://127.0.0.1:${port}/img/${n}.png"/>
 ${[1, 2, 3].map((i) => `<item><title>Episode ${n}.${i}</title><guid>t${n}-e${i}</guid><pubDate>${new Date(Date.now() - i * 864e5).toUTCString()}</pubDate>
 <description>Description of episode ${n}.${i}</description><enclosure url="http://127.0.0.1:${port}/a/${n}-${i}.wav" type="audio/wav" length="${AUDIO.length}"/>
+${n === 2 && i === 1 ? `<podcast:soundbite startTime="0.4" duration="1">Best bit</podcast:soundbite><podcast:soundbite startTime="1" duration="1"/>` : ''}
 ${n === 2 && i === 1 ? `<podcast:alternateEnclosure type="audio/wav" bitrate="8000" length="2000" title="Small"><podcast:source uri="http://127.0.0.1:${port}/a/2-1-small.wav"/></podcast:alternateEnclosure>` : ''}
 <itunes:duration>2</itunes:duration></item>`).join('\n')}
 </channel></rss>`;
@@ -723,6 +724,59 @@ try {
     await call(A.d, 'shows.unsubscribe', r14.showId);
     await call(A.d, 'settings.set', { trModel: '' });
   }
+
+  /* 5f10. soundbites (since 3.5.0): from the feed, in the episode window and 'Now playing', a click plays just the part */
+  step('soundbites');
+  assert.deepEqual((await call(A.d, 'eps.extras', e2(1).id)).soundbites, [{ start: 0.4, dur: 1, title: 'Best bit' }, { start: 1, dur: 1, title: '' }]);
+  await A.d.executeAsyncScript(`const done = arguments[0]; openEpisode(${e2(1).id}).then(() => setTimeout(done, 700));`);
+  assert.deepEqual(await A.d.executeScript(`return [...document.querySelectorAll('.sheet .sb-i .ch-t')].map((x) => x.textContent)`), ['Best bit', 'Soundbite at 0:01']);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'soundbites.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript(`document.querySelector('.sheet .sb-play').click()`);
+  let clip = null;
+  for (let k = 0; k < 40 && !(clip && clip.paused && clip.t > 1); k++) { await sleep(150); clip = await A.d.executeScript('return { paused: media.paused, t: media.currentTime, id: state.ep && state.ep.id, clip: !!state.clip }'); }
+  assert.ok(clip.paused && clip.id === e2(1).id && !clip.clip && clip.t >= 1.3 && clip.t < 1.95, 'stopped at the end of the part: ' + JSON.stringify(clip));
+  await A.d.executeScript('closeOverlay()');
+
+  /* 5f11. mini player and tray icon (since 3.5.0): the window becomes small with only the player, and back; the tray setting */
+  step('mini player and tray icon');
+  const size0 = await A.d.executeScript('return [innerWidth, innerHeight]');
+  await A.d.executeAsyncScript('const done = arguments[0]; toggleMini().then(() => setTimeout(done, 800));');
+  const mini = await A.d.executeScript(`return { on: document.documentElement.classList.contains('mini'), w: innerWidth, h: innerHeight,
+    side: getComputedStyle($('#sidebar')).display, play: getComputedStyle($('#p-play')).display, pressed: $('#p-mini').getAttribute('aria-pressed') }`);
+  assert.ok(mini.on && mini.pressed === 'true' && mini.side === 'none' && mini.play !== 'none', JSON.stringify(mini));
+  assert.ok(mini.w <= 460 && mini.h <= 200, 'small window: ' + JSON.stringify(mini));
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'mini.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeAsyncScript('const done = arguments[0]; menuCommand("mini"); setTimeout(done, 800);');
+  const full = await A.d.executeScript(`return { on: document.documentElement.classList.contains('mini'), w: innerWidth, h: innerHeight }`);
+  assert.ok(!full.on && Math.abs(full.w - size0[0]) < 40 && Math.abs(full.h - size0[1]) < 40, 'back to the size before: ' + JSON.stringify([size0, full]));
+  await A.d.executeAsyncScript('const done = arguments[0]; settingsTab = "ui"; openSettings().then(() => setTimeout(done, 300));');
+  const trayChecks = await A.d.executeScript(`return [...document.querySelectorAll('.set-panel[data-tab="ui"] .set-check')].map((l) => [l.textContent, l.querySelector('input').checked, l.querySelector('input').disabled])
+    .filter(([x]) => /notification area/.test(x))`);
+  assert.deepEqual(trayChecks, [['Show an icon in the notification area of the taskbar', true, false], ['Keep running in the notification area when the window is closed', false, false]]);
+  await A.d.executeScript('closeOverlay()');
+  await call(A.d, 'settings.set', { tray: false });
+  await call(A.d, 'settings.set', { tray: true });
+  assert.equal((await call(A.d, 'settings.get')).tray, true);
+
+  /* 5f12. sharing playlists (since 3.5.0, playlistshare.rs): a podcast list becomes a playlist - a subscribed podcast, one loaded without
+     subscribing it, an episode that is gone; a file that is no podcast list. (Saving goes through the system's dialog: see the unit test.) */
+  step('sharing playlists');
+  const listXml = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
+    <title>Shared list</title><podcast:medium>podcastL</podcast:medium>
+    <podcast:remoteItem feedUrl="http://127.0.0.1:${port}/f2.xml" itemGuid="t2-e2"/>
+    <podcast:remoteItem feedUrl="http://127.0.0.1:${port}/f15.xml" itemGuid="t15-e1"/>
+    <podcast:remoteItem feedUrl="http://127.0.0.1:${port}/f15.xml" itemGuid="gone" title="Gone episode"/></channel></rss>`;
+  const imp = await call(A.d, 'playlists.import', listXml);
+  assert.deepEqual([imp.name, imp.n, imp.nMissing, imp.missing], ['Shared list', 2, 1, ['Gone episode']]);
+  const shared = await call(A.d, 'eps.range', { kind: 'playlist', playlistId: imp.id }, 0, 10);
+  assert.deepEqual(shared.map((x) => x.title), ['Episode 2.2', 'Episode 15.1']);
+  assert.equal((await call(A.d, 'shows.get', shared[1].show_id)).subscribed, 0, 'loaded, not subscribed');
+  await assert.rejects(call(A.d, 'playlists.import', '<rss><channel><title>A feed</title></channel></rss>'), /Not a podcast list/);
+  await A.d.executeAsyncScript(`const done = arguments[0]; go({ name: 'playlist', id: ${imp.id} }); setTimeout(() => { sharePlaylist({ id: ${imp.id}, name: 'Shared list' }); setTimeout(done, 300); }, 600);`);
+  assert.deepEqual(await A.d.executeScript(`return [...document.querySelectorAll('.pl-share .btn')].map((b) => b.textContent)`), ['Cancel', 'M3U playlist', 'Podcast list']);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'share-playlist.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript('closeOverlay()');
+  await call(A.d, 'playlists.delete', imp.id);
 
   /* 5g. accessibility (a11y.js): automatic check of every view, the settings, a menu and a window with axe-core; then real key presses */
   step('accessibility: automatic check (axe-core)');

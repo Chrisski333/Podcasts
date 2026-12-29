@@ -86,6 +86,7 @@ const ICONS = {
   expand: `<path ${S} d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>`,
   shrink: `<path ${S} d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/>`,
   full: `<path ${S} d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>`,
+  mini: `<rect ${S} x="3" y="5" width="18" height="14" rx="2"/><rect fill="currentColor" x="12" y="12" width="7" height="5" rx="1"/>`,
   close: `<path ${S} d="M6 6l12 12M18 6L6 18"/>`,
   // eye crossed out ('Don't show again')
   hide: `<path ${S} d="M3 12s3.5-6.5 9-6.5 9 6.5 9 6.5-3.5 6.5-9 6.5S3 12 3 12z"/><circle ${S} cx="12" cy="12" r="2.8"/><path ${S} d="M4 4l16 16"/>`,
@@ -777,11 +778,46 @@ async function deletePlaylist(p, leave) {
   await api.playlists.delete(p.id); toast(t('pl.deleted'));
   if (leave) go({ name: 'playlists' }, { replace: true });
 }
+/* ---- Sharing playlists (since 3.5.0, see playlistshare.rs) ---- */
+// The window 'Share playlist': saved as a podcast list (the standard of Podcasting 2.0 - other podcast apps and this one open it and get
+// the episodes from the feeds) or as an M3U8 playlist (the addresses of the files, for media players). Smart playlists are saved with the
+// episodes they find now.
+function sharePlaylist(p) {
+  closeOverlay();
+  let back;
+  const save = async (fmt) => {
+    back.remove();
+    const n = await api.playlists.export(p.id, fmt).catch(() => -1);
+    if (n === 0) toast(t('pl.empty'));
+    else if (n > 0) toast(t('plShare.saved', { n }));
+    else if (n === -1) toast(t('plShare.error'));
+  };
+  back = h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target === back) back.remove(); } },
+    h('div', { class: 'sheet confirm pl-share', role: 'dialog', 'aria-label': t('plShare.title') }, h('h2', null, t('plShare.title')),
+      h('div', { class: 'ro' }, t('plShare.text', { n: p.name })),
+      p.rules ? h('p', { class: 'set-hint flat', style: 'margin-left:0' }, t('plShare.smart')) : null,
+      h('div', { class: 'btns end' }, h('button', { class: 'btn sec', onclick: () => back.remove() }, t('info.cancel')),
+        h('button', { class: 'btn sec', title: t('plShare.m3uHint'), onclick: () => save('m3u') }, t('plShare.m3u')),
+        h('button', { class: 'btn', title: t('plShare.listHint'), onclick: () => save('podlist') }, ic('share', 16), t('plShare.list')))));
+  overlay.append(back);
+  back.querySelector('.btn:not(.sec)').focus();
+}
+// 'Import playlist…': a podcast list becomes a playlist; podcasts not subscribed are loaded for it (not subscribed). Reports the episodes
+// found and how many are missing.
+async function importPlaylist() {
+  const r = await api.playlists.import().catch((e) => ({ error: String(e) }));
+  if (!r) return;
+  if (r.error) { toast(t('plShare.notList')); return; }
+  if (!r.id) { toast(t('plShare.none')); return; }
+  toast(t('plShare.imported', { n: r.n, name: r.name }) + (r.nMissing ? ' ' + t('plShare.missing', { n: r.nMissing }) : ''), 8000);
+  go({ name: 'playlist', id: r.id });
+}
 function playlistMenu(p, x, y) {
   popup(x, y, [
     { label: t('pl.play'), icon: 'play', run: () => playPlaylist(p) },
     ...(p.rules ? [{ label: t('smart.edit'), icon: 'sliders', run: () => openSmartEditor(p) }] : []),
     { label: t('pl.rename'), icon: 'playlist', run: () => renamePlaylist(p) },
+    { label: t('plShare.menu'), icon: 'share', run: () => sharePlaylist(p) },
     '-',
     { label: t('pl.delete'), icon: 'trash', run: () => deletePlaylist(p, false) },
   ]);
@@ -1326,6 +1362,8 @@ async function openEpisode(id) {
     btns.append(b);
   }
   if (x.transcript) btns.append(h('button', { class: 'btn sec', onclick: () => { closeOverlay(); openPanel('transcript', e.id); } }, ic('transcript', 16), t('p.transcript')));
+  // soundbites of the feed (since 3.5.0): above the description
+  if (x.soundbites && x.soundbites.length) sheet.querySelector('.rich').before(h('div', { class: 'sb-box' }, h('div', { class: 'alt-l' }, ic('volume', 14), t('sb.title')), soundbiteList(x.soundbites, e.id)));
   // (no transcript: one can be made on this device, see whisper.rs)
   else if (!MOBILE && (trLocal.status || (await loadTrStatus())) && trSupported() && sheet.isConnected) btns.append(trButton(e));
   // (bookmarks of this episode: opens them in the side panel)
@@ -1895,6 +1933,8 @@ const VIEWS = {
         page.append(host);
         loadChapters(e.id).then((chs) => { if (chs.length && host.isConnected) { host.append(h('h2', { class: 'sec' }, t('p.chapters')), h('div', { class: 'np-box' }, chapterList(chs, e.id))); markChapters(); } });
       }
+      // soundbites of the feed (since 3.5.0)
+      if (x && x.soundbites && x.soundbites.length) page.append(h('div', null, h('h2', { class: 'sec' }, t('sb.title')), h('div', { class: 'np-box' }, soundbiteList(x.soundbites, e.id))));
       if (x && x.transcript) {
         const host = h('div', null, h('h2', { class: 'sec' }, t('p.transcript')), h('div', { class: 'np-box np-tr' }, h('div', { class: 'empty sm' }, t('ch.loading'))));
         page.append(host);
@@ -1940,6 +1980,7 @@ const VIEWS = {
     if (q) list = list.filter((p) => p.name.toLocaleLowerCase(LOC).includes(q.toLocaleLowerCase(LOC)));
     const page = h('div', { class: 'page' }, pageHead(t('nav.playlists'), [list.length ? t('pl.countN', { n: list.length }) : '', searchSub(q)].filter(Boolean).join(' · '),
       h('div', { class: 'btns' },
+        h('button', { class: 'btn sec', onclick: importPlaylist }, ic('download', 16), t('plShare.import')),
         h('button', { class: 'btn sec', onclick: () => openSmartEditor(null) }, ic('sliders', 16), t('smart.new')),
         h('button', { class: 'btn sec', onclick: async () => { const name = await askName(t('pl.newTitle'), t('pl.defaultName'), t('pl.create')); if (name) { const id = await api.playlists.create(name, []); toast(t('pl.created', { n: name })); go({ name: 'playlist', id }); } } }, ic('plus', 16), t('pl.new')))));
     main.append(page);
@@ -1983,6 +2024,7 @@ const VIEWS = {
           h('div', { class: 'btns' }, playBtn,
             p.rules ? h('button', { class: 'btn sec', onclick: () => openSmartEditor(p) }, ic('sliders', 16), t('smart.edit')) : null,
             h('button', { class: 'btn sec', onclick: () => renamePlaylist(p) }, t('pl.rename')),
+            h('button', { class: 'btn sec', onclick: () => sharePlaylist(p) }, ic('share', 16), t('plShare.menu')),
             h('button', { class: 'btn sec', onclick: () => deletePlaylist(p, true) }, ic('trash', 16), t('pl.delete'))))),
       h('div', { class: 'page-h', style: 'margin-top:8px' }, epsHead, q ? h('span', { class: 'sub' }, searchSub(q)) : null),
       episodeList({ kind: 'playlist', playlistId: p.id, q, fields }, { empty: q ? noHits(q) : h('div', { class: 'empty sm' }, t(p.rules ? 'smart.empty' : 'pl.empty')),
@@ -3072,6 +3114,31 @@ function chapterList(chs, id) {
     c.url ? h('button', { class: 'icon-btn', title: t('ch.link'), html: icon('link', 14), onclick: (ev) => { ev.stopPropagation(); api.openExternal(c.url); } }) : null,
     h('span', { class: 'ch-time' }, fmtStamp(c.start)))));
 }
+/* ---- Soundbites (since 3.5.0) ---- */
+// Short parts of an episode that the podcast picked (<podcast:soundbite>, see feedparse.rs): a list with title (or 'Soundbite at 1:13'),
+// start and length, and a share button (link with the time). A click plays just that part: the playback stops by itself at its end
+// (state.clip, see the timeupdate handler below) unless the user moves out of the part or loads another episode.
+function soundbiteList(bites, id) {
+  // (a row: a real button that plays the part - its visible text is its name for screen readers - and the share button beside it)
+  return h('div', { class: 'ch-list sb-list', 'data-ep': id }, bites.map((b) => h('div', { class: 'ch-i sb-i' },
+    h('button', { class: 'sb-play', title: t('sb.play', { t: b.title || t('sb.at', { t: fmtStamp(b.start) }) }), onclick: () => playClip(id, b) },
+      h('span', { class: 'sb-ic' }, ic('play', 12)),
+      h('span', { class: 'ch-t' }, b.title || t('sb.at', { t: fmtStamp(b.start) })),
+      h('span', { class: 'ch-time' }, fmtStamp(b.start) + ' · ' + t('sb.len', { n: Math.round(b.dur) }))),
+    h('button', { class: 'icon-btn', title: t('sb.share'), 'aria-label': t('sb.share'), html: icon('share', 14), onclick: () => shareEpisode(id, b.start) }))));
+}
+async function playClip(id, b) {
+  await playAt(id, b.start);
+  if (state.ep && state.ep.id === id) state.clip = { id, start: b.start, end: b.start + b.dur };
+}
+media.addEventListener('timeupdate', () => {
+  const c = state.clip;
+  if (!c) return;
+  const now = media.currentTime;
+  // (another episode, or the user moved out of the part: the playback goes on normally)
+  if (!state.ep || state.ep.id !== c.id || now < c.start - 1.5 || now > c.end + 3) { state.clip = null; return; }
+  if (now >= c.end) { state.clip = null; media.pause(); }
+});
 function markChapters() {
   const id = state.ep && state.ep.id;
   document.querySelectorAll('.ch-list').forEach((l) => l.querySelectorAll('.ch-i').forEach((r) => r.classList.toggle('on', Number(l.dataset.ep) === id && Number(r.dataset.i) === chapIdx)));
@@ -3875,7 +3942,9 @@ function updateMenu() {
     edit: k('edit'), undo: k('undo'), redo: k('redo'), cut: k('cut'), copy: k('copy'), paste: k('paste'), selectAll: k('selectAll'),
     view: k('view'), search: k('search'), stats: t('stats.open'), fullscreen: k('fullscreen'),
     playback: k('playback'), playPause: k('playPause'), back: t('p.back', { n: SET.skipBack }), fwd: t('p.fwd', { n: SET.skipFwd }),
-    window: k('window'), minimize: k('minimize'), zoom: k('zoom'), front: k('front') };
+    window: k('window'), minimize: k('minimize'), zoom: k('zoom'), front: k('front'),
+    // (the menu of the tray icon and the mini player, since 3.5.0)
+    trayShow: t('tray.show'), trayPlay: t('tray.play'), trayPause: t('tray.pause'), trayIdle: t('tray.idle'), mini: t('mini.open') };
   for (const v of ['nowplaying', 'home', 'discover', 'shows', 'latest', 'playlists', 'saved', 'favorites', 'bookmarks', 'downloads', 'history', 'transcripts', 'review']) labels[v] = t('nav.' + v);
   labels.help = k('help'); labels.helpItem = t('help.item');
   api.setMenu({ labels, discoverOn: viewOn('discover'), homeOn: viewOn('home'), historyOn: viewOn('history'), stats: SET.stats !== false, review: !!state.review });
@@ -3898,7 +3967,7 @@ function menuCommand(c) {
   const run = {
     settings: openSettings, about: openAbout, help: () => openHelp(), addFeed: openAddFeed, import: startImport, export: openExportDialog, refresh: () => api.shows.refresh(null),
     search: () => { searchInput.focus(); searchInput.select(); }, stats: () => openStats('7d'),
-    playPause: togglePlay, back: () => seekBy(-SET.skipBack), fwd: () => seekBy(SET.skipFwd),
+    playPause: togglePlay, back: () => seekBy(-SET.skipBack), fwd: () => seekBy(SET.skipFwd), mini: toggleMini,
   }[c];
   if (run) run();
 }
@@ -3914,6 +3983,7 @@ if (api.platform !== 'darwin') document.addEventListener('keydown', (e) => {
   const views = fixedViews().map((n) => n.id);
   const k = e.key.toLowerCase();
   let c = { f: 'search', ',': 'settings', n: 'addFeed', r: 'refresh' }[k];
+  if (k === 'm' && e.shiftKey) c = 'mini'; // (Ctrl+Shift+M: the mini player)
   if (!c && /^[1-9]$/.test(k) && views[+k - 1]) c = 'nav:' + views[+k - 1];
   if (!c && !inText && e.key === 'ArrowLeft') c = 'back';
   if (!c && !inText && e.key === 'ArrowRight') c = 'fwd';
@@ -3924,8 +3994,33 @@ if (api.platform !== 'darwin') document.addEventListener('keydown', (e) => {
 // synchronisation and the clean-up). The controls of the system (media keys, Control Center on macOS, media overlay on Windows, MPRIS on
 // Linux) come from the Media Session of the WebView (see navigator.mediaSession in the player section).
 function reportPlaying() {
-  api.setPlaying({ playing: !!state.ep && !media.paused, hasEpisode: !!state.ep, id: state.ep && !state.ep.live ? state.ep.id : 0 });
+  // (title: for the menu of the tray icon, since 3.5.0)
+  api.setPlaying({ playing: !!state.ep && !media.paused, hasEpisode: !!state.ep, id: state.ep && !state.ep.live ? state.ep.id : 0, title: state.ep ? state.ep.title || '' : '' });
 }
+
+/* ================= Mini player (since 3.5.0) ================= */
+// The main window as a small player in front of all other windows (see set_mini in platform.rs): only the player bar is shown (class
+// 'mini' on <html>, see styles.css), in two rows - the episode with its progress, below it the buttons and the way back. Desktop only.
+const miniBtn = $('#p-mini');
+if (MOBILE) miniBtn.classList.add('hidden');
+function paintMini() {
+  const on = !!state.mini;
+  document.documentElement.classList.toggle('mini', on);
+  setIcon(miniBtn, on ? 'full' : 'mini', 20);
+  miniBtn.dataset.title = on ? 'mini.close' : 'mini.open';
+  miniBtn.title = t(miniBtn.dataset.title);
+  miniBtn.setAttribute('aria-pressed', String(on));
+}
+async function toggleMini() {
+  if (MOBILE) return;
+  const want = !state.mini;
+  // (windows and the side panel do not fit into the small window)
+  if (want) { closeOverlay(); closePanel(); }
+  state.mini = await api.setMini(want);
+  paintMini();
+}
+miniBtn.onclick = toggleMini;
+paintMini();
 
 // Settings: SET mirrors the settings from the core (settings.json); saveSetting() stores changes there
 /* ================= Settings ================= */
@@ -4120,6 +4215,12 @@ async function openSettings() {
         await saveSetting({ reviewHide: ev.target.checked ? 0 : reviewYear() }); await loadReview();
         openSettings();
       } }), t('set.review', { y: reviewYear() })) : null,
+      // The icon in the system tray / menu bar (since 3.5.0, desktop only; on by default) and, below it (Windows/Linux, only while the
+      // icon is on), whether closing the window keeps the program running there - macOS always only hides the window
+      MOBILE ? null : h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.tray !== false ? { checked: '' } : {}), onchange: async (ev) => {
+        await saveSetting({ tray: ev.target.checked }); openSettings();
+      } }), t(api.platform === 'darwin' ? 'tray.onMac' : 'tray.on')),
+      MOBILE || api.platform === 'darwin' ? null : h('label', { class: 'set-check sub' + (SET.tray !== false ? '' : ' off') }, h('input', { type: 'checkbox', ...(SET.closeToTray ? { checked: '' } : {}), ...(SET.tray !== false ? {} : { disabled: '' }), onchange: (ev) => saveSetting({ closeToTray: ev.target.checked }) }), t('tray.close')),
       // View at program start (the views that are switched on)
       row(t('set.startView'), sel(viewOn(SET.startView || 'shows') ? SET.startView || 'shows' : 'shows', fixedViews().map((n) => [n.id, t(n.label)]), (v) => saveSetting({ startView: v })))),
     // Tab 'Podcasts': update interval, period of 'Latest episodes', update at startup, ask before unsubscribing, hidden podcasts (reset only while 'Discover' or the outside recommendations are on and there are any)

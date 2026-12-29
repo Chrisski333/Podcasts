@@ -78,6 +78,8 @@
       delete: inv('playlists:delete'), add: inv('playlists:add'), remove: inv('playlists:remove'), move: inv('playlists:move'),
       createSmart: inv('playlists:createSmart'), setRules: inv('playlists:setRules'), preview: inv('playlists:preview'),
       play: inv('playlists:play'),
+      // sharing (since 3.5.0, see playlistshare.rs): save as 'podlist' or 'm3u'; make a playlist of a podcast list
+      export: inv('playlists:export'), import: inv('playlists:import'),
     },
     dl: {
       start: inv('dl:start'), cancel: inv('dl:cancel'), remove: inv('dl:remove'), active: inv('dl:active'), openFolder: inv('dl:openFolder'),
@@ -89,6 +91,8 @@
     history: { remove: inv('history:remove'), clear: inv('history:clear') },
     setTitle: inv('title:set'),
     setMenu: inv('menu:labels'),
+    // The mini player on/off: the window becomes small and stays in front (since 3.5.0; returns whether it is on now)
+    setMini: inv('app:mini'),
     feed: { saveDebug: inv('feed:saveDebug') },
     setPlaying: inv('app:playing'),
     // Chromecast: search, connect, commands (load/play/pause/seek/rate/stop), running session

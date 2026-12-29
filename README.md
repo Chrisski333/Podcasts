@@ -125,7 +125,7 @@ npm run e2e                     # end-to-end test of the real program (Linux: ne
 The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
 playback through the local media server, queue, playlists, smart playlists, ratings and favorites, adding new episodes to Up Next by
-themselves, groups, notes, versions of an episode, transcripts made on the device (with E2E_WHISPER_MODEL = path of
+themselves, groups, notes, versions of an episode, soundbites, the mini player, the tray setting, importing a podcast list, transcripts made on the device (with E2E_WHISPER_MODEL = path of
 ggml-tiny.bin), the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
@@ -208,6 +208,28 @@ program, so a change in `ui/` needs a new build.
   menu of an episode. Episodes with a note show a small note sign in the lists (screen readers: "Has a note"). The search has a fifth
   field "Notes" that finds the notes of episodes and of bookmarks; smart playlists offer the rule "Has a note". Notes are synchronised
   (the newer change wins) and part of backups. Bookmarks keep their own notes for single places in an episode.
+- **Tray icon** (since 3.5.0, desktop only; `update_tray` in `src-tauri/src/platform.rs`, settings `tray` - on by default - and
+  `closeToTray` - off by default, Windows/Linux -, both per device): an icon in the notification area of the taskbar (Windows), the
+  indicator area (Linux, needs `libayatana-appindicator3`) or the menu bar (macOS). Its menu shows the episode playing (the UI reports
+  its title with `app:playing`) and offers play/pause, skip back/forward, the mini player, show the window and quit; a left click on
+  the icon brings the window to the front (Windows). With `closeToTray`, closing the window only hides it and the playback goes on. The
+  texts come from the UI like those of the macOS menu (`menu:labels`); the menu is rebuilt only when its contents changed.
+- **Mini player** (since 3.5.0, desktop only; `set_mini` in `platform.rs`, command `app:mini`): the main window becomes a small player
+  (420 × 150, in front of other windows, in the bottom right corner of its screen) that shows only the player bar in two rows (class
+  `mini` on `<html>`, see `styles.css`); the size, position and a maximised state of before come back when it is switched off. It is the
+  same window, so the playback is not interrupted. Button on the right of the player bar, Ctrl+Shift+M (macOS: ⌘⇧M, also in the menu
+  "Window") and the tray menu.
+- **Soundbites** (since 3.5.0; column `episodes.soundbites`, JSON `[{ start, dur, title }]`): the parts of an episode a podcast picked
+  (Podcasting 2.0 `<podcast:soundbite startTime=".." duration="..">title</podcast:soundbite>`; 1 second to 5 minutes, at most 20) are
+  listed in the episode window and in "Now Playing". A click plays just that part and pauses at its end (`state.clip` in `app.js`; moving
+  out of the part or loading another episode ends this); the share button makes a link with its time.
+- **Sharing playlists** (since 3.5.0; `src-tauri/src/playlistshare.rs`): "Share…" in a playlist's menu and on its page saves it as a
+  *podcast list* - the open Podcasting 2.0 format for lists of episodes, an RSS channel with `<podcast:medium>podcastL</podcast:medium>`
+  and `<podcast:remoteItem feedGuid=".." feedUrl=".." itemGuid=".."/>` per episode, which other podcast apps read too - or as an M3U8
+  playlist with the addresses of the files for media players. A smart playlist is saved with the episodes it finds at that moment.
+  "Import playlist…" in "Playlists" makes a new playlist of a podcast list: podcasts not known yet are loaded without subscribing them
+  (at most 50 per list; the clean-up keeps them while their episodes are in a playlist), the episodes are found by their guid, and
+  missing ones are reported.
 - **Versions of an episode** (since 3.4.2; `src-tauri/src/alternates.rs`, columns `episodes.alternates` - JSON of the versions -,
   `alt_choice`, `media_url`, `enc_len`): feeds may offer an episode in other versions (Podcasting 2.0 `<podcast:alternateEnclosure>` with
   `<podcast:source>`), e.g. a smaller Opus file, a higher quality, a video or another language. Settings → Downloads → "Preferred version
@@ -491,6 +513,7 @@ src-tauri/src/
   smartlist.rs        smart playlists: their rules and the SQL made from them
   groups.rs           groups of the podcasts: clean names, list, rename/merge, delete
   alternates.rs       other versions of the media file: which file is played and downloaded
+  playlistshare.rs    sharing playlists: podcast lists (Podcasting 2.0) and M3U8 out, podcast lists in
   whisper.rs          transcripts made on this device: models, queue, decoding, speech recognition
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)

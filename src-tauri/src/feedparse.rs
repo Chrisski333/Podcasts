@@ -643,6 +643,38 @@ pub struct Episode {
     pub persons: Vec<Person>,
     /// Other versions of the media file (<podcast:alternateEnclosure>, see alternates.rs)
     pub alternates: Vec<crate::alternates::Alternate>,
+    /// Short parts of the episode the podcast recommends (<podcast:soundbite>, since 3.5.0)
+    pub soundbites: Vec<Soundbite>,
+}
+
+/// A soundbite (Podcasting 2.0): a short part of an episode that the podcast picked, e.g. for sharing or as a preview:
+///   <podcast:soundbite startTime="73.0" duration="60.0">The best moment</podcast:soundbite>
+/// start and dur in seconds; title may be empty (the UI then shows the time).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct Soundbite {
+    pub start: f64,
+    pub dur: f64,
+    pub title: String,
+}
+
+/// The soundbites of an item: only those with a start of at least 0 and a duration of 1 second to 5 minutes (longer ones are no
+/// soundbites; the namespace recommends 15 to 120 seconds), sorted by their start, without doubles, at most 20
+fn soundbites(it: &El) -> Vec<Soundbite> {
+    let mut out: Vec<Soundbite> = Vec::new();
+    for s in it.children("podcast:soundbite") {
+        let num = |k: &str| s.attr(k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
+        let (Some(start), Some(dur)) = (num("startTime"), num("duration")) else { continue };
+        if start < 0.0 || !(1.0..=300.0).contains(&dur) || out.iter().any(|x| (x.start - start).abs() < 0.5) {
+            continue;
+        }
+        let title: String = strip_tags(&s.text()).trim().chars().take(200).collect();
+        out.push(Soundbite { start: (start * 10.0).round() / 10.0, dur: (dur * 10.0).round() / 10.0, title });
+        if out.len() >= 20 {
+            break;
+        }
+    }
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    out
 }
 
 /// A read feed
@@ -940,6 +972,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
             transcripts: transcripts(it),
             persons: persons(it),
             alternates: alts,
+            soundbites: soundbites(it),
         });
     }
     // Video podcast if one of the 5 newest episodes is a video
@@ -950,7 +983,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
 /// Fingerprint of a feed: SHA-1 of its text plus PARSER_VERSION. If a feed has the same fingerprint as at its last update, nothing in it
 /// changed: it is then neither read nor written again (most feeds do not change between two updates, and most servers do not support
 /// conditional requests). PARSER_VERSION is raised whenever the reading of feeds changes, so that every feed is read anew once.
-const PARSER_VERSION: &str = "3.4.2";
+const PARSER_VERSION: &str = "3.5.0";
 pub fn fingerprint(xml: &str) -> String {
     let mut h = Sha1::new();
     h.update(PARSER_VERSION.as_bytes());
@@ -978,6 +1011,47 @@ pub fn read_feed_text(xml: &str, prev_hash: Option<&str>) -> anyhow::Result<Read
         return Ok(ReadResult::Unchanged(hash));
     }
     parse(xml).map(|f| ReadResult::Feed(Box::new(f)))
+}
+
+/// An entry of a podcast list (see read_podlist): the episode is found by its guid in the podcast with this feed address or guid
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListItem {
+    pub feed_url: String,
+    pub feed_guid: String,
+    pub item_guid: String,
+    pub title: String,
+}
+
+/// Reads a podcast list (Podcasting 2.0 'podcastL', see playlistshare.rs): an RSS channel with <podcast:medium>podcastL</podcast:medium>
+/// whose <podcast:remoteItem feedGuid=".." feedUrl=".." itemGuid=".."/> name episodes of other feeds. Entries without itemGuid name a whole
+/// podcast and are left out, as are those without a web feed address and without a feed guid. Returns the title of the list and at most
+/// 500 entries (without doubles).
+pub fn read_podlist(xml: &str) -> anyhow::Result<(String, Vec<ListItem>)> {
+    let tree = parse_tree(xml);
+    let rss = tree.child("rss").ok_or_else(|| anyhow::anyhow!("Not a podcast list"))?;
+    let mut ch = rss.child("channel").ok_or_else(|| anyhow::anyhow!("Not a podcast list"))?.clone();
+    alias_namespaces(rss, &mut ch);
+    anyhow::ensure!(ch.ctext("podcast:medium").trim().eq_ignore_ascii_case("podcastL"), "Not a podcast list");
+    let mut out: Vec<ListItem> = Vec::new();
+    for r in ch.children("podcast:remoteItem") {
+        let item_guid = r.attr("itemGuid").unwrap_or("").trim().to_string();
+        let feed_url = web_url(r.attr("feedUrl")).unwrap_or_default();
+        let feed_guid = r.attr("feedGuid").unwrap_or("").trim().to_ascii_lowercase();
+        if item_guid.is_empty() || (feed_url.is_empty() && feed_guid.is_empty()) || item_guid.len() > 1000 {
+            continue;
+        }
+        if out.iter().any(|x| x.item_guid == item_guid && x.feed_url == feed_url && x.feed_guid == feed_guid) {
+            continue;
+        }
+        // (title: not part of the standard; written by this program so that missing episodes can be named)
+        let title = strip_tags(r.attr("title").unwrap_or("")).trim().chars().take(300).collect();
+        out.push(ListItem { feed_url, feed_guid, item_guid, title });
+        if out.len() >= 500 {
+            break;
+        }
+    }
+    let title: String = strip_tags(&ch.ctext("title")).trim().chars().take(100).collect();
+    Ok((title, out))
 }
 
 /// OPML: collects all <outline> entries with a feed address (xmlUrl) - also from nested folders; the spelling of the attribute is handled
@@ -1039,6 +1113,24 @@ mod tests {
     }
 
     /// Other versions of the media file (<podcast:alternateEnclosure>, also under another prefix) and the size of the main file
+    #[test]
+    fn soundbites_of_an_item() {
+        let x = r#"<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>T</title><item><title>E</title>
+            <enclosure url="https://example.org/a.mp3" type="audio/mpeg"/>
+            <podcast:soundbite startTime="120.25" duration="30"> Second one </podcast:soundbite>
+            <podcast:soundbite startTime="5" duration="15"/>
+            <podcast:soundbite startTime="5.2" duration="20">Double</podcast:soundbite>
+            <podcast:soundbite startTime="9" duration="900">Too long</podcast:soundbite>
+            <podcast:soundbite startTime="-3" duration="10">Before the start</podcast:soundbite>
+            <podcast:soundbite startTime="x" duration="10">No number</podcast:soundbite>
+            </item></channel></rss>"#;
+        let f = parse(x).expect("feed");
+        let b = &f.episodes[0].soundbites;
+        assert_eq!(b.len(), 2);
+        assert_eq!((b[0].start, b[0].dur, b[0].title.as_str()), (5.0, 15.0, ""));
+        assert_eq!((b[1].start, b[1].dur, b[1].title.as_str()), (120.3, 30.0, "Second one"));
+    }
+
     #[test]
     fn alternate_enclosures() {
         let f = parse(r#"<rss xmlns:pi="https://podcastindex.org/namespace/1.0"><channel><title>T</title>

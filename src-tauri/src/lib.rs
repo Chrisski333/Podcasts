@@ -40,6 +40,7 @@ pub mod media;
 pub mod mobile;
 pub mod netkind;
 pub mod opml;
+pub mod playlistshare;
 pub mod platform;
 pub mod podroll;
 pub mod smartlist;
@@ -168,6 +169,21 @@ fn create_window(app: &tauri::AppHandle, core: &Arc<Core>) -> tauri::Result<()> 
         b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     }
     let _w = b.build()?;
+    // Windows/Linux: with the tray icon and 'closeToTray' on, closing the window only hides it (playback goes on; the tray icon brings
+    // it back, its menu quits)
+    #[cfg(all(desktop, not(target_os = "macos")))]
+    {
+        let w2 = _w.clone();
+        let c3 = core.clone();
+        _w.on_window_event(move |e| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e
+                && platform::close_to_tray(&c3)
+            {
+                api.prevent_close();
+                let _ = w2.hide();
+            }
+        });
+    }
     // macOS: closing the window only hides it - playback goes on (as with Music or Podcasts by Apple); the Dock icon brings it back,
     // Cmd+Q quits
     #[cfg(target_os = "macos")]
@@ -238,6 +254,8 @@ pub fn run() {
             create_window(&handle, &core)?;
             mobile::start(&core);
             platform::apply_theme(&core);
+            // The tray icon (if switched on; its texts follow when the UI sends them)
+            platform::update_tray(&core);
             // At the latest 15 seconds after the start the work of the start begins, even if the UI did not report (see after_ui)
             later(&core, 15, |c| async move { after_ui(&c) });
             // The automatic update: checked every minute whether its interval has elapsed

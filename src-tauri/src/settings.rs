@@ -94,6 +94,8 @@ pub const SYNCED: [&str; 33] = [
 /// - trModel / trLang / trAuto: transcripts made on this device (see whisper.rs, desktop only): the Whisper model ('' = none downloaded
 ///   yet, 'tiny', 'base', 'small'), the language of the speech ('auto' = recognised by Whisper, 'show' = the language of the podcast, or a
 ///   language code), and whether new downloads of episodes without a transcript are transcribed by themselves (off by default); per device
+/// - tray / closeToTray: the icon in the system tray / menu bar (see update_tray in platform.rs, desktop only; on by default) and whether
+///   closing the window keeps the program running there (Windows/Linux; off by default); per device
 pub fn defaults() -> Map<String, Value> {
     let v = json!({
         "autoDeleteDays": 0, "dlKeepN": 0, "dlMaxGB": 0, "dlNoMetered": false, "dlTimeOn": false, "dlFrom": "22:00", "dlTo": "06:00",
@@ -104,7 +106,7 @@ pub fn defaults() -> Map<String, Value> {
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
         "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false,
-        "autoBackup": false, "keys": {}, "altPref": "feed", "trModel": "", "trLang": "auto", "trAuto": false,
+        "autoBackup": false, "keys": {}, "tray": true, "closeToTray": false, "altPref": "feed", "trModel": "", "trLang": "auto", "trAuto": false,
         "fontScale": 100, "a11yFocus": false, "a11yContrast": false, "a11yIcons": false, "a11yMotion": false, "toastLong": false
     });
     v.as_object().unwrap().clone()
@@ -237,7 +239,7 @@ impl Settings {
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
             "syncSettings", "updateCheck", "updateAuto", "a11yFocus", "a11yContrast", "a11yIcons", "a11yMotion", "toastLong", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "podroll", "trIndex", "audioLevel", "voiceBoost",
-            "sleepFade", "queueDl", "sleepShake", "autoBackup", "trAuto"]
+            "sleepFade", "queueDl", "sleepShake", "autoBackup", "trAuto", "tray", "closeToTray"]
         {
             if let Some(v) = bool_of(k) {
                 set(k, json!(v));

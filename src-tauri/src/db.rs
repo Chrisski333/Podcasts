@@ -153,6 +153,8 @@ CREATE TABLE IF NOT EXISTS episodes(
   media_url TEXT NOT NULL DEFAULT '',
   -- Size of the file of <enclosure> in bytes as given by the feed (0 = unknown; for comparing it with the other versions)
   enc_len INTEGER NOT NULL DEFAULT 0,
+  -- Soundbites from the feed (<podcast:soundbite>, JSON [{ start, dur, title }] in seconds, see feedparse::Soundbite; since 3.5.0)
+  soundbites TEXT NOT NULL DEFAULT '[]',
   UNIQUE(show_id, guid)
 );
 -- Transcripts made on this device with Whisper (see whisper.rs) for episodes without a transcript in the feed: data = the transcript in
@@ -459,6 +461,10 @@ fn migrate(c: &Connection) -> Result<()> {
             "ALTER TABLE episodes ADD COLUMN alternates TEXT NOT NULL DEFAULT '[]'; ALTER TABLE episodes ADD COLUMN alt_choice TEXT NOT NULL DEFAULT '';
              ALTER TABLE episodes ADD COLUMN media_url TEXT NOT NULL DEFAULT ''; ALTER TABLE episodes ADD COLUMN enc_len INTEGER NOT NULL DEFAULT 0",
         )?;
+    }
+    // 3.5.0: soundbites
+    if !has("episodes", "soundbites")? {
+        c.execute_batch("ALTER TABLE episodes ADD COLUMN soundbites TEXT NOT NULL DEFAULT '[]'")?;
     }
     Ok(())
 }

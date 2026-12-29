@@ -51,7 +51,7 @@ fn clean_name(name: &str) -> String {
 }
 
 /// Creates a playlist with the episodes `ids` (in this order); returns its id
-fn create_playlist(c: &Connection, name: &str, ids: &[i64]) -> Result<i64> {
+pub(crate) fn create_playlist(c: &Connection, name: &str, ids: &[i64]) -> Result<i64> {
     let now = now_ms();
     let uid = hex::encode(rand::random::<[u8; 16]>());
     tx(c, |c| {
@@ -99,7 +99,7 @@ fn with_covers(c: &Connection, mut p: Value) -> Result<Value> {
 }
 
 /// The episodes of a playlist in their order (ordinary: its entries; smart: what its rules find now)
-fn playlist_ids(c: &Connection, id: i64) -> Result<Vec<i64>> {
+pub(crate) fn playlist_ids(c: &Connection, id: i64) -> Result<Vec<i64>> {
     match crate::smartlist::rules_of(c, id)? {
         Some(r) => crate::smartlist::ids(c, &r),
         None => col::<i64, _>(c, "SELECT episode_id FROM playlist_items WHERE playlist_id=? ORDER BY ord", [id]),
@@ -684,7 +684,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         // ones of its show)
         "eps:extras" => {
             rd(core, move |c| {
-                let Some(e) = row(c, "SELECT id, show_id, audio_url, mime, is_video, chapters_url, chapters_inline, transcripts FROM episodes WHERE id=?", [id])? else {
+                let Some(e) = row(c, "SELECT id, show_id, audio_url, mime, is_video, chapters_url, chapters_inline, transcripts, soundbites FROM episodes WHERE id=?", [id])? else {
                     return Ok(Value::Null);
                 };
                 let tr: Vec<Value> = serde_json::from_str(s(&e, "transcripts")).unwrap_or_default();
@@ -697,6 +697,8 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                     "chapters": !s(&e, "chapters_inline").is_empty() || !s(&e, "chapters_url").is_empty(),
                     "maybeChapters": i(&e, "is_video") == 0 && crate::extras::is_mp3(s(&e, "mime"), s(&e, "audio_url")),
                     "transcript": !tr.is_empty() || local, "localTr": local, "people": people,
+                    // (since 3.5.0: the soundbites of the feed, [{ start, dur, title }])
+                    "soundbites": serde_json::from_str::<Value>(s(&e, "soundbites")).unwrap_or_else(|_| json!([])),
                 }))
             })
             .await?
@@ -1199,6 +1201,13 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         // none) and the episodes after it become 'Up next', in their order. Episodes that were in 'Up next' already move behind them (without
         // the ones of the playlist), so they play after the playlist. 'Up next' counts as started from the playlist (named in 'Now playing')
         // only if nothing else was in it.
+        // Sharing (see playlistshare.rs, since 3.5.0): save as a podcast list ('podlist') or M3U8 ('m3u'); make a playlist of a podcast
+        // list chosen by the user, or of its text (arg 0; for the tests)
+        "playlists:export" => crate::playlistshare::export(core, id, &arg_s(a, 1)).await?,
+        "playlists:import" => match arg(a, 0).as_str() {
+            Some(text) => crate::playlistshare::import_text(core, text).await?,
+            None => crate::playlistshare::import(core).await?,
+        },
         "playlists:play" => {
             let from = arg(a, 1).clone();
             let r = wr(core, move |c| {
@@ -1341,6 +1350,8 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         }
 
         /* ---------- Window and system ---------- */
+        // The mini player on (true) or off (false); returns whether it is on now (see platform::set_mini)
+        "app:mini" => json!(crate::platform::set_mini(core, crate::util::truthy(arg(a, 0)))),
         "menu:labels" => {
             crate::platform::set_menu_labels(core, arg(a, 0));
             Value::Null
@@ -1357,6 +1368,8 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                     }
                 }
                 crate::platform::keep_awake(core);
+                // (the tray icon shows the loaded episode, since 3.5.0)
+                crate::platform::set_now_playing(core, d["title"].as_str().unwrap_or(""), crate::util::truthy(&d["playing"]));
             }
             Value::Null
         }

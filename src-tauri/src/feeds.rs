@@ -270,28 +270,29 @@ pub fn apply_feed(c: &Connection, feed_url: &str, f: &Feed, etag: Option<&str>, 
         {
             let mut ins = c.prepare_cached(
                 "INSERT INTO episodes(show_id, guid, title, snippet, description, pub_date, duration, audio_url, mime, is_video, image_url, season,
-                   episode_no, chapters_url, chapters_inline, transcripts, season_name, ep_type, alternates, enc_len)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   episode_no, chapters_url, chapters_inline, transcripts, season_name, ep_type, alternates, enc_len, soundbites)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(show_id, guid) DO UPDATE SET title=excluded.title, snippet=excluded.snippet, description=excluded.description,
                    audio_url=excluded.audio_url, mime=excluded.mime, is_video=excluded.is_video,
                    duration=CASE WHEN excluded.duration>0 THEN excluded.duration ELSE duration END,
                    chapters_url=excluded.chapters_url, chapters_inline=excluded.chapters_inline, transcripts=excluded.transcripts,
                    season=excluded.season, episode_no=excluded.episode_no, season_name=excluded.season_name, ep_type=excluded.ep_type,
-                   alternates=excluded.alternates, enc_len=excluded.enc_len
+                   alternates=excluded.alternates, enc_len=excluded.enc_len, soundbites=excluded.soundbites
                  WHERE title<>excluded.title OR audio_url<>excluded.audio_url OR description<>excluded.description
                    OR chapters_url IS NOT excluded.chapters_url OR chapters_inline IS NOT excluded.chapters_inline
                    OR transcripts IS NOT excluded.transcripts OR season IS NOT excluded.season OR episode_no IS NOT excluded.episode_no
                    OR season_name IS NOT excluded.season_name OR ep_type<>excluded.ep_type OR alternates<>excluded.alternates
-                   OR enc_len<>excluded.enc_len",
+                   OR enc_len<>excluded.enc_len OR soundbites<>excluded.soundbites",
             )?;
             for e in &f.episodes {
                 let chapters = if e.chapters.is_empty() { None } else { Some(serde_json::to_string(&e.chapters)?) };
                 let trs = if e.transcripts.is_empty() { None } else { Some(serde_json::to_string(&e.transcripts)?) };
                 let mime = if e.mime.is_empty() { None } else { Some(&e.mime) };
                 let alts = serde_json::to_string(&e.alternates)?;
+                let bites = serde_json::to_string(&e.soundbites)?;
                 ins.execute(params![
                     id, e.guid, e.title, e.snippet, e.description, e.pub_date, e.duration, e.url, mime, e.is_video as i64, e.image, e.season,
-                    e.episode_no, e.chapters_url, chapters, trs, e.season_name, e.ep_type, alts, e.len
+                    e.episode_no, e.chapters_url, chapters, trs, e.season_name, e.ep_type, alts, e.len, bites
                 ])?;
             }
         }

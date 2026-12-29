@@ -2674,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "mediaverse-podcasts"
-version = "3.4.2"
+version = "3.5.0"
 dependencies = [
  "aes-gcm",
  "anyhow",

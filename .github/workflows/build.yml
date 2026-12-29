@@ -229,7 +229,7 @@ jobs:
             Check ($p.ExitCode -eq 0) "$what (msiexec exit code $($p.ExitCode))"
           }
           # (how Windows Installer registered the product: AssignmentType 1 = for all users, 0 = for the user - a per-user product has no
-          # entry under HKCU\...\Uninstall, Windows lists it from its own data; Language = the language id of the applied transform)
+          # entry under HKCU\...\Uninstall, Windows lists it from its own data)
           $db = $wi.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $wi, @($msi, 0))
           $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductCode'"))
           [void]$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, @())
@@ -257,8 +257,8 @@ jobs:
           Check (-not (Test-Path "$meDir\mediaverse-podcasts.exe")) "msi: program removed from the user's folder"
           Msi "/i `"$msi`" INSTALLDESKTOPSHORTCUT=1 TRANSFORMS=:1031" 'msi installed in German with desktop shortcut'
           Check (Test-Path "$env:PUBLIC\Desktop\$name.lnk") 'msi: desktop shortcut with INSTALLDESKTOPSHORTCUT=1'
-          $lang = ProductInfo 'Language'
-          if ($lang -ne '1031') { Select-String -Path "$env:RUNNER_TEMP\msi.log" -Pattern 'transform|ProductLanguage|TRANSFORMS' | Select-Object -First 40 | ForEach-Object { $_.Line } }
+          # (the language the installation ran in, from its log - the registered product language stays the one of the base package)
+          $lang = (Select-String -Path "$env:RUNNER_TEMP\msi.log" -Pattern 'Property\(S\): ProductLanguage = (\d+)' | Select-Object -Last 1).Matches.Groups[1].Value
           Check ($lang -eq '1031') "msi: German transform applied (language $lang)"
           Msi "/x `"$msi`"" 'msi removed again'
           Check (-not (Test-Path "$env:PUBLIC\Desktop\$name.lnk")) 'msi: desktop shortcut removed'

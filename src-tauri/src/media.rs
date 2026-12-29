@@ -329,7 +329,8 @@ enum Src {
 
 async fn proxy(core: &Arc<Core>, sock: &mut tokio::net::TcpStream, kind: Src, id: i64, range: Option<&str>, head_only: bool) -> Result<bool> {
     let sql = match kind {
-        Src::Episode => "SELECT audio_url FROM episodes WHERE id=?",
+        // (the file to play: another version of the file if one was chosen, see alternates.rs)
+        Src::Episode => "SELECT CASE WHEN media_url <> '' THEN media_url ELSE audio_url END FROM episodes WHERE id=?",
         Src::Live => "SELECT url FROM live_items WHERE id=?",
     };
     let url = core.db.read(move |c| one::<String, _>(c, sql, [id])).await.ok().flatten().filter(|u| crate::feeds::is_web(u));

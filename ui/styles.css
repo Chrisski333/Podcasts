@@ -832,3 +832,17 @@ select.inp { height: 32px; padding: 0 8px; max-width: none; }
 .note-box .note-ta { width: 100%; resize: vertical; min-height: 54px; box-sizing: border-box; }
 .note-box .note-st { display: block; min-height: 16px; color: var(--fg2); font-size: 12px; margin-top: 2px; }
 .ep-note { color: var(--accent); margin-left: 6px; display: inline-flex; vertical-align: -2px; }
+
+/* 3.4.2: choice of the version of the media file (episode window) and transcripts made on this device */
+.alt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 4px; }
+.alt-row .alt-l { display: inline-flex; align-items: center; gap: 6px; color: var(--fg2); font-size: 12px; text-transform: uppercase; }
+.alt-row .sel { max-width: 100%; }
+.tr-models { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 14px; }
+.tr-model { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.tr-model.on { border-color: var(--accent); }
+.tr-mn { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tr-mc { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.tr-using { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 13px; font-weight: 600; }
+.tr-note.tr-local { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.np-trmake { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; }
+.tr-mh { color: var(--fg2); font-size: 12.5px; }

@@ -627,6 +627,8 @@ pub struct Episode {
     pub duration: i64,
     pub url: String,
     pub mime: String,
+    /// Size of the file in bytes (the length attribute of <enclosure>; 0 = unknown)
+    pub len: i64,
     pub is_video: bool,
     pub image: Option<String>,
     pub season: Option<i64>,
@@ -639,6 +641,8 @@ pub struct Episode {
     pub chapters: Vec<Chapter>,
     pub transcripts: Vec<Transcript>,
     pub persons: Vec<Person>,
+    /// Other versions of the media file (<podcast:alternateEnclosure>, see alternates.rs)
+    pub alternates: Vec<crate::alternates::Alternate>,
 }
 
 /// A read feed
@@ -797,6 +801,38 @@ fn transcripts(it: &El) -> Vec<Transcript> {
         .collect()
 }
 
+/// Other versions of the media file of an item (Podcasting 2.0):
+///   <podcast:alternateEnclosure type="audio/opus" length="7000000" bitrate="32000" height="" lang="" title="Small" codecs="opus">
+///     <podcast:source uri="https://example.org/a.opus"/><podcast:source uri="ipfs://..."/>
+///   </podcast:alternateEnclosure>
+/// Only the first web address of the sources is used (torrents, IPFS etc. cannot be played here); versions without one, and those with the
+/// address of the <enclosure> itself (often marked default="true"), are left out. At most 10 versions.
+fn alternates(it: &El, main: &str) -> Vec<crate::alternates::Alternate> {
+    let num = |v: Option<&str>| v.and_then(|x| x.trim().parse::<f64>().ok()).filter(|x| x.is_finite() && *x > 0.0).map(|x| x as i64).unwrap_or(0);
+    let txt = |v: Option<&str>, n: usize| strip_tags(v.unwrap_or("")).trim().chars().take(n).collect::<String>();
+    let mut out: Vec<crate::alternates::Alternate> = Vec::new();
+    for a in it.children("podcast:alternateEnclosure") {
+        let Some(url) = a.children("podcast:source").find_map(|s| web_url(s.attr("uri"))) else { continue };
+        if url == main.trim() || out.iter().any(|x| x.url == url) {
+            continue;
+        }
+        out.push(crate::alternates::Alternate {
+            url,
+            kind: a.attr("type").unwrap_or("").trim().to_ascii_lowercase().chars().take(60).collect(),
+            len: num(a.attr("length")),
+            bitrate: num(a.attr("bitrate")),
+            height: num(a.attr("height")),
+            lang: a.attr("lang").unwrap_or("").trim().to_lowercase().split(['-', '_']).next().unwrap_or("").chars().take(8).collect(),
+            title: txt(a.attr("title"), 60),
+            codecs: txt(a.attr("codecs"), 60).to_ascii_lowercase(),
+        });
+        if out.len() >= 10 {
+            break;
+        }
+    }
+    out
+}
+
 /// Podlove Simple Chapters inside the feed: <psc:chapters><psc:chapter start title href image/></psc:chapters>
 fn psc_chapters(it: &El) -> Vec<Chapter> {
     let Some(node) = it.child("psc:chapters") else { return vec![] };
@@ -861,6 +897,8 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
             Some(e) => (e.attr("url").unwrap_or("").trim().to_string(), e.attr("type").unwrap_or("").to_string()),
             None => (String::new(), String::new()),
         };
+        // (some feeds give 0 or 1 as a placeholder: sizes below 10 kB are treated as unknown)
+        let len = it.child("enclosure").and_then(|e| e.attr("length")).and_then(|l| l.trim().parse::<i64>().ok()).filter(|l| *l >= 10_000).unwrap_or(0);
         if url.is_empty()
             && let Some(m) = it.child("media:content") {
                 url = m.attr("url").unwrap_or("").trim().to_string();
@@ -872,6 +910,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
         let desc = first_nonempty(first_nonempty(it.ctext("content:encoded"), it.ctext("description")), it.ctext("itunes:summary"));
         let guid = first_nonempty(it.ctext("guid"), url.clone());
         let title = strip_tags(&it.ctext("title"));
+        let alts = alternates(it, &url);
         episodes.push(Episode {
             guid,
             title: if title.is_empty() { "(untitled)".into() } else { title },
@@ -882,6 +921,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
             is_video: mime.to_ascii_lowercase().starts_with("video/") || video_url(&url),
             url,
             mime,
+            len,
             image: it.child("itunes:image").and_then(|i| i.attr("href")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
             // (the season from iTunes, else from Podcasting 2.0 <podcast:season>, which may also name it)
             season: parse_int(&it.ctext("itunes:season")).or_else(|| parse_int(&it.ctext("podcast:season"))),
@@ -899,6 +939,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
             chapters: psc_chapters(it),
             transcripts: transcripts(it),
             persons: persons(it),
+            alternates: alts,
         });
     }
     // Video podcast if one of the 5 newest episodes is a video
@@ -909,7 +950,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
 /// Fingerprint of a feed: SHA-1 of its text plus PARSER_VERSION. If a feed has the same fingerprint as at its last update, nothing in it
 /// changed: it is then neither read nor written again (most feeds do not change between two updates, and most servers do not support
 /// conditional requests). PARSER_VERSION is raised whenever the reading of feeds changes, so that every feed is read anew once.
-const PARSER_VERSION: &str = "3.3.2";
+const PARSER_VERSION: &str = "3.4.2";
 pub fn fingerprint(xml: &str) -> String {
     let mut h = Sha1::new();
     h.update(PARSER_VERSION.as_bytes());
@@ -995,6 +1036,28 @@ mod tests {
         assert_eq!(e.description, "<p>Hello &uuml;</p>");
         assert_eq!(e.snippet, "Hello ü");
         assert_eq!(e.pub_date, 1748944800000);
+    }
+
+    /// Other versions of the media file (<podcast:alternateEnclosure>, also under another prefix) and the size of the main file
+    #[test]
+    fn alternate_enclosures() {
+        let f = parse(r#"<rss xmlns:pi="https://podcastindex.org/namespace/1.0"><channel><title>T</title>
+            <item><title>E</title><enclosure url="https://x/a.mp3" type="audio/mpeg" length="57600000"/>
+              <pi:alternateEnclosure type="audio/mpeg" length="57600000" default="true"><pi:source uri="https://x/a.mp3"/></pi:alternateEnclosure>
+              <pi:alternateEnclosure type="audio/opus" length="9000000" bitrate="20000.5" title="Small &amp; light" codecs="Opus">
+                <pi:source uri="ipfs://abc"/><pi:source uri="https://x/a.opus"/></pi:alternateEnclosure>
+              <pi:alternateEnclosure type="video/mp4" height="720" lang="en-US"><pi:source uri="https://x/a.mp4"/></pi:alternateEnclosure>
+              <pi:alternateEnclosure type="audio/mpeg"><pi:source uri="magnet:?x"/></pi:alternateEnclosure>
+            </item>
+            <item><title>F</title><enclosure url="https://x/f.mp3" length="1"/></item></channel></rss>"#)
+        .unwrap();
+        let a = &f.episodes[0].alternates;
+        assert_eq!(a.len(), 2, "the main file itself and the one without a web address are left out");
+        assert_eq!((a[0].url.as_str(), a[0].kind.as_str(), a[0].bitrate, a[0].len), ("https://x/a.opus", "audio/opus", 20000, 9000000));
+        assert_eq!((a[0].title.as_str(), a[0].codecs.as_str()), ("Small & light", "opus"));
+        assert_eq!((a[1].height, a[1].lang.as_str()), (720, "en"));
+        assert_eq!(f.episodes[0].len, 57_600_000);
+        assert_eq!(f.episodes[1].len, 0, "a placeholder size counts as unknown");
     }
 
     #[test]

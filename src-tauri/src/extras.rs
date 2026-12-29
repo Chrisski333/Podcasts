@@ -369,7 +369,7 @@ pub async fn transcript(core: &Arc<Core>, id: i64) -> Value {
 /// Loads and reads the transcript of an episode (see transcript). `use_cache` = keep the result in ext_cache (not for the loading in the
 /// background for the search index, which would otherwise fill the cache with transcripts nobody opens)
 pub async fn load_transcript(core: &Arc<Core>, id: i64, use_cache: bool) -> Value {
-    let Ok(Some(tr)) = core.db.read(move |c| crate::db::one::<String, _>(c, "SELECT transcripts FROM episodes WHERE id=?", [id])).await else {
+    let Ok(Some(tr)) = core.db.read(move |c| crate::db::one::<String, _>(c, "SELECT COALESCE(transcripts, '') FROM episodes WHERE id=?", [id])).await else {
         return Value::Null;
     };
     let mut list: Vec<Value> = serde_json::from_str::<Vec<Value>>(&tr).unwrap_or_default().into_iter().filter(|t| is_web(t["url"].as_str().unwrap_or(""))).collect();
@@ -400,7 +400,11 @@ pub async fn load_transcript(core: &Arc<Core>, id: i64, use_cache: bool) -> Valu
             untimed.get_or_insert(v);
         }
     }
-    untimed.unwrap_or(Value::Null)
+    // (no transcript with times in the feed: one made on this device, see whisper.rs)
+    match untimed {
+        Some(v) => v,
+        None => crate::whisper::local(core, id).await,
+    }
 }
 
 /// Removes old entries of the cache (at startup)

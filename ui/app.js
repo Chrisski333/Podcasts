@@ -1048,6 +1048,167 @@ function openGroupManager() {
     h('div', { class: 'btns end' }, h('button', { class: 'btn', onclick: closeOverlay }, t('set.close'))));
   overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
 }
+/* ---------- Other versions of the media file (since 3.4.2, see alternates.rs) ---------- */
+// The file actually played and downloaded: another version if the user chose one or the setting 'altPref' picks one, else the feed's file
+const fileUrl = (e) => (e && (e.media_url || e.audio_url)) || '';
+// Short name of a format from its MIME type / codecs ('audio/opus' -> 'Opus')
+function altFormat(v) {
+  const k = String(v.type || '').toLowerCase(), c = String(v.codecs || '').toLowerCase();
+  if (c.includes('opus') || k.includes('opus')) return 'Opus';
+  if (k.includes('mpeg') && !k.startsWith('video')) return 'MP3';
+  if (k.includes('aac') || k.includes('mp4a') || k === 'audio/mp4' || k === 'audio/x-m4a') return 'AAC';
+  if (k.includes('ogg') || c.includes('vorbis')) return 'Ogg';
+  if (k.includes('flac')) return 'FLAC';
+  if (v.video || k.startsWith('video')) return t('d.video');
+  return k.split('/')[1] ? k.split('/')[1].toUpperCase() : '';
+}
+// Label of a version in the choice of the episode window: own name of the feed, format, bit rate, picture height, size, language
+function altLabel(v) {
+  const parts = [v.main ? t('alt.main') : v.title || altFormat(v)];
+  const det = [v.main || v.title ? altFormat(v) : '', v.bitrate ? Math.round(v.bitrate / 1000) + ' kbit/s' : '', v.height ? v.height + 'p' : '',
+    v.len ? fmtBytes(v.len) : '', v.lang ? langName(v.lang) : ''].filter(Boolean);
+  return parts[0] + (det.length ? ' (' + det.join(' · ') + ')' : '') + (v.playable === false ? ' – ' + t('alt.unplayable') : '');
+}
+// Choice of the version in the episode window (only if the feed offers several); filled in when the versions are loaded
+function altRow(e) {
+  const host = h('div', { class: 'alt-row hidden' });
+  api.eps.alternates(e.id).then((r) => {
+    if (!r || !host.isConnected || !r.versions || r.versions.length < 2) return;
+    const cur = r.versions.find((v) => v.current) || r.versions[0];
+    const id = 'alt-' + e.id;
+    const sel = h('select', { class: 'sel', id, onchange: async (ev) => {
+      const res = await api.eps.setAlt(e.id, ev.target.value);
+      const now = res && res.versions && res.versions.find((v) => v.current);
+      if (now) e.media_url = now.main ? '' : now.url;
+      toast(t('alt.saved') + (e.dl_state === 'done' ? ' ' + t('alt.dlHint') : ''));
+      // (the episode playing: the next start uses the new file)
+      if (state.ep && state.ep.id === e.id) state.ep.media_url = e.media_url;
+    } },
+    h('option', { value: '', ...(r.choice ? {} : { selected: '' }) }, t('alt.auto', { v: altLabel({ ...cur, playable: true }) })),
+    r.versions.map((v) => h('option', { value: v.url, ...(r.choice === v.url ? { selected: '' } : {}), ...(v.playable === false ? { disabled: '' } : {}) }, altLabel(v))));
+    host.replaceChildren(h('label', { class: 'alt-l', for: id }, ic('download', 14), t('alt.label')), sel);
+    host.classList.remove('hidden');
+  }).catch(() => {});
+  return host;
+}
+
+/* ---------- Transcripts made on this device (since 3.4.2, see whisper.rs; desktop only) ---------- */
+// State of the transcription: availability, models and the jobs { id -> { state, progress } }; the model being downloaded
+const trLocal = { status: null, jobs: new Map(), modelDl: null };
+const trSupported = () => !MOBILE && !!(trLocal.status && trLocal.status.supported);
+async function loadTrStatus() {
+  if (MOBILE) return null;
+  try {
+    trLocal.status = await api.tr.status();
+    trLocal.jobs = new Map(trLocal.status.jobs.map((j) => [j.id, j]));
+    if (trLocal.status.downloading && !trLocal.modelDl) trLocal.modelDl = { name: trLocal.status.downloading, received: 0, total: 0 };
+  } catch { trLocal.status = null; }
+  return trLocal.status;
+}
+// Text of the button of an episode: make a transcript / its progress (a click then cancels)
+function trJobText(id) {
+  const j = trLocal.jobs.get(id);
+  if (!j) return t('ltr.make');
+  if (j.state === 'queued') return t('ltr.queued');
+  if (j.state === 'loading') return t('ltr.loading', { p: j.progress || 0 });
+  return t('ltr.running', { p: j.progress || 0 });
+}
+function paintTrButtons(id) {
+  document.querySelectorAll('[data-trjob="' + id + '"]').forEach((b) => {
+    const busy = trLocal.jobs.has(id);
+    b.replaceChildren(ic(busy ? 'close' : 'transcript', 16), trJobText(id));
+    b.title = busy ? t('ltr.cancel') : t('ltr.makeHint');
+  });
+}
+// Button 'Make transcript' of an episode without a transcript (episode window, 'Now Playing')
+function trButton(e) {
+  const b = h('button', { class: 'btn sec', 'data-trjob': e.id, onclick: () => (trLocal.jobs.has(e.id) ? api.tr.cancel(e.id) : startLocalTr(e)) });
+  paintTrButtons(e.id);
+  requestAnimationFrame(() => paintTrButtons(e.id));
+  return b;
+}
+// Starts the transcription of an episode; without a model the settings open at the tab 'Transcripts'
+async function startLocalTr(e) {
+  const st = await loadTrStatus();
+  if (!st || !st.supported) { toast(t('ltr.unsupported')); return; }
+  const m = st.models.find((x) => x.name === st.model);
+  if (!m || !m.installed) { toast(t('ltr.needModel')); settingsTab = 'tr'; openSettings(); return; }
+  if (await api.tr.start(e.id)) toast(t('ltr.started'));
+}
+// The transcript of an episode changed (made or deleted): forget the cached extras and draw the places showing it again
+function trChanged(id) {
+  xcache.delete(id);
+  if (panel.open && panel.epId === id) renderPanel();
+  if (state.ep && state.ep.id === id) refreshExtras();
+  if (state.route && state.route.name === 'nowplaying' && state.ep && state.ep.id === id) rerender();
+}
+// Line above a transcript made on this device: where it comes from, and deleting it
+function localTrNote(tr, id) {
+  if (!tr.local) return null;
+  return h('div', { class: 'tr-note tr-local' }, t('ltr.note', { m: tr.model || 'Whisper' }),
+    h('button', { class: 'btn sec sm', onclick: async () => {
+      if (!(await askConfirm(t('ltr.delTitle'), t('ltr.delText'), t('ltr.del')))) return;
+      await api.tr.delete(id); trChanged(id); toast(t('ltr.deleted'));
+    } }, t('ltr.del')));
+}
+api.on('tr:job', (d) => {
+  if (['done', 'error', 'cancel'].includes(d.state)) trLocal.jobs.delete(d.id); else trLocal.jobs.set(d.id, d);
+  paintTrButtons(d.id);
+  if (trPaint) trPaint();
+  if (d.state === 'done') { toast(t('ltr.done')); trChanged(d.id); }
+  else if (d.state === 'error') toast(t('ltr.error', { e: d.error === 'no speech' ? t('ltr.noSpeech') : d.error || '' }));
+});
+api.on('tr:model', (d) => {
+  if (d.state === 'loading') trLocal.modelDl = d;
+  else {
+    trLocal.modelDl = null;
+    if (d.state === 'done') toast(t('ltr.modelDone', { m: d.name }));
+    else if (d.state === 'error') toast(t('ltr.modelErr'));
+  }
+  loadTrStatus().then(() => { if (trPaint) trPaint(); });
+});
+// (known from the start, so that the context menus of the episodes can offer it)
+loadTrStatus();
+// Languages offered for the speech (besides 'recognise' and 'language of the podcast'): the languages of the UI and a few more
+const TR_LANGS = ['de', 'en', 'fr', 'es', 'it', 'nl', 'pt', 'pl', 'cs', 'sk', 'da', 'sv', 'no', 'cy', 'tr', 'ru', 'uk', 'ja', 'zh'];
+// Tab 'Transcripts' of the settings: models (download, use, delete), language, transcribing new downloads by themselves
+let trPaint = null;
+async function trSection() {
+  const box = h('div');
+  const paint = () => {
+    const st = trLocal.status;
+    if (!st || !st.supported) { box.replaceChildren(h('div', { class: 'set-hint' }, t(MOBILE ? 'ltr.mobile' : 'ltr.unsupported'))); return; }
+    const dl = trLocal.modelDl;
+    const models = h('div', { class: 'tr-models', role: 'list' }, st.models.map((m) => {
+      const using = st.model === m.name && m.installed;
+      const loading = dl && dl.name === m.name;
+      const ctl = loading
+        ? [h('span', { class: 'tr-mh', role: 'status' }, dl.total ? t('ltr.modelLoading', { p: Math.floor((dl.received / dl.total) * 100) }) : t('ch.loading')),
+          h('button', { class: 'btn sec sm', onclick: () => api.tr.cancelModel() }, t('ltr.cancel'))]
+        : m.installed
+          ? [using ? h('span', { class: 'tr-using' }, ic('check', 14), t('ltr.inUse')) : h('button', { class: 'btn sec sm', onclick: async () => { await saveSetting({ trModel: m.name }); await loadTrStatus(); paint(); } }, t('ltr.use')),
+            h('button', { class: 'btn sec sm', onclick: async () => { trLocal.status = await api.tr.deleteModel(m.name); SET.trModel = trLocal.status.model; paint(); } }, t('ltr.del'))]
+          : [h('button', { class: 'btn sec sm', ...(dl ? { disabled: '' } : {}), onclick: async () => { if (await api.tr.getModel(m.name)) { trLocal.modelDl = { name: m.name, received: 0, total: m.size }; paint(); } } }, t('ltr.get'))];
+      return h('div', { class: 'tr-model' + (using ? ' on' : ''), role: 'listitem' },
+        h('div', { class: 'tr-mn' }, h('b', null, t('ltr.m.' + m.name)), h('span', { class: 'tr-mh' }, fmtBytes(m.size) + ' · ' + t('ltr.m.' + m.name + 'Hint'))), h('div', { class: 'tr-mc' }, ctl));
+    }));
+    const langSel = h('select', { class: 'sel', id: 'tr-lang', onchange: (ev) => saveSetting({ trLang: ev.target.value }) },
+      [['auto', t('ltr.langAuto')], ['show', t('ltr.langShow')], ...TR_LANGS.map((c) => [c, langName(c)])].map(([v, l]) => h('option', { value: v, ...((SET.trLang || 'auto') === v ? { selected: '' } : {}) }, l)));
+    const jobs = [...trLocal.jobs.values()];
+    box.replaceChildren(
+      h('div', { class: 'set-hint' }, t('ltr.intro')),
+      h('h3', { class: 'set-h' }, t('ltr.models')), models,
+      h('div', { class: 'set-row' }, h('label', { class: 'set-l', for: 'tr-lang' }, t('ltr.lang')), langSel),
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.trAuto ? { checked: '' } : {}), onchange: (ev) => saveSetting({ trAuto: ev.target.checked }) }), t('ltr.auto')),
+      h('div', { class: 'set-hint' }, t('ltr.autoHint')),
+      ...(jobs.length ? [h('div', { class: 'set-hint', role: 'status' }, t('ltr.jobs', { n: jobs.length }))] : []));
+  };
+  await loadTrStatus();
+  trPaint = paint;
+  paint();
+  return box;
+}
+
 /* ---------- Ratings (since 3.4.0) ---------- */
 // Own rating of an episode with 1-5 stars (0 = none); stored in the core (synchronised), shown in the lists and in 'Favorites'
 async function setRating(e, n) {
@@ -1117,6 +1278,13 @@ function epMenu(e, x, y, extra, play) {
     { label: e.saved ? t('m.unsave') : t('m.save'), icon: 'bookmark', run: async () => { await api.eps.setSaved(e.id, !e.saved); patchEpisode(e.id, { saved: e.saved ? 0 : 1 }); } },
     { label: e.rating > 0 ? t('rate.label') + ': ' + t('rate.n', { n: e.rating }) : t('rate.menu'), icon: 'star', run: () => ratePicker(e, x, y) },
     { label: e.has_note ? t('note.edit') : t('note.add'), icon: 'note', run: () => editNote(e) },
+    // (desktop: a transcript made on this device, for an episode whose feed has none - see whisper.rs)
+    ...(trSupported() ? [{ label: trLocal.jobs.has(e.id) ? t('ltr.cancel') : t('ltr.menu'), icon: 'transcript', run: async () => {
+      if (trLocal.jobs.has(e.id)) { api.tr.cancel(e.id); return; }
+      const x = await loadExtras(e.id);
+      if (x && x.transcript) { toast(t(x.localTr ? 'ltr.hasLocal' : 'ltr.hasFeed')); return; }
+      startLocalTr(e);
+    } }] : []),
     ...(e.dl_state ? [{ label: e.dl_keep ? t('m.unkeep') : t('m.keep'), icon: 'pin', run: async () => { await api.eps.setKeep(e.id, !e.dl_keep); patchEpisode(e.id, { dl_keep: e.dl_keep ? 0 : 1 }); } }] : []),
     { label: e.played ? t('m.markUnplayed') : t('m.markPlayed'), icon: 'check', run: async () => { await api.eps.setPlayed(e.id, !e.played); patchEpisode(e.id, { played: e.played ? 0 : 1, position: 0 }); } },
     e.dl_state === 'done' ? { label: t('m.delDl'), icon: 'trash', run: () => api.dl.remove(e.id) } : { label: t('m.dl'), icon: 'download', run: () => api.dl.start(e.id) },
@@ -1145,6 +1313,7 @@ async function openEpisode(id) {
           h('button', { class: 'btn sec', onclick: (ev) => { const r = ev.currentTarget.getBoundingClientRect(); playlistPicker(e, r.left, r.bottom + 4, true); } }, ic('playlist', 16), t('d.toPlaylist')),
           h('button', { class: 'btn sec', onclick: () => api.dl.start(e.id) }, ic('download', 16), t('d.dl'))))),
     noteBox(e),
+    altRow(e),
     h('div', { class: 'rich' }, sanitize(e.description)));
   overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
   // Chapters / transcript (open the side panel) and the people of the episode, as soon as known
@@ -1157,6 +1326,8 @@ async function openEpisode(id) {
     btns.append(b);
   }
   if (x.transcript) btns.append(h('button', { class: 'btn sec', onclick: () => { closeOverlay(); openPanel('transcript', e.id); } }, ic('transcript', 16), t('p.transcript')));
+  // (no transcript: one can be made on this device, see whisper.rs)
+  else if (!MOBILE && (trLocal.status || (await loadTrStatus())) && trSupported() && sheet.isConnected) btns.append(trButton(e));
   // (bookmarks of this episode: opens them in the side panel)
   api.bookmarks.ofEp(e.id).then((bms) => { if (bms.length && sheet.isConnected) btns.append(h('button', { class: 'btn sec', onclick: () => { closeOverlay(); openPanel('bookmarks', e.id); } }, ic('flag', 16), t('bm.nInEp', { n: bms.length }))); }).catch(() => {});
   if (x.people.length) sheet.querySelector('.top > div').append(peopleRow(x.people));
@@ -1728,6 +1899,8 @@ const VIEWS = {
         const host = h('div', null, h('h2', { class: 'sec' }, t('p.transcript')), h('div', { class: 'np-box np-tr' }, h('div', { class: 'empty sm' }, t('ch.loading'))));
         page.append(host);
         loadTranscript(e.id).then((tr) => { if (!host.isConnected) return; host.lastChild.replaceChildren(tr && tr.segments.length ? transcriptView(tr, e.id) : h('div', { class: 'empty sm' }, t('tr.error'))); });
+      } else if (x && !MOBILE && (trLocal.status || (await loadTrStatus())) && trSupported()) {
+        page.append(h('div', null, h('h2', { class: 'sec' }, t('p.transcript')), h('div', { class: 'np-box np-trmake' }, h('p', { class: 'set-hint' }, t('ltr.npHint')), trButton(e))));
       }
     }
     // 'Up next'
@@ -2153,7 +2326,7 @@ const refreshRows = () => state.lists.forEach((l) => l.redrawWhere(() => true));
 // or while the sound processing is in use (it needs media that allow it, see the section 'Sound').
 // A live broadcast (e.live) is streamed in the same way, by the id of the broadcast (api.liveUrl).
 const mediaSrc = (e) => (e.live ? (privateShows.has(e.show_id) || sound.src ? api.liveUrl(e.liveId) : e.audio_url)
-  : e.dl_state === 'done' ? api.mediaUrl(e.id) : privateShows.has(e.show_id) || sound.src ? api.streamUrl(e.id) : e.audio_url);
+  : e.dl_state === 'done' ? api.mediaUrl(e.id) : privateShows.has(e.show_id) || sound.src ? api.streamUrl(e.id) : fileUrl(e));
 // Shows with a login (see auth.rs), loaded at the start and after changes of the shows
 let privateShows = new Set();
 const loadPrivateShows = async () => { try { privateShows = new Set(await api.auth.shows()); } catch {} };
@@ -2979,7 +3152,7 @@ function transcriptView(tr, id) {
   };
   // notes: text without times; errors of the file that were corrected automatically (see transcript.rs)
   w.el = h('div', { class: 'tr-wrap' }, ...[h('div', { class: 'tr-bar' }, input, count), tr.timed ? null : h('div', { class: 'tr-note' }, t('tr.untimed')),
-    tr.repaired ? h('div', { class: 'tr-note' }, t('tr.repaired')) : null, list].filter(Boolean));
+    tr.repaired ? h('div', { class: 'tr-note' }, t('tr.repaired')) : null, localTrNote(tr, id), list].filter(Boolean));
   liveTranscripts.add(w);
   // (after it is on screen: jump to the current section)
   requestAnimationFrame(() => { if (state.ep && state.ep.id === id) w.follow(true); });
@@ -3898,7 +4071,7 @@ async function openSettings() {
     h('button', { class: v === SET.theme ? 'on' : '', onclick: async () => { await saveSetting({ theme: v }); openSettings(); } }, t(k))));
   // The settings are divided into tabs; settingsTab remembers the open tab (the window is rebuilt after many changes)
   const panel = (id, ...kids) => h('div', { class: 'set-panel' + (settingsTab === id ? '' : ' hidden'), 'data-tab': id, id: 'set-panel-' + id, role: 'tabpanel', 'aria-labelledby': 'set-tab-' + id }, kids);
-  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, [['ui', 'set.tabUi'], ['pod', 'set.tabPodcasts'], ['dl', 'nav.downloads'], ['notify', 'set.notify'], ['sync', 'set.sync'], ['backup', 'bk.tab'], ['a11y', 'a11y.tab'], ...(MOBILE ? [] : [['keys', 'keys.tab']]), ['misc', 'set.tabMisc']].map(([id, key]) =>
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, [['ui', 'set.tabUi'], ['pod', 'set.tabPodcasts'], ['dl', 'nav.downloads'], ['notify', 'set.notify'], ['sync', 'set.sync'], ['backup', 'bk.tab'], ['a11y', 'a11y.tab'], ...(MOBILE ? [] : [['tr', 'ltr.tab'], ['keys', 'keys.tab']]), ['misc', 'set.tabMisc']].map(([id, key]) =>
     // (aria-selected/aria-controls: screen readers name the chosen tab; only it can be reached with Tab, the arrow keys choose another)
     h('button', { class: settingsTab === id ? 'on' : '', role: 'tab', id: 'set-tab-' + id, 'aria-controls': 'set-panel-' + id, 'aria-selected': String(settingsTab === id), tabindex: settingsTab === id ? '0' : '-1', onclick: (ev) => {
       settingsTab = id;
@@ -3988,6 +4161,9 @@ async function openSettings() {
         } }, t('set.dlChoose')),
         SET.downloadDir ? h('button', { class: 'btn sec sm', onclick: async () => { await saveSetting({ downloadDir: '' }); openSettings(); } }, t('flt.reset')) : null)),
       row(t('set.dlPar'), sel(SET.dlParallel, [1, 2, 3, 4, 5].map((n) => [n, String(n)]), (v) => saveSetting({ dlParallel: +v }))),
+      // Which version of the media file is played and downloaded if a feed offers several (see alternates.rs)
+      row(t('alt.pref'), sel(SET.altPref || 'feed', ['feed', 'small', 'best'].map((k) => [k, t('alt.pref.' + k)]), (v) => saveSetting({ altPref: v }))),
+      h('div', { class: 'set-hint' }, t('alt.prefHint')),
       ...(await dlRulesSection(row, sel))),
     // Tab 'Notifications' (see the section 'Notifications'); each podcast can also be switched off in its info window
     panel('notify',
@@ -4010,6 +4186,8 @@ async function openSettings() {
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.trIndex !== false ? { checked: '' } : {}), onchange: (ev) => saveSetting({ trIndex: ev.target.checked }) }), t('set.trIndex')),
       h('div', { class: 'set-hint' }, t('set.trIndexHint')),
       updateSection()),
+    // Tab 'Transcripts' (desktop): transcripts made on this device with Whisper
+    ...(MOBILE ? [] : [panel('tr', await trSection())]),
     // Tab 'Sync': synchronisation across devices (folder) and with podcast apps (gpodder)
     panel('sync', await syncSection(), await wordpressSection(), await gpodderSection()),
     // Tab 'Backup': backup and restore of all data
@@ -4091,7 +4269,7 @@ for (const type of ['play', 'pause', 'playing', 'timeupdate', 'durationchange', 
   media.addEventListener(type, (ev) => { if (cast.on && ev.isTrusted) ev.stopImmediatePropagation(); }, true);
 }
 // Source of an episode on the cast device: always the address from the feed
-const castUrl = (e) => (e && e.audio_url) || '';
+const castUrl = (e) => (e && e.live ? e.audio_url : fileUrl(e)) || '';
 // Sends the episode to the device (start = position, autoplay = start playing at once)
 function castLoad(autoplay, start) {
   const e = state.ep; if (!e || !cast.on) return;

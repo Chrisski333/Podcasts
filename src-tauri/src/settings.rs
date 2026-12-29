@@ -89,6 +89,11 @@ pub const SYNCED: [&str; 33] = [
 /// - keys: own keyboard shortcuts of the player (action -> key combination, only the changed ones); per device
 /// - updateAuto: download updates in the background and install them when the program quits (see update.rs); on by default, per device
 /// - autoBackup: a backup once a week into the folder 'Backups' (see backup.rs); off by default, kept per device (not synchronised)
+/// - altPref: which version of the media file is played and downloaded if a feed offers several (<podcast:alternateEnclosure>, see
+///   alternates.rs): 'feed' (the file of <enclosure>, default), 'small' (the smallest), 'best' (the highest quality); per device
+/// - trModel / trLang / trAuto: transcripts made on this device (see whisper.rs, desktop only): the Whisper model ('' = none downloaded
+///   yet, 'tiny', 'base', 'small'), the language of the speech ('auto' = recognised by Whisper, 'show' = the language of the podcast, or a
+///   language code), and whether new downloads of episodes without a transcript are transcribed by themselves (off by default); per device
 pub fn defaults() -> Map<String, Value> {
     let v = json!({
         "autoDeleteDays": 0, "dlKeepN": 0, "dlMaxGB": 0, "dlNoMetered": false, "dlTimeOn": false, "dlFrom": "22:00", "dlTo": "06:00",
@@ -99,7 +104,7 @@ pub fn defaults() -> Map<String, Value> {
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
         "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false,
-        "autoBackup": false, "keys": {},
+        "autoBackup": false, "keys": {}, "altPref": "feed", "trModel": "", "trLang": "auto", "trAuto": false,
         "fontScale": 100, "a11yFocus": false, "a11yContrast": false, "a11yIcons": false, "a11yMotion": false, "toastLong": false
     });
     v.as_object().unwrap().clone()
@@ -217,12 +222,22 @@ impl Settings {
         if let Some(v) = int_of("dlParallel").filter(|v| (1..=5).contains(v)) {
             set("dlParallel", json!(v));
         }
+        if let Some(v) = str_of("altPref").filter(|v| crate::alternates::PREFS.contains(v)) {
+            set("altPref", json!(v));
+        }
+        if let Some(v) = str_of("trModel").filter(|v| v.is_empty() || crate::whisper::MODELS.iter().any(|m| m.0 == *v)) {
+            set("trModel", json!(v));
+        }
+        // (a language code of 2-3 letters, 'auto' or 'show')
+        if let Some(v) = str_of("trLang").filter(|v| *v == "auto" || *v == "show" || ((2..=3).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_lowercase()))) {
+            set("trLang", json!(v));
+        }
         if let Some(v) = str_of("downloadDir").filter(|v| dir_ok(v)) {
             set("downloadDir", json!(v));
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
             "syncSettings", "updateCheck", "updateAuto", "a11yFocus", "a11yContrast", "a11yIcons", "a11yMotion", "toastLong", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "podroll", "trIndex", "audioLevel", "voiceBoost",
-            "sleepFade", "queueDl", "sleepShake", "autoBackup"]
+            "sleepFade", "queueDl", "sleepShake", "autoBackup", "trAuto"]
         {
             if let Some(v) = bool_of(k) {
                 set(k, json!(v));

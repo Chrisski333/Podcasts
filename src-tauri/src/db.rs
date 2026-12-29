@@ -145,7 +145,25 @@ CREATE TABLE IF NOT EXISTS episodes(
   -- Own note of the user about the episode ('' = none; searchable, see search_cond); note_ts = time stamp of the synchronisation
   note TEXT NOT NULL DEFAULT '',
   note_ts INTEGER NOT NULL DEFAULT 0,
+  -- Other versions of the media file from the feed (<podcast:alternateEnclosure>, JSON [{ url, type, len, bitrate, height, lang, title,
+  -- codecs }], see alternates.rs); alt_choice = the version chosen by the user for this episode ('' = automatic, else its address);
+  -- media_url = the address actually played and downloaded ('' = audio_url), worked out by alternates::apply. Kept per device.
+  alternates TEXT NOT NULL DEFAULT '[]',
+  alt_choice TEXT NOT NULL DEFAULT '',
+  media_url TEXT NOT NULL DEFAULT '',
+  -- Size of the file of <enclosure> in bytes as given by the feed (0 = unknown; for comparing it with the other versions)
+  enc_len INTEGER NOT NULL DEFAULT 0,
   UNIQUE(show_id, guid)
+);
+-- Transcripts made on this device with Whisper (see whisper.rs) for episodes without a transcript in the feed: data = the transcript in
+-- the form of extras::transcript (JSON), model = the Whisper model used, lang = the recognised language. Kept per device (not
+-- synchronised: they can be large and can be made again); removed with their episode.
+CREATE TABLE IF NOT EXISTS local_tr (
+  episode_id INTEGER PRIMARY KEY,
+  data TEXT NOT NULL,
+  model TEXT NOT NULL DEFAULT '',
+  lang TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL DEFAULT 0
 );
 -- Indexes for the list views (show, latest, downloaded, saved, in progress, history) - partial indexes (WHERE ...) stay small
 CREATE INDEX IF NOT EXISTS idx_ep_show_date ON episodes(show_id, pub_date DESC);
@@ -434,6 +452,13 @@ fn migrate(c: &Connection) -> Result<()> {
     }
     if !has("episodes", "note")? {
         c.execute_batch("ALTER TABLE episodes ADD COLUMN note TEXT NOT NULL DEFAULT ''; ALTER TABLE episodes ADD COLUMN note_ts INTEGER NOT NULL DEFAULT 0")?;
+    }
+    // 3.4.2: other versions of the media file (the table local_tr comes from the schema above, CREATE TABLE IF NOT EXISTS)
+    if !has("episodes", "alternates")? {
+        c.execute_batch(
+            "ALTER TABLE episodes ADD COLUMN alternates TEXT NOT NULL DEFAULT '[]'; ALTER TABLE episodes ADD COLUMN alt_choice TEXT NOT NULL DEFAULT '';
+             ALTER TABLE episodes ADD COLUMN media_url TEXT NOT NULL DEFAULT ''; ALTER TABLE episodes ADD COLUMN enc_len INTEGER NOT NULL DEFAULT 0",
+        )?;
     }
     Ok(())
 }

@@ -19,6 +19,7 @@
 //! - secrets.rs: passwords in the key store of the system; candidates.rs: folders of sync services (iCloud, OneDrive, ...)
 //! - update.rs: notice of a newer version; cleaner.rs: clean-up at the start; util.rs: small helpers
 
+pub mod alternates;
 pub mod auth;
 pub mod backup;
 pub mod bookmarks;
@@ -52,6 +53,7 @@ pub mod trindex;
 pub mod update;
 pub mod updater;
 pub mod util;
+pub mod whisper;
 pub mod wpsync;
 
 use crate::core::{Core, lock};

@@ -109,7 +109,7 @@ pub fn show_dl_progress(core: &Arc<Core>) {
 pub fn keep_awake(_core: &Arc<Core>) {}
 #[cfg(desktop)]
 pub fn keep_awake(core: &Arc<Core>) {
-    let need = lock(&core.misc).playing || !lock(&core.dl.active).is_empty();
+    let need = lock(&core.misc).playing || !lock(&core.dl.active).is_empty() || crate::whisper::busy();
     let mut a = lock(&core.platform.awake);
     if need && a.is_none() {
         *a = keepawake::Builder::default()

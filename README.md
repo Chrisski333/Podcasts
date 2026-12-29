@@ -55,6 +55,8 @@ Requirements:
 - Linux: the WebView and its build tools, e.g. on Debian/Ubuntu
   `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`
 - macOS: the Xcode command line tools (`xcode-select --install`); Windows: the Microsoft C++ Build Tools and WebView2 (part of Windows 10/11)
+- [CMake](https://cmake.org/) on all desktop systems (it builds whisper.cpp, the speech recognition of the transcripts made on the device;
+  its build settings are in `src-tauri/.cargo/config.toml`)
 
 ```
 git clone https://github.com/Chrisski333/Podcasts.git
@@ -123,7 +125,8 @@ npm run e2e                     # end-to-end test of the real program (Linux: ne
 The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
 playback through the local media server, queue, playlists, smart playlists, ratings and favorites, adding new episodes to Up Next by
-themselves, groups, notes, the synchronisation of two devices through a folder and accessibility
+themselves, groups, notes, versions of an episode, transcripts made on the device (with E2E_WHISPER_MODEL = path of
+ggml-tiny.bin), the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
 program, so a change in `ui/` needs a new build.
@@ -205,6 +208,25 @@ program, so a change in `ui/` needs a new build.
   menu of an episode. Episodes with a note show a small note sign in the lists (screen readers: "Has a note"). The search has a fifth
   field "Notes" that finds the notes of episodes and of bookmarks; smart playlists offer the rule "Has a note". Notes are synchronised
   (the newer change wins) and part of backups. Bookmarks keep their own notes for single places in an episode.
+- **Versions of an episode** (since 3.4.2; `src-tauri/src/alternates.rs`, columns `episodes.alternates` - JSON of the versions -,
+  `alt_choice`, `media_url`, `enc_len`): feeds may offer an episode in other versions (Podcasting 2.0 `<podcast:alternateEnclosure>` with
+  `<podcast:source>`), e.g. a smaller Opus file, a higher quality, a video or another language. Settings → Downloads → "Preferred version
+  of an episode": the feed's file (default), the smallest file or the highest quality (compared by bit rate, else size / duration; only
+  versions of the same kind - audio or video -, of the podcast's language and of a format this system can play take part; Apple's web
+  views play no Ogg/Opus/WebM). The episode window offers "Version" to choose a file for this episode only. The chosen file
+  (`media_url`, worked out after every feed update, setting change and choice) is used for streaming, downloads and Chromecast;
+  `audio_url` stays the feed's file (it identifies the episode for gpodder and the chapter marks). Kept per device.
+- **Transcripts made on this device** (since 3.4.2, desktop only; `src-tauri/src/whisper.rs`, table `local_tr`): for episodes without a
+  transcript in the feed, the speech recognition Whisper (whisper.cpp through `whisper-rs`) makes one locally - nothing is uploaded.
+  Settings → Transcripts: download a multilingual model once from Hugging Face (`ggerganov/whisper.cpp`: "Fast" = tiny 78 MB, "Balanced" =
+  base 148 MB, "Accurate" = small 488 MB; checked against its SHA-256), the language (recognised, the podcast's language or a fixed one)
+  and "Transcribe new downloads without a transcript automatically" (off by default). "Make transcript" in the episode window, in "Now
+  Playing" and in the context menu puts the episode into a queue (one job at a time, progress on the button, a click cancels). The audio
+  (the download, else a temporary copy of the file) is decoded with Symphonia to mono 16 kHz in parts of about 10 minutes, each cut at the
+  quietest half second of its last 10 seconds. The result is used like a feed transcript (side panel, "Now Playing", following the
+  playback, the transcript search) with a note "Made on this device" and a delete button; it is part of backups but not synchronised.
+  On x86-64 whisper.cpp is built for AVX2/FMA/F16C (processors from about 2013 on); older processors get a message instead. Not on
+  Android/iOS (too slow, battery).
 - **Adding new episodes to Up Next by themselves** (since 3.4.0; column `shows.auto_queue` 0 = no, 1 = at the end, 2 = at the top,
   `aq_ts`; `src-tauri/src/updater.rs`, `auto_queue`): set per podcast in its context menu ("Add new episodes to Up Next") or its
   information window. After an update, the new episodes of such a podcast go into Up Next - not on the first load of a feed (the back
@@ -468,6 +490,8 @@ src-tauri/src/
   podroll.rs          podroll: the podcasts recommended in the feeds (looking them up, start page section)
   smartlist.rs        smart playlists: their rules and the SQL made from them
   groups.rs           groups of the podcasts: clean names, list, rename/merge, delete
+  alternates.rs       other versions of the media file: which file is played and downloaded
+  whisper.rs          transcripts made on this device: models, queue, decoding, speech recognition
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)
   trindex.rs          search index of the transcripts (background loading, FTS5)

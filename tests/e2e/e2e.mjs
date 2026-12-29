@@ -19,7 +19,7 @@
 // Requirements (Linux): a debug build (cargo build in src-tauri), tauri-driver (cargo install tauri-driver), WebKitWebDriver (package
 // webkit2gtk-driver) and a display (xvfb-run on a server). Run with: npm run e2e
 import { Builder, Key } from 'selenium-webdriver';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
@@ -48,11 +48,12 @@ const AUDIO = wav();
 const COVER = fs.readFileSync(path.join(root, 'src-tauri', 'icons', '128x128@2x.png'));
 let port = 0;
 const feed = (n) => `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
 <title>Test podcast ${n}</title><description>Feed ${n} of the test</description><itunes:author>Tester</itunes:author><language>de</language>
 <itunes:category text="Science"/><itunes:image href="http://127.0.0.1:${port}/img/${n}.png"/>
 ${[1, 2, 3].map((i) => `<item><title>Episode ${n}.${i}</title><guid>t${n}-e${i}</guid><pubDate>${new Date(Date.now() - i * 864e5).toUTCString()}</pubDate>
 <description>Description of episode ${n}.${i}</description><enclosure url="http://127.0.0.1:${port}/a/${n}-${i}.wav" type="audio/wav" length="${AUDIO.length}"/>
+${n === 2 && i === 1 ? `<podcast:alternateEnclosure type="audio/wav" bitrate="8000" length="2000" title="Small"><podcast:source uri="http://127.0.0.1:${port}/a/2-1-small.wav"/></podcast:alternateEnclosure>` : ''}
 <itunes:duration>2</itunes:duration></item>`).join('\n')}
 </channel></rss>`;
 // Feed 3: seasons (itunes:season / podcast:season with a name), a trailer and a transcript
@@ -103,12 +104,23 @@ const feed13 = () => feed(13).replace('</channel>', extra13.map(([g, t, hrs, typ
 const BROKEN_VTT = '1\n00:00:01 --> 00:00:03\nHello zebra world\n2\n00:00:03 --> 00:00:05\nSecond line\n';
 // Private feeds (7, 8) and their audio: only with the login user / secret (HTTP Basic), otherwise 401
 const AUTH = 'Basic ' + Buffer.from('user:secret').toString('base64');
+// Feed 14: one episode with spoken words (for the transcripts made on this device; espeak-ng makes the speech if it is installed)
+let SPEECH = AUDIO;
+try {
+  const f = path.join(tmp, 'speech.wav');
+  execFileSync('espeak-ng', ['-v', 'en', '-s', '140', '-w', f, 'Hello and welcome to the test podcast. Today we talk about zebras and their stripes.']);
+  SPEECH = fs.readFileSync(f);
+} catch { /* without espeak-ng: a tone, the recognition then finds no speech */ }
+const feed14 = () => feed(14).replace(/<item>[\s\S]*<\/item>/, `<item><title>Spoken words</title><guid>t14-speech</guid><pubDate>${new Date().toUTCString()}</pubDate>
+<enclosure url="http://127.0.0.1:${port}/speech.wav" type="audio/wav" length="${SPEECH.length}"/><itunes:duration>6</itunes:duration></item>`);
 const pfeed = (n) => feed(n).replace(`Test podcast ${n}`, `Private ${n}`).replaceAll('/a/', '/pa/');
 const server = http.createServer((req, res) => {
   let m;
   if (/^\/(p\d+\.xml|pa\/)/.test(req.url) && req.headers.authorization !== AUTH) { res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }); res.end(); }
   else if ((m = /^\/p(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(pfeed(+m[1])); }
   else if (/^\/pa\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
+  else if (req.url === '/f14.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed14()); }
+  else if (req.url === '/speech.wav') { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': SPEECH.length }); res.end(SPEECH); }
   else if (req.url === '/f13.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed13()); }
   else if (req.url === '/f10.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed10()); }
   else if (req.url === '/f9.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed9()); }
@@ -637,6 +649,80 @@ try {
   for (let k = 0; k < 20 && noteMarks !== 2; k++) { await sleep(200); noteMarks = await A.d.executeScript(`return document.querySelectorAll('#main .ep .ep-note').length`); }
   assert.equal(noteMarks, 2, 'note signs in the rows');
   assert.ok(await A.d.executeScript(`return SEARCH_FIELDS.some(([k]) => k === 'notes')`), 'search option "Notes"');
+
+  /* 5f8. other versions of the media file (alternates.rs, since 3.4.2): the versions, the setting, the own choice, the episode window */
+  step('versions of the media file');
+  const main1 = `http://127.0.0.1:${port}/a/2-1.wav`, small1 = `http://127.0.0.1:${port}/a/2-1-small.wav`;
+  let alts = await call(A.d, 'eps.alternates', e2(1).id);
+  assert.deepEqual(alts.versions.map((v) => [v.url, !!v.main, v.current]), [[main1, true, true], [small1, false, false]]);
+  const mediaUrl = async (want) => {
+    let mu = null;
+    for (let k = 0; k < 25 && mu !== want; k++) { if (k) await sleep(200); mu = (await call(A.d, 'eps.get', e2(1).id)).media_url; }
+    return mu;
+  };
+  await call(A.d, 'settings.set', { altPref: 'small' });
+  assert.equal(await mediaUrl(small1), small1, "setting 'smallest file'");
+  alts = await call(A.d, 'eps.setAlt', e2(1).id, main1);
+  assert.equal(alts.choice, main1);
+  assert.equal(await mediaUrl(''), '', 'own choice: the file of the feed');
+  await call(A.d, 'eps.setAlt', e2(1).id, 'http://elsewhere.invalid/x.wav');
+  assert.equal((await call(A.d, 'eps.alternates', e2(1).id)).choice, main1, 'a file the feed does not offer is not taken');
+  await call(A.d, 'eps.setAlt', e2(1).id, '');
+  assert.equal(await mediaUrl(small1), small1, 'automatic again');
+  await A.d.executeAsyncScript(`const done = arguments[0]; openEpisode(${e2(1).id}).then(() => setTimeout(done, 600));`);
+  const altOpts = await A.d.executeScript(`return [...document.querySelectorAll('.sheet .alt-row option')].map((o) => o.textContent)`);
+  assert.equal(altOpts.length, 3, 'automatic + 2 versions: ' + JSON.stringify(altOpts));
+  assert.ok(altOpts[0].startsWith('Automatic: Small (WAV · 8 kbit/s'), altOpts[0]);
+  assert.ok(altOpts[1].startsWith('Feed’s file'), altOpts[1]);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'versions.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript(`const s = document.querySelector('.sheet .alt-row select'); s.value = ${JSON.stringify(main1)}; s.dispatchEvent(new Event('change'));`);
+  await sleep(500);
+  assert.equal((await call(A.d, 'eps.get', e2(1).id)).alt_choice, main1, 'chosen in the episode window');
+  await A.d.executeScript('closeOverlay()');
+  await call(A.d, 'eps.setAlt', e2(1).id, '');
+  await call(A.d, 'settings.set', { altPref: 'feed' });
+  assert.equal(await mediaUrl(''), '', "back to the setting 'file of the feed'");
+
+  /* 5f9. transcripts made on this device (whisper.rs, since 3.4.2): state, the settings tab; with a model (E2E_WHISPER_MODEL = path of
+     ggml-tiny.bin) also a real transcription of spoken words, the transcript in the panel, the search and deleting it */
+  step('transcripts made on this device');
+  const ts = await call(A.d, 'tr.status');
+  assert.deepEqual(ts.models.map((m) => [m.name, m.installed]), [['tiny', false], ['base', false], ['small', false]]);
+  assert.equal(await call(A.d, 'tr.start', e2(3).id), false, 'no model yet');
+  await A.d.executeAsyncScript('const done = arguments[0]; settingsTab = "tr"; openSettings().then(() => setTimeout(done, 300));');
+  const trTab = await A.d.executeScript(`return { rows: document.querySelectorAll('.set-panel[data-tab="tr"] .tr-model').length,
+    btns: [...document.querySelectorAll('.set-panel[data-tab="tr"] .tr-model button')].map((b) => b.textContent), shown: !document.querySelector('.set-panel[data-tab="tr"]').classList.contains('hidden') }`);
+  if (ts.supported) assert.deepEqual(trTab, { rows: 3, btns: ['Download', 'Download', 'Download'], shown: true });
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'tr-settings.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript('closeOverlay(); settingsTab = "ui";');
+  if (process.env.E2E_WHISPER_MODEL && ts.supported) {
+    fs.mkdirSync(path.join(tmp, 'a', 'Whisper'), { recursive: true });
+    fs.copyFileSync(process.env.E2E_WHISPER_MODEL, path.join(tmp, 'a', 'Whisper', 'ggml-tiny.bin'));
+    await call(A.d, 'settings.set', { trModel: 'tiny', trLang: 'en' });
+    const r14 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f14.xml`);
+    const sp = (await call(A.d, 'eps.range', { kind: 'show', showId: r14.showId }, 0, 5))[0];
+    await A.d.executeScript('window.__trEv = []; api.on("tr:job", (d) => window.__trEv.push(d));');
+    assert.equal(await call(A.d, 'tr.start', sp.id), true);
+    let jobs = null;
+    for (let k = 0; k < 600 && (jobs === null || jobs.length); k++) { await sleep(300); jobs = (await call(A.d, 'tr.status')).jobs; }
+    assert.deepEqual(jobs, [], 'transcription finished');
+    const tr = await call(A.d, 'eps.transcript', sp.id);
+    const trEv = await A.d.executeScript('return window.__trEv');
+    assert.ok(tr && tr.local && tr.timed && tr.segments.length, 'a transcript: ' + JSON.stringify(tr).slice(0, 200) + ' events: ' + JSON.stringify(trEv.slice(-3)));
+    const words = tr.segments.map((x) => x.text).join(' ').toLowerCase();
+    // (the tiny model hears the synthetic voice of espeak-ng only roughly: the clear words are checked)
+    assert.ok(words.includes('welcome') && words.includes('podcast'), 'recognised: ' + words);
+    assert.equal((await call(A.d, 'eps.extras', sp.id)).localTr, true);
+    assert.ok((await titlesOf({ kind: 'transcripts', q: 'welcome' })).includes('Spoken words'), 'found by the transcript search');
+    await A.d.executeAsyncScript(`const done = arguments[0]; xcache.delete(${sp.id}); openPanel('transcript', ${sp.id}); setTimeout(done, 800);`);
+    assert.ok(await A.d.executeScript(`return !!document.querySelector('.tr-local') && document.querySelectorAll('.tr-seg').length > 0`), 'shown with its note');
+    if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'tr-local.png'), await A.d.takeScreenshot(), 'base64');
+    await A.d.executeScript('closePanel()');
+    await call(A.d, 'tr.delete', sp.id);
+    assert.equal((await call(A.d, 'eps.extras', sp.id)).localTr, false, 'deleted');
+    await call(A.d, 'shows.unsubscribe', r14.showId);
+    await call(A.d, 'settings.set', { trModel: '' });
+  }
 
   /* 5g. accessibility (a11y.js): automatic check of every view, the settings, a menu and a window with axe-core; then real key presses */
   step('accessibility: automatic check (axe-core)');

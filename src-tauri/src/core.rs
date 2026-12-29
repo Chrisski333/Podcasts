@@ -106,6 +106,7 @@ impl Core {
         let version = app.package_info().version.to_string();
         let ua = format!("AUTEVICO-Mediaverse-Podcasts/{version} (+podcast client)");
         let settings = Settings::load(data.join("settings.json"));
+        crate::alternates::set_pref(&settings.s("altPref"));
         let db = Db::open(&data.join("podcasts.db"))?;
         let http = http_client(&ua).redirect(reqwest::redirect::Policy::limited(10)).build()?;
         let http_feed = http_client(&ua).redirect(reqwest::redirect::Policy::none()).build()?;
@@ -157,6 +158,15 @@ impl Core {
             s.save();
             (ch, was, s.b("syncSettings"))
         };
+        // Another preference of the media file (see alternates.rs): work out the file to play of all episodes anew
+        if crate::alternates::set_pref(&self.set().s("altPref")) {
+            let pref = crate::alternates::pref();
+            let me = self.clone();
+            tokio::spawn(async move {
+                let _ = me.db.write(move |c| crate::alternates::apply(c, pref, "1", &[])).await;
+                me.data_changed("episodes");
+            });
+        }
         if !changed.is_empty() || sync_was != sync_now {
             let data = self.set().sync_data();
             self.sync.settings_changed(self, data);
@@ -247,6 +257,7 @@ impl Core {
             "historyOn": g("historyOn"), "reviewHide": g("reviewHide"), "trIndex": g("trIndex"),
             "audioLevel": g("audioLevel"), "voiceBoost": g("voiceBoost"), "sleepFade": g("sleepFade"), "sleepShake": g("sleepShake"),
             "autoBackup": g("autoBackup"), "keys": g("keys"),
+            "altPref": g("altPref"), "trModel": g("trModel"), "trLang": g("trLang"), "trAuto": g("trAuto"),
             "fontScale": g("fontScale"), "a11yFocus": g("a11yFocus"), "a11yContrast": g("a11yContrast"), "a11yIcons": g("a11yIcons"),
             "a11yMotion": g("a11yMotion"), "toastLong": g("toastLong"),
             "gpService": g("gpService"), "gpServer": g("gpServer"), "gpUser": g("gpUser"), "gpHasPass": !s.s("gpPass").is_empty(),

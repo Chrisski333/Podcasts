@@ -19,7 +19,9 @@
   const EVENTS = new Set(['data:changed', 'dl:state', 'dl:progress', 'refresh:state', 'opml:progress', 'menu:cmd', 'notify:new', 'notify:live', 'sync:status',
     'sync:applied', 'settings:changed', 'update:state', 'gp:status', 'wp:status',
     // Chromecast (see cast.rs) and the buttons of the Android notification, lock screen, widget and Android Auto (see mobile.rs)
-    'cast:devices', 'cast:status', 'media:remote']);
+    'cast:devices', 'cast:status', 'media:remote',
+    // transcripts made on this device (see whisper.rs)
+    'tr:job', 'tr:model']);
 
   window.podcasts = {
     platform: env.platform,
@@ -54,7 +56,7 @@
     search: { query: inv('search:query'), top: inv('search:top') },
     eps: {
       count: inv('eps:count'), range: inv('eps:range'), get: inv('eps:get'), progress: inv('eps:progress'), setPlayed: inv('eps:setPlayed'),
-      setSaved: inv('eps:setSaved'), setRating: inv('eps:setRating'), setNote: inv('eps:setNote'), ratedShows: inv('eps:ratedShows'), setKeep: inv('eps:setKeep'), extras: inv('eps:extras'), chapters: inv('eps:chapters'),
+      setSaved: inv('eps:setSaved'), setRating: inv('eps:setRating'), setNote: inv('eps:setNote'), alternates: inv('eps:alternates'), setAlt: inv('eps:setAlt'), ratedShows: inv('eps:ratedShows'), setKeep: inv('eps:setKeep'), extras: inv('eps:extras'), chapters: inv('eps:chapters'),
       transcript: inv('eps:transcript'), trIndex: inv('trindex:status'),
     },
     people: { show: inv('people:show'), get: inv('people:get') },
@@ -67,6 +69,9 @@
       move: inv('queue:move'), source: inv('queue:source'), saveAs: inv('queue:saveAs'),
     },
     // groups of the podcasts (since 3.4.1, see groups.rs)
+    // Transcripts made on this device with Whisper (desktop only, see whisper.rs)
+    tr: { status: inv('tr:status'), getModel: inv('tr:getModel'), cancelModel: inv('tr:cancelModel'), deleteModel: inv('tr:deleteModel'),
+      start: inv('tr:start'), cancel: inv('tr:cancel'), delete: inv('tr:delete') },
     groups: { list: inv('groups:list'), set: inv('groups:set'), rename: inv('groups:rename'), delete: inv('groups:delete') },
     playlists: {
       list: inv('playlists:list'), get: inv('playlists:get'), create: inv('playlists:create'), rename: inv('playlists:rename'),

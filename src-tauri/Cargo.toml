@@ -1,6 +1,6 @@
 [package]
 name = "mediaverse-podcasts"
-version = "3.4.1"
+version = "3.4.2"
 description = "AUTEVICO Mediaverse Podcasts - podcast player, part of the AUTEVICO Mediaverse"
 authors = ["AUTEVICO"]
 license = "GPL-3.0-only"
@@ -57,6 +57,10 @@ keepawake = "0.6.1"
 keyring = "4.2.0"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.14.1"
+# Transcripts made on this device (see whisper.rs): speech recognition with whisper.cpp, and reading the audio files (MP3, AAC/M4A,
+# Ogg Vorbis, FLAC, WAV, Matroska/WebM audio) for it. Its build settings are in .cargo/config.toml.
+whisper-rs = "0.16.0"
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "isomp4", "ogg", "vorbis", "flac", "wav", "pcm", "adpcm", "mkv"] }
 
 # Only on Android: the root certificates of Mozilla for HTTPS (the certificate check of the system needs a Java bridge there that this
 # program does not set up, see http_client in core.rs)

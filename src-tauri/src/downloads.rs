@@ -182,7 +182,8 @@ async fn run(core: &Arc<Core>, id: i64) {
         .db
         .write(move |c| {
             exec(c, "UPDATE episodes SET dl_state='downloading' WHERE id=?", [id])?;
-            row(c, "SELECT e.audio_url, s.title AS show_title FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.id=?", [id])
+            // (the file to play: another version of the file if one was chosen, see alternates.rs)
+            row(c, "SELECT CASE WHEN e.media_url <> '' THEN e.media_url ELSE e.audio_url END AS audio_url, s.title AS show_title FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.id=?", [id])
         })
         .await
         .ok()
@@ -211,6 +212,8 @@ async fn run(core: &Arc<Core>, id: i64) {
                 .await;
             finish(core, id, "done", None).await;
             schedule_rules(core);
+            // (with 'trAuto': a transcript made on this device for an episode without one, see whisper.rs)
+            crate::whisper::after_download(core, id).await;
         }
         Err(e) => {
             if let Some(p) = part {

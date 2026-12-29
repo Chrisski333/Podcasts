@@ -1,0 +1,14 @@
+# Build settings of whisper.cpp (the speech recognition of whisper.rs, built by the crate whisper-rs-sys with CMake). The crate passes
+# environment variables starting with GGML_ / WHISPER_ on to CMake.
+[env]
+# Use the Rust bindings that come with the crate instead of making them with bindgen (which would need libclang on every build machine)
+WHISPER_DONT_GENERATE_BINDINGS = "1"
+# Not optimised for the processor of the build machine (that would make the program crash on other processors, and cannot work for the
+# second architecture of the universal macOS build) ...
+GGML_NATIVE = "OFF"
+# ... but for the processors of the last ten years on x86-64 (AVX2, FMA, F16C; ignored on ARM). whisper.rs checks for them before it
+# starts, so that older processors get a message instead of a crash.
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"

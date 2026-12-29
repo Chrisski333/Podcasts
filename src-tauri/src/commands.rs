@@ -688,6 +688,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                     return Ok(Value::Null);
                 };
                 let tr: Vec<Value> = serde_json::from_str(s(&e, "transcripts")).unwrap_or_default();
+                let local = crate::db::one::<i64, _>(c, "SELECT 1 FROM local_tr WHERE episode_id=?", [id])?.is_some();
                 let mut people = rows(c, "SELECT DISTINCT name, name_key, role, img, href FROM people WHERE episode_id=? ORDER BY id", [id])?;
                 if people.is_empty() {
                     people = rows(c, "SELECT DISTINCT name, name_key, role, img, href FROM people WHERE show_id=? AND episode_id IS NULL ORDER BY id", [i(&e, "show_id")])?;
@@ -695,13 +696,34 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                 Ok(json!({
                     "chapters": !s(&e, "chapters_inline").is_empty() || !s(&e, "chapters_url").is_empty(),
                     "maybeChapters": i(&e, "is_video") == 0 && crate::extras::is_mp3(s(&e, "mime"), s(&e, "audio_url")),
-                    "transcript": !tr.is_empty(), "people": people,
+                    "transcript": !tr.is_empty() || local, "localTr": local, "people": people,
                 }))
             })
             .await?
         }
         "eps:chapters" => json!(crate::extras::chapters(core, id).await),
         "eps:transcript" => crate::extras::transcript(core, id).await,
+        // Transcripts made on this device (see whisper.rs): state, models, jobs
+        "tr:status" => crate::whisper::status(core),
+        "tr:getModel" => json!(crate::whisper::get_model(core, &arg_s(a, 0))),
+        "tr:cancelModel" => {
+            crate::whisper::cancel_model();
+            Value::Null
+        }
+        "tr:deleteModel" => {
+            crate::whisper::delete_model(core, &arg_s(a, 0));
+            crate::whisper::status(core)
+        }
+        "tr:start" => json!(crate::whisper::start(core, id)),
+        "tr:cancel" => {
+            crate::whisper::cancel(core, id);
+            Value::Null
+        }
+        "tr:delete" => {
+            crate::whisper::delete(core, id).await?;
+            core.data_changed("transcripts");
+            Value::Null
+        }
         // State of the transcript search index (see trindex.rs): { indexed, pending }
         "trindex:status" => rd(core, crate::trindex::status).await?,
 
@@ -730,6 +752,24 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             Value::Null
         }
         // One episode with details of its show
+        // The versions of the media file of an episode (see alternates.rs) and the choice of one ('' = automatic)
+        "eps:alternates" => rd(core, move |c| crate::alternates::list(c, id)).await?,
+        "eps:setAlt" => {
+            let url = arg_s(a, 1);
+            wr(core, move |c| {
+                let main: String = crate::db::one(c, "SELECT audio_url FROM episodes WHERE id=?", [id])?.unwrap_or_default();
+                let alts = crate::alternates::parse(&crate::db::one::<String, _>(c, "SELECT alternates FROM episodes WHERE id=?", [id])?.unwrap_or_default());
+                let ok = url.is_empty() || url == main || alts.iter().any(|x| x.url == url);
+                if ok {
+                    exec(c, "UPDATE episodes SET alt_choice=? WHERE id=?", params![url, id])?;
+                    // (also for an episode without versions, so that a media_url left over is cleared)
+                    exec(c, "UPDATE episodes SET media_url='' WHERE id=? AND alternates='[]'", [id])?;
+                    crate::alternates::apply(c, crate::alternates::pref(), "e.id = ?", &[&id])?;
+                }
+                crate::alternates::list(c, id)
+            })
+            .await?
+        }
         "eps:get" => rd(core, move |c| {
             row(c, "SELECT e.*, s.title AS show_title, s.image_url AS show_image, s.author AS show_author FROM episodes e JOIN shows s ON s.id=e.show_id WHERE e.id=?", [id])
         })

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of the Windows Installer package (.msi) in sv-SE - generated, see the comment at the top of main.wxs -->
+<WixLocalization Culture="sv-se" Codepage="1252" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="TauriLanguage">1053</String>
+  <String Id="TauriCodepage">1252</String>
+  <String Id="LaunchApp">Starta AUTEVICO Mediaverse Podcasts</String>
+  <String Id="DowngradeErrorMessage">En nyare version av AUTEVICO Mediaverse Podcasts är redan installerad.</String>
+  <String Id="PathEnvVarFeature">Lägg till installationsplatsen för AUTEVICO Mediaverse Podcasts i systemmiljövariabeln PATH. Då kan AUTEVICO Mediaverse Podcasts startas från valfri plats.</String>
+  <String Id="InstallAppFeature">Installerar AUTEVICO Mediaverse Podcasts.</String>
+  <String Id="AutevicoScopeTitle">Installationstyp</String>
+  <String Id="AutevicoScopeDescription">Välj vem som kan använda [ProductName] på den här datorn.</String>
+  <String Id="AutevicoScopeAll">För alla användare av den här datorn (rekommenderas)</String>
+  <String Id="AutevicoScopeMe">Bara för mig</String>
+  <String Id="AutevicoScopeAdmin">Installation för alla användare kräver administratörsbehörighet. När du klickar på Installera ber Windows om en bekräftelse eller om lösenordet för en administratör.</String>
+  <String Id="AutevicoDesktopShortcut">Skapa genväg på skrivbordet</String>
+</WixLocalization>

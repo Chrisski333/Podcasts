@@ -189,7 +189,7 @@ async fn top_charts(core: &Arc<Core>, c: &str, genre: i64) -> Result<Vec<Value>>
 }
 
 /// One request to Podcast Index (signed, with cache)
-async fn pi_get(core: &Arc<Core>, endpoint: &str, params: &[(&str, String)]) -> Result<Value> {
+pub(crate) async fn pi_get(core: &Arc<Core>, endpoint: &str, params: &[(&str, String)]) -> Result<Value> {
     let (key, secret) = pi_key().ok_or_else(|| anyhow!("Podcast Index not available"))?;
     let q = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(params.iter().map(|(k, v)| (*k, v.as_str()))).finish();
     let url = format!("{PI_API}{endpoint}?{q}");
@@ -204,7 +204,7 @@ async fn pi_get(core: &Arc<Core>, endpoint: &str, params: &[(&str, String)]) -> 
 }
 
 /// Podcast Index feed -> internal format (id with the prefix 'pi:'; itunesId for recognising the same podcast in the Apple results)
-fn map_pi(f: &Value) -> Value {
+pub(crate) fn map_pi(f: &Value) -> Value {
     let mut genres: Vec<i64> = vec![];
     if let Some(m) = f["categories"].as_object() {
         for c in m.values().filter_map(Value::as_str) {

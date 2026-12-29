@@ -1,0 +1,91 @@
+# AUTEVICO Mediaverse Podcasts - puts the language versions of the Windows Installer package into one package (run by the build on
+# Windows after `tauri build`, see .github/workflows/build.yml).
+#
+# The bundler builds one .msi per language of tauri.conf.json (wix.language), named ..._<culture>.msi. This script takes the English
+# one as the base and adds every other language to it as an embedded language transform (a sub-storage named by the language id, e.g.
+# "1031", made with torch.exe of the WiX toolset the bundler downloaded). The summary property "Template" lists the language ids; Windows
+# Installer then applies the transform of the display language of Windows by itself when the package is started. Regional variants of
+# a language (e.g. German in Austria, French in Canada, Portuguese in Brazil) get the transform of their language as well.
+# The result is ..._x64.msi (without the culture); the language versions and their update signatures are removed (the build signs the
+# result again, see build.yml). Test of a language: msiexec /i <package> TRANSFORMS=:1031
+#
+# Every language version is built from the same compiled sources, but each gets its own random ProductCode; before the transforms are
+# made, the ProductCode of the base is written into the others, so that the transforms only change the texts and the language.
+
+$ErrorActionPreference = 'Stop'
+
+# Culture -> language id, plus the ids of regional variants that get the same transform
+$langs = [ordered]@{
+  'de-DE' = @(1031, 3079, 2055, 4103, 5127); 'da-DK' = @(1030); 'fr-FR' = @(1036, 2060, 3084, 4108, 5132, 6156); 'it-IT' = @(1040, 2064)
+  'nl-NL' = @(1043, 2067); 'nb-NO' = @(1044, 2068); 'pt-PT' = @(2070, 1046); 'sv-SE' = @(1053, 2077)
+  'es-ES' = @(3082, 1034, 2058, 11274, 9226, 13322, 10250, 20490, 21514); 'pl-PL' = @(1045); 'cs-CZ' = @(1029); 'sk-SK' = @(1051)
+}
+
+$msis = @(Get-ChildItem src-tauri/target -Recurse -Filter '*.msi' | Where-Object { $_.FullName -match '\\release\\bundle\\msi\\' -and $_.Name -match '_[a-z]{2}-[A-Z]{2}\.msi$' })
+$base = $msis | Where-Object { $_.Name -match '_en-US\.msi$' } | Select-Object -First 1
+if (-not $base) { Write-Host 'merge-msi: no language versions of the .msi found - nothing to do'; exit 0 }
+$torch = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter 'torch.exe' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'WixTools' } | Select-Object -First 1
+if (-not $torch) { throw 'merge-msi: torch.exe (WiX toolset) not found' }
+
+# Windows Installer automation (late bound COM: methods and indexed properties through InvokeMember)
+$installer = New-Object -ComObject WindowsInstaller.Installer
+function Call($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'InvokeMethod', $null, $obj, $params) }
+function GetProp($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'GetProperty', $null, $obj, $params) }
+function SetProp($obj, [string]$name, [object[]]$params) { [void]$obj.GetType().InvokeMember($name, 'SetProperty', $null, $obj, $params) }
+# (open modes: 0 = read only, 1 = transact)
+function ProductCode([string]$path) {
+  $db = Call $installer 'OpenDatabase' @($path, 0)
+  $view = Call $db 'OpenView' @("SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductCode'")
+  [void](Call $view 'Execute' @())
+  $rec = Call $view 'Fetch' @()
+  $code = GetProp $rec 'StringData' @(1)
+  [void](Call $view 'Close' @())
+  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($db) | Out-Null
+  $code
+}
+
+$out = Join-Path $base.DirectoryName ($base.Name -replace '_en-US\.msi$', '.msi')
+Copy-Item $base.FullName $out -Force
+$code = ProductCode $out
+$work = Join-Path $env:RUNNER_TEMP 'msi-merge'
+New-Item -ItemType Directory -Force $work | Out-Null
+$ids = @(1033)
+foreach ($culture in $langs.Keys) {
+  $m = $msis | Where-Object { $_.Name -match "_$culture\.msi$" } | Select-Object -First 1
+  if (-not $m) { throw "merge-msi: no package for $culture" }
+  # (same ProductCode as the base)
+  $copy = Join-Path $work "$culture.msi"
+  Copy-Item $m.FullName $copy -Force
+  $db = Call $installer 'OpenDatabase' @($copy, 1)
+  $view = Call $db 'OpenView' @("UPDATE ``Property`` SET ``Value``='$code' WHERE ``Property``='ProductCode'")
+  [void](Call $view 'Execute' @())
+  [void](Call $view 'Close' @())
+  [void](Call $db 'Commit' @())
+  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($db) | Out-Null
+  # (the language transform base -> this language)
+  $mst = Join-Path $work "$culture.mst"
+  & $torch.FullName -nologo -t language $out $copy -out $mst
+  if ($LASTEXITCODE -ne 0) { throw "merge-msi: torch failed for $culture ($LASTEXITCODE)" }
+  # (embedded once per language id of this language)
+  $db = Call $installer 'OpenDatabase' @($out, 1)
+  $view = Call $db 'OpenView' @('SELECT `Name`, `Data` FROM `_Storages`')
+  foreach ($id in $langs[$culture]) {
+    $rec = Call $installer 'CreateRecord' @(2)
+    SetProp $rec 'StringData' @(1, "$id")
+    [void](Call $rec 'SetStream' @(2, $mst))
+    [void](Call $view 'Modify' @(3, $rec))   # 3 = msiViewModifyAssign
+    $ids += $id
+  }
+  [void](Call $view 'Close' @())
+  [void](Call $db 'Commit' @())
+  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($db) | Out-Null
+  Write-Host "merge-msi: $culture -> $($langs[$culture] -join ', ')"
+}
+# Summary property 7 (Template): "<platform>;<language ids>" - Windows Installer chooses the embedded transform from this list
+$si = GetProp $installer 'SummaryInformation' @($out, 20)
+$platform = (GetProp $si 'Property' @(7)).Split(';')[0]
+SetProp $si 'Property' @(7, "$platform;$($ids -join ',')")
+[void](Call $si 'Persist' @())
+[System.Runtime.InteropServices.Marshal]::ReleaseComObject($si) | Out-Null
+foreach ($m in $msis) { Remove-Item $m.FullName -Force; Remove-Item "$($m.FullName).sig" -Force -ErrorAction SilentlyContinue }
+Write-Host "merge-msi: $out ($($ids.Count) language ids)"

@@ -60,6 +60,7 @@
     people: { show: inv('people:show'), get: inv('people:get') },
     // Live broadcasts (<podcast:liveItem>): of a show, and the running ones of the subscribed shows
     live: { show: inv('live:show'), now: inv('live:now') },
+    podroll: { show: inv('podroll:show'), home: inv('podroll:home') },
     update: { state: inv('update:state'), check: inv('update:check'), install: inv('update:install') },
     queue: {
       ids: inv('queue:ids'), add: inv('queue:add'), remove: inv('queue:remove'), clear: inv('queue:clear'), pop: inv('queue:pop'),

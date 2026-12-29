@@ -155,6 +155,8 @@ jobs:
           fi
           [ -n "$PODCASTS_UPDATER_PUBKEY" ] || echo "::notice::No public update key (variable TAURI_UPDATER_PUBKEY) - the program cannot update itself"
           npx tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }} "${cfg[@]}"
+          # Windows: the language versions of the .msi into one package with embedded language transforms (before the signing below)
+          if [ "$RUNNER_OS" = "Windows" ]; then pwsh -NoProfile -File src-tauri/windows/merge-msi.ps1; fi
           # Packages the bundler did not sign itself (depending on the version e.g. .deb/.rpm) are signed here, so that every installation
           # type can update itself
           if [ -n "$KEY" ]; then
@@ -165,9 +167,10 @@ jobs:
             done
           fi
       # Test of the Windows setup (src-tauri/windows/installer.nsi) and of the .msi (main.wxs) without their pages (/S, /qn): installed for all users when nothing else is
-      # asked for (Program Files, uninstall entry in HKLM with the mode 'AllUsers'), with /CurrentUser only for this user (in the user's
-      # folder, HKCU); no desktop shortcut either way; the uninstaller removes both again. (The runner has administrator rights, so the
-      # restart with them - the case of a standard user - is not tested here.)
+      # asked for (Program Files, uninstall entry in HKLM with the mode 'AllUsers'), with /CurrentUser (.msi: MSIINSTALLPERUSER=1) only for
+      # this user (in the user's folder, HKCU); no desktop shortcut unless asked for; the .msi also in German through its embedded language
+      # transform; the uninstallers remove everything again. (The runner has administrator rights, so the question for them - the case of
+      # a standard user - is not tested here.)
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -210,15 +213,44 @@ jobs:
           NoDesktopShortcut
           Uninstall 'HKCU'
 
-          # The .msi (src-tauri/windows/main.wxs): for all users, no desktop shortcut unless INSTALLDESKTOPSHORTCUT=1
-          $msi = (Get-ChildItem src-tauri/target -Recurse -Filter '*.msi' | Where-Object { $_.FullName -match '\\release\\bundle\\msi\\' } | Select-Object -First 1).FullName
-          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$env:RUNNER_TEMP\msi.log`"" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\msi.log" -Tail 40 }
-          Check ($p.ExitCode -eq 0) "msiexec exit code $($p.ExitCode)"
-          Check (Test-Path "$env:ProgramFiles\$name\mediaverse-podcasts.exe") 'msi installed for all users'
+          # The .msi (src-tauri/windows/main.wxs, merge-msi.ps1): one package with the language transforms; without pages for all users
+          # and without desktop shortcut, MSIINSTALLPERUSER=1 only for the user, INSTALLDESKTOPSHORTCUT=1 with the shortcut, TRANSFORMS=:1031
+          # in German
+          $msis = @(Get-ChildItem src-tauri/target -Recurse -Filter '*.msi' | Where-Object { $_.FullName -match '\\release\\bundle\\msi\\' })
+          Check ($msis.Count -eq 1) "one .msi ($($msis.Name -join ', '))"
+          $msi = $msis[0].FullName
+          $wi = New-Object -ComObject WindowsInstaller.Installer
+          $si = $wi.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $wi, @($msi, 0))
+          $template = $si.GetType().InvokeMember('Property', 'GetProperty', $null, $si, @(7))
+          Check ($template -match '^x64;1033,1031,') "languages listed ($template)"
+          function Msi($msiArgs, $what) {
+            $p = Start-Process msiexec -ArgumentList "$msiArgs /qn /norestart /l*v `"$env:RUNNER_TEMP\msi.log`"" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\msi.log" -Tail 60 }
+            Check ($p.ExitCode -eq 0) "$what (msiexec exit code $($p.ExitCode))"
+          }
+          function ArpEntry($hive) {
+            Get-ChildItem "${hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall" | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq $name } | Select-Object -First 1
+          }
+          $allDir = "$env:ProgramFiles\$name"; $meDir = "$env:LOCALAPPDATA\Programs\$name"
+          Msi "/i `"$msi`"" 'msi installed'
+          Check (Test-Path "$allDir\mediaverse-podcasts.exe") 'msi installed for all users by default'
+          Check (ArpEntry 'HKLM') 'msi: uninstall entry for all users'
           NoDesktopShortcut
-          Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /norestart" -Wait
-          Check (-not (Test-Path "$env:ProgramFiles\$name\mediaverse-podcasts.exe")) 'msi removed'
+          Msi "/x `"$msi`"" 'msi removed'
+          Check (-not (Test-Path "$allDir\mediaverse-podcasts.exe")) 'msi: program removed'
+          Msi "/i `"$msi`" MSIINSTALLPERUSER=1" 'msi installed for the user'
+          Check (Test-Path "$meDir\mediaverse-podcasts.exe") "msi with MSIINSTALLPERUSER=1 in the user's folder"
+          Check (-not (Test-Path "$allDir\mediaverse-podcasts.exe")) 'msi: nothing in Program Files'
+          Check (ArpEntry 'HKCU') 'msi: uninstall entry for the user'
+          NoDesktopShortcut
+          Msi "/x `"$msi`" MSIINSTALLPERUSER=1" 'msi for the user removed'
+          Check (-not (Test-Path "$meDir\mediaverse-podcasts.exe")) "msi: program removed from the user's folder"
+          Msi "/i `"$msi`" INSTALLDESKTOPSHORTCUT=1 TRANSFORMS=:1031" 'msi installed in German with desktop shortcut'
+          Check (Test-Path "$env:PUBLIC\Desktop\$name.lnk") 'msi: desktop shortcut with INSTALLDESKTOPSHORTCUT=1'
+          $arp = ArpEntry 'HKLM'
+          Check ($arp -and $arp.Language -eq 1031) "msi: German transform applied (language $($arp.Language))"
+          Msi "/x `"$msi`"" 'msi removed again'
+          Check (-not (Test-Path "$env:PUBLIC\Desktop\$name.lnk")) 'msi: desktop shortcut removed'
       # Upload the packages into the release under short names without spaces (--clobber replaces files of the same name when a version
       # is built again)
       - shell: bash

@@ -69,7 +69,11 @@ CREATE TABLE IF NOT EXISTS shows(
   auto_ts INTEGER NOT NULL DEFAULT 0,
   notify_ts INTEGER NOT NULL DEFAULT 0,
   -- Links to support the show from the feed (<podcast:funding>) as a JSON array [{ url, text }]
-  funding TEXT NOT NULL DEFAULT '[]'
+  funding TEXT NOT NULL DEFAULT '[]',
+  -- The show's own global id from the feed (<podcast:guid>, lower case; '' if none) and the podcasts it recommends (<podcast:podroll>)
+  -- as a JSON array [{ guid, url }] (see podroll.rs)
+  pod_guid TEXT NOT NULL DEFAULT '',
+  podroll TEXT NOT NULL DEFAULT '[]'
 );
 -- Fast access to the subscribed shows
 CREATE INDEX IF NOT EXISTS idx_shows_sub ON shows(subscribed);
@@ -388,6 +392,10 @@ fn migrate(c: &Connection) -> Result<()> {
     // 3.3.1: support links (the table live_items is created by the schema; the feeds are read anew once, see PARSER_VERSION)
     if !has("shows", "funding")? {
         c.execute_batch("ALTER TABLE shows ADD COLUMN funding TEXT NOT NULL DEFAULT '[]'")?;
+    }
+    // 3.3.2: podroll and the podcast's own guid (filled when the feeds are read anew, see PARSER_VERSION)
+    if !has("shows", "podroll")? {
+        c.execute_batch("ALTER TABLE shows ADD COLUMN pod_guid TEXT NOT NULL DEFAULT ''; ALTER TABLE shows ADD COLUMN podroll TEXT NOT NULL DEFAULT '[]'")?;
     }
     Ok(())
 }

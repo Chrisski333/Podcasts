@@ -1138,19 +1138,30 @@ const HOME_SECS = {
   newSubs: { title: () => t('home.newSubs'), all: 'latest' },
   // from outside the subscriptions: 'Show all' opens the charts of the category in 'Discover' (if it is on)
   extCat: { title: (s) => t('home.extCat', { c: t('genre.' + s.genre) }), sub: () => t('home.extSub'), podcasts: true, allFn: (s) => { state.disc.genre = s.genre; saveDisc(); go({ name: 'discover' }); } },
+  // podcasts recommended in the feeds of the subscriptions (podroll.rs) and, on a show page, by that show
+  podroll: { title: () => t('podroll.homeTitle'), sub: () => t('podroll.homeSub'), podcasts: true },
+  podrollShow: { title: (s) => t('podroll.title', { s: s.show }), podcasts: true },
   extTop: { title: () => t('home.extTop'), sub: () => t('home.extSub'), podcasts: true, allFn: () => { state.disc.genre = 0; saveDisc(); go({ name: 'discover' }); } },
 };
 // Card of a podcast that is not subscribed (recommendations from outside): click opens its page (preview), right click offers to
 // subscribe or not to suggest it again
+// A subscribed podcast (r.showId, possible in the podroll of a show page) opens its page directly and is marked 'Subscribed'; r.by = the
+// subscribed shows that recommend it (podroll of the start page), shown as a tooltip and read out by screen readers.
 function podCard(r) {
-  const open = async () => { toast(t('disc.loadShow')); try { const id = await api.shows.preview(r.feedUrl); go({ name: 'show', id }); } catch (e) { toast(t('disc.feedErr', { e: errText(e) })); } };
-  const card = h('div', { class: 'card pod', oncontextmenu: (ev) => { ev.preventDefault(); popup(ev.clientX, ev.clientY, [
+  const open = async () => {
+    if (r.showId) { go({ name: 'show', id: r.showId }); return; }
+    toast(t('disc.loadShow')); try { const id = await api.shows.preview(r.feedUrl); go({ name: 'show', id }); } catch (e) { toast(t('disc.feedErr', { e: errText(e) })); }
+  };
+  const by = r.by && r.by.length ? t('podroll.by', { s: r.by.join(', ') }) : '';
+  const card = h('div', { class: 'card pod', title: by || null, oncontextmenu: (ev) => { ev.preventDefault(); popup(ev.clientX, ev.clientY, r.showId ? [
+    { label: t('np.openShow'), icon: 'shows', run: open },
+  ] : [
     { label: t('disc.sub'), icon: 'plus', run: async () => { const x = await api.shows.subscribe(r.feedUrl); await loadShows(); updateBadges(); toast(x && x.duplicate ? t('dupe.already', { t: x.title || r.title }) : t('disc.added', { t: r.title })); card.remove(); } },
     { label: t('disc.block'), icon: 'trash', run: async () => { await api.discover.block(r.feedUrl, r.title); card.remove(); } },
   ]); } },
-  h('div', { class: 'cwrap', 'aria-label': r.title, onclick: open }, cover(r.image)),
+  h('div', { class: 'cwrap', 'aria-label': r.title + (by ? ' – ' + by : ''), onclick: open }, cover(r.image)),
   h('div', { class: 't', title: r.title, onclick: open }, r.title),
-  h('div', { class: 'a' }, r.author || ''));
+  h('div', { class: 'a' }, r.showId ? [ic('check', 12), t('podroll.subscribed')] : r.author || ''));
   return card;
 }
 // Card of an episode: cover (click plays, a started episode shows its progress), title (click opens the details), podcast and length;
@@ -1202,8 +1213,10 @@ const VIEWS = {
     const page = h('div', { class: 'page' }, pageHead(t('nav.home'), searchSub(q)));
     main.append(page);
     const ext = !q && SET.recExternal !== false ? api.home.external().catch(() => []) : Promise.resolve([]);
+    // (recommendations from the podrolls of the subscriptions - setting 'podroll' - come first among the podcasts from outside)
+    const roll = !q && SET.podroll !== false ? api.podroll.home().catch(() => []) : Promise.resolve([]);
     const extHost = h('div');
-    const fillExt = async () => { for (const sec of await ext) if (extHost.isConnected) extHost.append(homeRow(sec)); };
+    const fillExt = async () => { for (const sec of [...await roll, ...await ext]) if (extHost.isConnected) extHost.append(homeRow(sec)); };
     if (!state.shows.length) {
       page.append(emptyLibrary(), extHost); fillExt();
       // (subscriptions that arrive later - from another view, an import or the synchronisation - rebuild the view)
@@ -1531,6 +1544,9 @@ const VIEWS = {
       if (liveHost.isConnected) liveHost.replaceChildren(...(list.length ? [h('h2', { class: 'sec' }, t('live.title')), h('div', { class: 'live-list' }, list.map((l) => liveRow(l, s)))] : []));
     });
     drawLive();
+    // podcasts recommended by the show (podroll; setting 'podroll') below the trailer, as a row of cards
+    const rollHost = h('div');
+    if (SET.podroll !== false) api.podroll.show(s.id).then((items) => { if (items.length && rollHost.isConnected) rollHost.append(homeRow({ key: 'podrollShow', show: s.title, items })); }).catch(() => {});
     state.viewRefresh = (any) => (any('feeds', 'sync') ? drawLive() : null);
     api.shows.seasons(s.id).then(({ seasons, trailer }) => {
       if (!seasonHost.isConnected) return;
@@ -1565,7 +1581,7 @@ const VIEWS = {
             h('button', { class: 'btn sec', onclick: async () => { toast(t('show.refreshing')); try { await api.shows.refresh(s.id); toast(t('show.refreshed')); } catch (e) { toast(t('show.error', { e: errText(e) })); } } }, ic('refresh', 16), t('show.refresh')),
             subscribed ? auto : null,
             subscribed ? h('button', { class: 'btn sec', onclick: async () => { await api.shows.markAllPlayed(s.id); } }, t('show.markAll')) : null))),
-      peopleHost, fundingRow(s), liveHost, trailerHost,
+      peopleHost, fundingRow(s), liveHost, trailerHost, rollHost,
       h('div', { class: 'page-h', style: 'margin-top:8px' }, h('h2', { class: 'sec', style: 'margin:0' }, t('show.eps', { n: s.ep_count })), q ? h('span', { class: 'sub' }, searchSub(q)) : null),
       seasonHost, listHost);
     main.append(page);
@@ -3595,6 +3611,12 @@ async function openSettings() {
         if (state.route && state.route.name === 'home') rerender();
         openSettings();
       } }), t('set.recExternal')),
+      // podroll: the podcasts that podcasts recommend in their feeds (show page and start page)
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.podroll !== false ? { checked: '' } : {}), onchange: async (ev) => {
+        await saveSetting({ podroll: ev.target.checked });
+        if (state.route && (state.route.name === 'home' || state.route.name === 'show')) rerender();
+        openSettings();
+      } }), t('set.podroll')),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(viewOn('discover') ? { checked: '' } : {}), onchange: async (ev) => {
         await saveSetting({ discoverOn: ev.target.checked }); applyDiscoverUI();
         if (state.route && !viewOn(state.route.name)) go({ name: startView() }, { replace: true });

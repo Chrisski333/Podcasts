@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of the Windows Installer package (.msi) in pt-PT - generated, see the comment at the top of main.wxs -->
+<WixLocalization Culture="pt-pt" Codepage="1252" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="TauriLanguage">2070</String>
+  <String Id="TauriCodepage">1252</String>
+  <String Id="LaunchApp">Iniciar AUTEVICO Mediaverse Podcasts</String>
+  <String Id="DowngradeErrorMessage">Já está instalada uma versão mais recente de AUTEVICO Mediaverse Podcasts.</String>
+  <String Id="PathEnvVarFeature">Adicionar a localização de instalação de AUTEVICO Mediaverse Podcasts à variável de ambiente do sistema PATH, para que AUTEVICO Mediaverse Podcasts possa ser chamado a partir de qualquer local.</String>
+  <String Id="InstallAppFeature">Instala AUTEVICO Mediaverse Podcasts.</String>
+  <String Id="AutevicoScopeTitle">Tipo de instalação</String>
+  <String Id="AutevicoScopeDescription">Escolha quem pode utilizar o [ProductName] neste computador.</String>
+  <String Id="AutevicoScopeAll">Para todos os utilizadores deste computador (recomendado)</String>
+  <String Id="AutevicoScopeMe">Apenas para mim</String>
+  <String Id="AutevicoScopeAdmin">A instalação para todos os utilizadores requer direitos de administrador. Quando clicar em Instalar, o Windows pede uma confirmação ou a palavra-passe de um administrador.</String>
+  <String Id="AutevicoDesktopShortcut">Criar atalho no ambiente de trabalho</String>
+</WixLocalization>

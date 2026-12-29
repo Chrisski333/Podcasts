@@ -58,7 +58,7 @@ ${[1, 2, 3].map((i) => `<item><title>Episode ${n}.${i}</title><guid>t${n}-e${i}<
 // Feed 3: seasons (itunes:season / podcast:season with a name), a trailer and a transcript
 const feed3 = () => `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
-<title>Test podcast 3</title><description>Seasons</description><itunes:author>Tester</itunes:author><language>en</language>
+<title>Test podcast 3</title><description>Seasons</description><podcast:guid>3a3a3a3a-0000-5000-8000-000000000003</podcast:guid><itunes:author>Tester</itunes:author><language>en</language>
 ${[['Trailer 3', 'trailer', null, null, 5], ['S1 E1', 'full', 1, 1, 4], ['S1 E2', 'full', 1, 2, 3], ['S2 E1', 'full', 2, 1, 2]].map(([t, type, se, no, d], i) => `<item>
 <title>${t}</title><guid>t3-e${i}</guid><pubDate>${new Date(Date.now() - d * 864e5).toUTCString()}</pubDate><itunes:episodeType>${type}</itunes:episodeType>
 ${se === 2 ? '<podcast:season name="Second">2</podcast:season><podcast:episode>1</podcast:episode>' : se ? `<itunes:season>${se}</itunes:season><itunes:episode>${no}</itunes:episode>` : ''}
@@ -83,6 +83,17 @@ const feed9 = () => `<?xml version="1.0" encoding="UTF-8"?>
 <item><title>Episode 9.1</title><guid>t9-e1</guid><pubDate>${new Date(Date.now() - 864e5).toUTCString()}</pubDate>
 <enclosure url="http://127.0.0.1:${port}/a/9-1.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>2</itunes:duration></item>
 </channel></rss>`;
+// Feed 10: a podroll (<podcast:podroll>) - feed 1 (subscribed) by its address, feed 3 (known, no longer subscribed) only by its guid, feed 11 (not
+// subscribed) by its address, an unknown guid (not resolvable without a Podcast Index key) and a music feed (left out)
+const feed10 = () => `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
+<title>Test roll</title><description>Podroll</description><itunes:author>Tester</itunes:author><language>en</language>
+<podcast:podroll><podcast:remoteItem feedUrl="http://127.0.0.1:${port}/f1.xml"/><podcast:remoteItem feedGuid="3A3A3A3A-0000-5000-8000-000000000003"/>
+<podcast:remoteItem feedUrl="http://127.0.0.1:${port}/f11.xml"/><podcast:remoteItem feedGuid="00000000-0000-5000-8000-0000000000ff"/>
+<podcast:remoteItem feedUrl="http://127.0.0.1:${port}/f12.xml" medium="music"/></podcast:podroll>
+<item><title>Episode 10.1</title><guid>t10-e1</guid><pubDate>${new Date(Date.now() - 864e5).toUTCString()}</pubDate>
+<enclosure url="http://127.0.0.1:${port}/a/10-1.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>2</itunes:duration></item>
+</channel></rss>`;
 // A faulty WebVTT file: no header, no blank lines between the cues, times without fraction - and served as plain text
 const BROKEN_VTT = '1\n00:00:01 --> 00:00:03\nHello zebra world\n2\n00:00:03 --> 00:00:05\nSecond line\n';
 // Private feeds (7, 8) and their audio: only with the login user / secret (HTTP Basic), otherwise 401
@@ -93,6 +104,7 @@ const server = http.createServer((req, res) => {
   if (/^\/(p\d+\.xml|pa\/)/.test(req.url) && req.headers.authorization !== AUTH) { res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }); res.end(); }
   else if ((m = /^\/p(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(pfeed(+m[1])); }
   else if (/^\/pa\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
+  else if (req.url === '/f10.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed10()); }
   else if (req.url === '/f9.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed9()); }
   else if (req.url === '/live.wav') { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': LIVE_AUDIO.length }); res.end(LIVE_AUDIO); }
   else if (req.url === '/f3.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed3()); }
@@ -418,6 +430,37 @@ try {
   if (prevEp) await A.d.executeAsyncScript(`const done = arguments[0]; playEpisode(${prevEp}, { autostart: false }).then(done);`);
   await call(A.d, 'shows.unsubscribe', r9.showId);
 
+  /* 5f2. podroll (<podcast:podroll>) */
+  step('podroll');
+  const r10 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f10.xml`);
+  const roll = await call(A.d, 'podroll.show', r10.showId);
+  assert.deepEqual(roll.map((x) => [x.title, !!x.showId]), [['Test podcast 1', true], ['Test podcast 3', false], ['Test podcast 11', false]],
+    'resolved by address, by the guid of a known show and by loading the feed: ' + JSON.stringify(roll.map((x) => x.title)));
+  const rollHome = await call(A.d, 'podroll.home');
+  assert.deepEqual(rollHome.map((sec) => [sec.key, sec.items.map((x) => [x.title, x.by])]), [['podroll', [['Test podcast 3', ['Test roll']], ['Test podcast 11', ['Test roll']]]]], 'start page: only what is not subscribed');
+  await goView({ name: 'show', id: r10.showId });
+  let rollDom = null;
+  for (let k = 0; k < 20 && !(rollDom && rollDom.cards.length); k++) {
+    await sleep(200);
+    rollDom = await A.d.executeScript(`const sec = [...document.querySelectorAll('#main .home-sec')].find((x) => x.querySelector('h2').textContent.startsWith('Recommended by'));
+      return sec ? { title: sec.querySelector('h2').textContent, cards: [...sec.querySelectorAll('.card.pod')].map((c) => c.querySelector('.t').textContent + '|' + c.querySelector('.a').textContent) } : null`);
+  }
+  assert.deepEqual(rollDom, { title: 'Recommended by Test roll', cards: ['Test podcast 1|Subscribed', 'Test podcast 3|Tester', 'Test podcast 11|Tester'] });
+  await goView({ name: 'home' });
+  let homeRoll = '';
+  for (let k = 0; k < 20 && !homeRoll; k++) { await sleep(200); homeRoll = await A.d.executeScript(`const sec = [...document.querySelectorAll('#main .home-sec')].find((x) => x.querySelector('h2').textContent === 'Recommended by your podcasts');
+    return sec ? [...sec.querySelectorAll('.card.pod .t')].map((x) => x.textContent).join() : ''`); }
+  assert.equal(homeRoll, 'Test podcast 3,Test podcast 11', 'section of the start page');
+  // switched off in the settings: nothing is shown or looked up
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ podroll: false }).then(done);`);
+  assert.deepEqual(await call(A.d, 'podroll.show', r10.showId), []);
+  assert.deepEqual(await call(A.d, 'podroll.home'), []);
+  await goView({ name: 'show', id: r10.showId });
+  await sleep(500);
+  assert.equal(await A.d.executeScript(`return [...document.querySelectorAll('#main .home-sec h2')].some((x) => x.textContent.startsWith('Recommended by'))`), false, 'no section when off');
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ podroll: true }).then(done);`);
+  await call(A.d, 'shows.unsubscribe', r10.showId);
+
   /* 5g. accessibility (a11y.js): automatic check of every view, the settings, a menu and a window with axe-core; then real key presses */
   step('accessibility: automatic check (axe-core)');
   await A.d.executeScript(fs.readFileSync(path.join(root, 'node_modules', 'axe-core', 'axe.min.js'), 'utf8') + '\n;return true');
@@ -428,7 +471,7 @@ try {
   const noContrast = { rules: { 'color-contrast': { enabled: false } } };
   const views = await A.d.executeScript('return [...document.querySelectorAll(".nav-i")].map((b) => b.dataset.nav)');
   const axeIssues = [];
-  for (const v of [...views.map((name) => ({ name })), { name: 'show', id: ep.show_id }, { name: 'show', id: r9.showId }]) {
+  for (const v of [...views.map((name) => ({ name })), { name: 'show', id: ep.show_id }, { name: 'show', id: r9.showId }, { name: 'show', id: r10.showId }]) {
     await goView(v);
     for (const x of await axeRun('document', noContrast)) axeIssues.push(v.name + ' > ' + x);
   }

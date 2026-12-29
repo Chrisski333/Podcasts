@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of the Windows Installer package (.msi) in sk-SK - generated, see the comment at the top of main.wxs -->
+<WixLocalization Culture="sk-sk" Codepage="1250" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="TauriLanguage">1051</String>
+  <String Id="TauriCodepage">1250</String>
+  <String Id="LaunchApp">Spustiť AUTEVICO Mediaverse Podcasts</String>
+  <String Id="DowngradeErrorMessage">Novšia verzia AUTEVICO Mediaverse Podcasts je už nainštalovaná.</String>
+  <String Id="PathEnvVarFeature">Pridať umiestnenie inštalácie AUTEVICO Mediaverse Podcasts do systémovej premennej prostredia PATH, aby bolo možné AUTEVICO Mediaverse Podcasts spúšťať odkiaľkoľvek.</String>
+  <String Id="InstallAppFeature">Nainštaluje AUTEVICO Mediaverse Podcasts.</String>
+  <String Id="AutevicoScopeTitle">Typ inštalácie</String>
+  <String Id="AutevicoScopeDescription">Vyberte, kto môže používať [ProductName] na tomto počítači.</String>
+  <String Id="AutevicoScopeAll">Pre všetkých používateľov tohto počítača (odporúča sa)</String>
+  <String Id="AutevicoScopeMe">Iba pre mňa</String>
+  <String Id="AutevicoScopeAdmin">Inštalácia pre všetkých používateľov vyžaduje oprávnenia správcu. Po kliknutí na Inštalovať systém Windows požiada o potvrdenie alebo o heslo správcu.</String>
+  <String Id="AutevicoDesktopShortcut">Vytvoriť odkaz na pracovnej ploche</String>
+</WixLocalization>

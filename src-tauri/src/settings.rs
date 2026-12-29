@@ -49,10 +49,10 @@ const DL_GB: [i64; 8] = [0, 1, 2, 5, 10, 20, 50, 100];
 
 /// Settings that are synchronised across devices if syncSettings is on. Not synchronised are the ones that belong to a device: folders
 /// (downloads, synchronisation), parallel downloads (depends on the connection), the device id and the times of the last updates.
-pub const SYNCED: [&str; 30] = [
+pub const SYNCED: [&str; 31] = [
     "lang", "theme", "accent", "accentChosen", "skipBack", "skipFwd", "interval", "onStart", "autoDeleteDl", "discoverOn", "latestRange",
     "confirmUnsub", "notifyNew", "notifyDl", "notifyNext", "stats", "updateCheck", "homeOn", "recExternal", "dirSource", "startView",
-    "autoDeleteDays", "historyOn", "histClear", "reviewHide", "trIndex", "audioLevel", "voiceBoost", "sleepFade", "sleepShake",
+    "autoDeleteDays", "historyOn", "histClear", "reviewHide", "trIndex", "audioLevel", "voiceBoost", "sleepFade", "sleepShake", "podroll",
 ];
 
 /// Default values of all settings.
@@ -62,7 +62,8 @@ pub const SYNCED: [&str; 30] = [
 ///   dlNoMetered = automatic downloads not over mobile/tethering/metered connections; dlTimeOn/dlFrom/dlTo = automatic downloads only
 ///     between these times ('HH:MM', may span midnight)
 ///   discoverOn / homeOn / historyOn = the views 'Discover', 'Recommendations' and 'History' are available; recExternal = the
-///     recommendations also suggest podcasts that are not subscribed; dirSource = podcast directories: 'both', 'apple' or 'pi'
+///     recommendations also suggest podcasts that are not subscribed; podroll = show the podcasts recommended in the feeds of the shows
+///     (show page and start page, see podroll.rs); dirSource = podcast directories: 'both', 'apple' or 'pi'
 ///   notifyNew / notifyDl / notifyNext = notifications of new episodes, finished downloads and the next episode of the queue
 ///   confirmUnsub = ask before unsubscribing; latestRange = period of the 'Latest episodes' view
 ///   lastRefresh / prevRefresh = times of the last and the previous full update
@@ -88,7 +89,7 @@ pub fn defaults() -> Map<String, Value> {
         "autoDeleteDays": 0, "dlKeepN": 0, "dlMaxGB": 0, "dlNoMetered": false, "dlTimeOn": false, "dlFrom": "22:00", "dlTo": "06:00",
         "startView": "shows", "gpService": "", "gpServer": "", "gpUser": "", "gpPass": "", "wpUrl": "", "wpUser": "", "wpSecret": "",
         "syncDir": "", "deviceId": "", "syncSettings": false, "setTs": {}, "updateCheck": true, "updateAuto": true, "updateLast": 0, "homeOn": true,
-        "recExternal": true, "dirSource": "both", "notifyNew": true, "notifyDl": true, "notifyNext": true, "dlParallel": 1, "downloadDir": "",
+        "recExternal": true, "podroll": true, "dirSource": "both", "notifyNew": true, "notifyDl": true, "notifyNext": true, "dlParallel": 1, "downloadDir": "",
         "stats": true, "skipBack": 15, "skipFwd": 30, "lang": "auto", "theme": "auto", "accent": "petrol", "accentChosen": false,
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
@@ -215,7 +216,7 @@ impl Settings {
             set("downloadDir", json!(v));
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
-            "syncSettings", "updateCheck", "updateAuto", "a11yFocus", "a11yContrast", "a11yIcons", "a11yMotion", "toastLong", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "trIndex", "audioLevel", "voiceBoost",
+            "syncSettings", "updateCheck", "updateAuto", "a11yFocus", "a11yContrast", "a11yIcons", "a11yMotion", "toastLong", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "podroll", "trIndex", "audioLevel", "voiceBoost",
             "sleepFade", "sleepShake", "autoBackup"]
         {
             if let Some(v) = bool_of(k) {

@@ -221,6 +221,7 @@ fn dup_result(d: (i64, String)) -> Value {
 ///   - Fields manually changed by the user (see user_edits) are NOT overwritten with feed values.
 ///   - Episodes are inserted/updated via UPSERT (unique by show_id + guid); playback position and downloads are preserved.
 ///   - The people of the show and its episodes (table people) are replaced as a whole.
+///   - The podroll and the podcast's guid (shows.podroll, shows.pod_guid) are taken over as they are.
 ///   - The live broadcasts (table live_items) and support links (shows.funding) follow the feed: live items no longer in the feed are
 ///     removed, the others keep their id (so that a running live stream, played through the media server by that id, goes on).
 ///
@@ -243,11 +244,11 @@ pub fn apply_feed(c: &Connection, feed_url: &str, f: &Feed, etag: Option<&str>, 
         exec(
             c,
             "UPDATE shows SET title=?, author=?, description=?, image_url=?, link=?, cats=?, language=?, copyright=?, is_video=?, subscribed=?,
-               added_at=CASE WHEN ?=1 AND subscribed=0 THEN ? ELSE added_at END, last_refresh=?, etag=?, last_modified=?, funding=? WHERE id=?",
+               added_at=CASE WHEN ?=1 AND subscribed=0 THEN ? ELSE added_at END, last_refresh=?, etag=?, last_modified=?, funding=?, pod_guid=?, podroll=? WHERE id=?",
             params![
                 keep("title", &s.title), keep("author", &s.author), keep("description", &s.description), s.image, s.link, cats,
                 keep("language", &s.language), keep("copyright", &s.copyright), s.is_video as i64, sub, sub, now, now, etag, lm,
-                serde_json::to_string(&s.funding)?, id
+                serde_json::to_string(&s.funding)?, s.pod_guid, serde_json::to_string(&s.podroll)?, id
             ],
         )?;
         // Live broadcasts: those no longer in the feed are removed, the others updated or added (by guid, keeping their id)

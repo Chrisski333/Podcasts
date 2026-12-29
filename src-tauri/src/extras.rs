@@ -53,7 +53,7 @@ async fn cache_set(core: &Arc<Core>, key: &str, v: &Value) {
 }
 
 /// Value of `key` from the cache, or loaded with `load` (and then cached). A load error is passed on and not cached.
-async fn cached<F, Fut>(core: &Arc<Core>, key: &str, load: F) -> Result<Value>
+pub(crate) async fn cached<F, Fut>(core: &Arc<Core>, key: &str, load: F) -> Result<Value>
 where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<Value>>,

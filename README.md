@@ -19,8 +19,19 @@ language of Windows, or English if the program has no translation for it - and i
 (Program Files); "Only for me" installs into the own profile without administrator rights. If the account is no administrator, Windows
 asks for the password of an administrator (UAC) when "for all users" is chosen. A shortcut on the desktop is only created if it is
 ticked on the last page (off by default). Silent installs: `/S` (all users, needs an elevated prompt), `/S /CurrentUser` (only for
-me). The `.msi` is meant for administrators (deployment): always for all users, in English, without a desktop shortcut unless
-`INSTALLDESKTOPSHORTCUT=1` is given (`msiexec /i <file>.msi INSTALLDESKTOPSHORTCUT=1`).
+me).
+
+Windows Installer package (`.msi`, since 3.3.2; template `src-tauri/windows/main.wxs`), meant above all for distribution by
+administrators: it is shown in the language of Windows (13 languages; Irish, Welsh and languages the program has no translation for get
+English) - a choice of the language at the start is not possible in this format. The page "Installation type" offers "For all users"
+(preselected; Windows asks for administrator rights, for a standard account the password of an administrator) and "Only for me"
+(`%LOCALAPPDATA%\Programs`, no rights needed), plus "Create desktop shortcut" (not ticked). Without pages: `msiexec /i <file>.msi /qn`
+installs for all users, `MSIINSTALLPERUSER=1` only for the user, `INSTALLDESKTOPSHORTCUT=1` adds the desktop shortcut,
+`TRANSFORMS=:1031` forces a language (language id). The bundler builds one `.msi` per language; `src-tauri/windows/merge-msi.ps1` puts
+them into one package with embedded language transforms (texts in `src-tauri/windows/msi/<culture>.wxl`).
+
+Why two setups: the `.exe` is the setup for users (language choice, its own pages); Windows Installer packages are what companies and
+schools use to install programs on many computers (group policy, Intune, software distribution). Both install the same program.
 
 Android (test version): the pre-release [android-test](https://github.com/Chrisski333/Podcasts/releases/tag/android-test) holds an
 `.apk` for phones with 64-bit ARM (nearly all current ones). Open it on the phone; Android asks once to allow installing apps from that
@@ -220,6 +231,13 @@ program, so a change in `ui/` needs a new build.
   feeds stream with their login through the media server (`/<secret>/l/<id>`). "Open page" opens `<podcast:contentLink>` (or the
   `<link>`) in the browser. Running broadcasts of subscribed shows are listed at the top of the start page ("Live now"), and a notification
   tells when one goes live (with "New episodes" notifications on and notifications of the show not switched off).
+- **Podroll** (`<podcast:podroll>`, since 3.3.2; `src-tauri/src/podroll.rs`, columns `shows.podroll` and `shows.pod_guid`): the podcasts a
+  show recommends in its feed appear on its page ("Recommended by <show>", a row of cards; subscribed ones are marked and open directly)
+  and, for all subscriptions together, on the start page ("Recommended by your podcasts": only podcasts not subscribed yet, the most
+  recommended first; hovering shows which subscriptions recommend them). A feed names them by feed address and/or `<podcast:guid>`; they
+  are looked up among the known shows, in Podcast Index (guid, only with a Podcast Index key) or by loading their feed, and cached for 30
+  days. Settings, tab "Interface": "Show podcasts that podcasts recommend in their feeds (podroll)" (on by default) - off, nothing is
+  shown or looked up.
 - **Support links** (`<podcast:funding>`, since 3.3.1; column `shows.funding`): the ways to support a show named in its feed (donations,
   memberships; only http/https addresses, at most 10) are shown as buttons "Support" on the show page and open in the browser.
 - **Seasons and trailers** (`<itunes:season>`, `<itunes:episode>`, `<itunes:episodeType>`, `<podcast:season>`, `<podcast:episode>`): the show page
@@ -361,7 +379,7 @@ program, so a change in `ui/` needs a new build.
   icon; the computer does not go to sleep while playing or downloading; a second start brings the running program to the front
 - **Unreadable feeds**: if a feed arrives but cannot be read, the "Add feed" window offers to save it to a file for analysis
 - **Settings** (gear at the top right), in four tabs: Interface (language, appearance system/light/dark, button color, the views
-  "Recommendations", "Discover" and "History" on/off, the Year in Review in its season, start view), Podcasts (update interval, period of "Latest episodes", update at startup, ask before unsubscribing,
+  "Recommendations", "Discover" and "History" on/off, recommendations from podrolls on/off, the Year in Review in its season, start view), Podcasts (update interval, period of "Latest episodes", update at startup, ask before unsubscribing,
   Discover on/off, reset of hidden podcasts), Downloads (folder, parallel downloads, download rules), Other (skip distances, statistics)
 
 
@@ -410,6 +428,7 @@ src-tauri/src/
   netkind.rs          kind of the internet connection (metered or not)
   directory.rs        Apple directory and Podcast Index (charts, search, trends)
   home.rs             the sections of 'Recommendations'
+  podroll.rs          podroll: the podcasts recommended in the feeds (looking them up, start page section)
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)
   trindex.rs          search index of the transcripts (background loading, FTS5)
@@ -433,6 +452,8 @@ src-tauri/src/
 src-tauri/icons/      icon files of every platform (generated by npm run icons)
 src-tauri/android/    native part of the Android version (Kotlin: plugin, playback service, widget; resources)
 src-tauri/Info.ios.plist  additions to the Info.plist of the iOS/iPadOS version
+src-tauri/windows/    Windows setups: installer.nsi (.exe) with lang/ (installer texts Tauri has none for), main.wxs (.msi) with msi/
+                      (its texts per language) and merge-msi.ps1 (one .msi with all languages)
 tests/e2e/            end-to-end test
 tools/                make-icons.mjs (icons), android-extras.mjs (native Android part into the generated project), po2mo.py (translations of the WordPress plugin), translations-xlsx.py (overview of
                       all translations)

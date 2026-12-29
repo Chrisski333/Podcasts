@@ -1,9 +1,19 @@
 <!--
-  AUTEVICO Mediaverse Podcasts - Windows Installer package (.msi, for the distribution by administrators; the setup for users is the
-  .exe, see installer.nsi). Tauri's own WiX template (tauri-bundler of @tauri-apps/cli 2.13.1) with one change, marked "AUTEVICO": the
-  desktop shortcut is only created when asked for (msiexec /i ... INSTALLDESKTOPSHORTCUT=1). The package always installs for all users
-  of the computer (Windows asks for administrator rights) and is in English. When @tauri-apps/cli is updated, compare this file with the
-  template of the new version and carry the change over.
+  AUTEVICO Mediaverse Podcasts - Windows Installer package (.msi; meant above all for the distribution by administrators, the setup for
+  users is the .exe, see installer.nsi). Tauri's own WiX template (tauri-bundler of @tauri-apps/cli 2.13.1) with these changes, all
+  marked "AUTEVICO" (when @tauri-apps/cli is updated, compare this file with the template of the new version and carry them over):
+
+    1. Installation type: a page "Installation type" (AutevicoScopeDlg, after the license) offers "For all users of this computer"
+       (preselected) and "Only for me". The package is a "dual-purpose" package (Windows Installer 5, Windows 7 and later: ALLUSERS=2,
+       MSIINSTALLPERUSER, no elevation needed to start it): for all users Windows asks for administrator rights when "Install" is clicked -
+       a confirmation, or the password of an administrator if the user is none; only for me needs no rights and installs into
+       %LOCALAPPDATA%\Programs. Without pages (/qn) it installs for all users; MSIINSTALLPERUSER=1 installs only for the user.
+    2. Desktop shortcut: a check box on the same page, not ticked; without pages only with INSTALLDESKTOPSHORTCUT=1. An upgrade keeps an
+       existing shortcut.
+    3. Language: built in the 13 languages of the program that Windows Installer has its own texts for (tauri.conf.json, wix.language;
+       texts in msi/<culture>.wxl, generated). merge-msi.ps1 then puts them into one package (English, with the other languages as
+       embedded language transforms); Windows applies the one of its display language by itself. A choice of the language at the start,
+       like in the .exe, is not possible in a Windows Installer package; Irish and Welsh (no Windows Installer texts) get English.
 -->
 <?if $(sys.BUILDARCH)="x86"?>
     <?define Win64 = "no" ?>
@@ -32,7 +42,7 @@
                  InstallerVersion="450"
                  Languages="0"
                  Compressed="yes"
-                 InstallScope="perMachine"
+                 InstallPrivileges="limited"
                  SummaryCodepage="!(loc.TauriCodepage)"/>
 
         <!-- https://docs.microsoft.com/en-us/windows/win32/msi/reinstallmode -->
@@ -43,6 +53,19 @@
         <Property Id="AUTOLAUNCHAPP" Secure="yes" />
         <!-- Property to forward cli args to the launched app to not lose those of the pre-update instance -->
         <Property Id="LAUNCHAPPARGS" Secure="yes" />
+
+        <!-- AUTEVICO: dual-purpose package (see the comment at the top). ALLUSERS=2 with MSIINSTALLPERUSER empty = for all users (Windows
+             asks for administrator rights if needed), MSIINSTALLPERUSER=1 = only for the user. AUTEVICOSCOPE = the choice of the page
+             'Installation type' ('all' or 'me'); INSTALLDESKTOPSHORTCUT = its check box (Secure: passed on to the elevated part). -->
+        <Property Id="ALLUSERS" Value="2" />
+        <Property Id="MSIINSTALLPERUSER" Secure="yes" />
+        <Property Id="AUTEVICOSCOPE" Value="all" />
+        <SetProperty Id="AUTEVICOSCOPE" Value="me" Before="CostInitialize" Sequence="ui">MSIINSTALLPERUSER = 1</SetProperty>
+        <Property Id="INSTALLDESKTOPSHORTCUT" Secure="yes" />
+        <!-- (the default folders of both types; when the type is changed on the page, a default folder is swapped for the other one -
+             a folder chosen by the user or found from an earlier installation stays) -->
+        <SetProperty Id="AUTEVICO_DIR_ALL" Value="[$(var.PlatformProgramFilesFolder)]{{product_name}}\" After="CostFinalize" Sequence="ui">NOT MSIINSTALLPERUSER</SetProperty>
+        <SetProperty Id="AUTEVICO_DIR_ME" Value="[LocalAppDataFolder]Programs\{{product_name}}\" After="CostFinalize" Sequence="ui" />
 
         {{#if allow_downgrades}}
             <MajorUpgrade Schedule="afterInstallInitialize" AllowDowngrades="yes" />
@@ -82,7 +105,7 @@
              match wins. We list the NSIS default-key search first and the MSI InstallDir
              searches after it so that the MSI-specific path takes priority when both keys exist,
              and the per-machine HKLM InstallDir last so it takes priority over the HKCU one. -->
-        <Property Id="INSTALLDIR">
+        <Property Id="INSTALLDIR" Secure="yes">
           <!-- First attempt: Search for the default key value (this is how the nsis installer stores the path) -->
           <RegistrySearch Id="PrevInstallDirNoName" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Type="raw" />
 
@@ -114,19 +137,46 @@
 
             <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
 
-            {{#unless license}}
+            <!-- AUTEVICO: the page 'Installation type' between the license (or the welcome page) and the folder -->
+            {{#if license}}
+            <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="AutevicoScopeDlg" Order="5">LicenseAccepted = "1"</Publish>
+            <Publish Dialog="AutevicoScopeDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg">1</Publish>
+            {{else}}
             <!-- Skip license dialog -->
-            <Publish Dialog="WelcomeDlg"
-                     Control="Next"
-                     Event="NewDialog"
-                     Value="InstallDirDlg"
-                     Order="2">1</Publish>
-            <Publish Dialog="InstallDirDlg"
-                     Control="Back"
-                     Event="NewDialog"
-                     Value="WelcomeDlg"
-                     Order="2">1</Publish>
-            {{/unless}}
+            <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="AutevicoScopeDlg" Order="5">NOT Installed</Publish>
+            <Publish Dialog="AutevicoScopeDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg">1</Publish>
+            {{/if}}
+            <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="AutevicoScopeDlg" Order="5">1</Publish>
+            <Publish Dialog="AutevicoScopeDlg" Control="Next" Property="MSIINSTALLPERUSER" Value="{}" Order="1">AUTEVICOSCOPE = "all"</Publish>
+            <Publish Dialog="AutevicoScopeDlg" Control="Next" Property="MSIINSTALLPERUSER" Value="1" Order="2">AUTEVICOSCOPE = "me"</Publish>
+            <Publish Dialog="AutevicoScopeDlg" Control="Next" Property="INSTALLDIR" Value="[AUTEVICO_DIR_ME]" Order="3">AUTEVICOSCOPE = "me" AND AUTEVICO_DIR_ALL AND INSTALLDIR = AUTEVICO_DIR_ALL</Publish>
+            <Publish Dialog="AutevicoScopeDlg" Control="Next" Property="INSTALLDIR" Value="[AUTEVICO_DIR_ALL]" Order="4">AUTEVICOSCOPE = "all" AND AUTEVICO_DIR_ALL AND INSTALLDIR = AUTEVICO_DIR_ME</Publish>
+            <Publish Dialog="AutevicoScopeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="5">1</Publish>
+
+            <Dialog Id="AutevicoScopeDlg" Width="370" Height="270" Title="!(loc.InstallDirDlg_Title)">
+                <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+                <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+                <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+                <Control Id="Title" Type="Text" X="15" Y="6" Width="300" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}!(loc.AutevicoScopeTitle)" />
+                <Control Id="Description" Type="Text" X="25" Y="23" Width="300" Height="18" Transparent="yes" NoPrefix="yes" Text="!(loc.AutevicoScopeDescription)" />
+                <Control Id="Scope" Type="RadioButtonGroup" X="20" Y="58" Width="330" Height="42" Property="AUTEVICOSCOPE">
+                    <RadioButtonGroup Property="AUTEVICOSCOPE">
+                        <RadioButton Value="all" X="0" Y="0" Width="330" Height="16" Text="!(loc.AutevicoScopeAll)" />
+                        <RadioButton Value="me" X="0" Y="22" Width="330" Height="16" Text="!(loc.AutevicoScopeMe)" />
+                    </RadioButtonGroup>
+                </Control>
+                <!-- (the note about administrator rights only for a user without them, while "for all users" is chosen) -->
+                <Control Id="AdminNote" Type="Text" X="20" Y="106" Width="330" Height="40" NoPrefix="yes" Hidden="yes" Text="!(loc.AutevicoScopeAdmin)">
+                    <Condition Action="show">NOT Privileged AND AUTEVICOSCOPE = "all"</Condition>
+                    <Condition Action="hide">Privileged OR AUTEVICOSCOPE &lt;&gt; "all"</Condition>
+                </Control>
+                <Control Id="Desktop" Type="CheckBox" X="20" Y="158" Width="330" Height="17" Property="INSTALLDESKTOPSHORTCUT" CheckBoxValue="1" Text="!(loc.AutevicoDesktopShortcut)" />
+                <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+                <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+                <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+                    <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+                </Control>
+            </Dialog>
         </UI>
 
         <UIRef Id="WixUI_InstallDir" />
@@ -139,8 +189,8 @@
                  and reject per-machine key paths in them, although they are the common folders in this package. -->
             <Directory Id="PerMachineDesktopFolder" Name="Desktop">
                 <Component Id="ApplicationShortcutDesktop" Guid="*">
-                    <!-- AUTEVICO: no desktop shortcut unless asked for with INSTALLDESKTOPSHORTCUT=1 (Tauri: always on a new
-                         installation); an upgrade keeps an existing one -->
+                    <!-- AUTEVICO: no desktop shortcut unless asked for - check box of the page 'Installation type', or
+                         INSTALLDESKTOPSHORTCUT=1 (Tauri: always on a new installation); an upgrade keeps an existing one -->
                     <Condition>INSTALLDESKTOPSHORTCUT = "1" OR DESKTOPSHORTCUTEXISTS</Condition>
                     <Shortcut Id="ApplicationDesktopShortcut" Name="{{product_name}}" Description="Runs {{product_name}}" Target="[!Path]" WorkingDirectory="INSTALLDIR" />
                     <RegistryValue Root="HKMU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="Desktop Shortcut" Type="integer" Value="1" KeyPath="yes" />
@@ -161,9 +211,9 @@
                 <RegistryKey Root="HKMU" Key="Software\\{{manufacturer}}\\{{product_name}}">
                     <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
                 </RegistryKey>
-                <!-- Change the Root to HKCU for perUser installations -->
+                <!-- AUTEVICO: HKMU instead of HKLM, so that it also works for an installation only for the user -->
                 {{#each deep_link_protocols as |protocol| ~}}
-                <RegistryKey Root="HKLM" Key="Software\Classes\\{{protocol}}">
+                <RegistryKey Root="HKMU" Key="Software\Classes\\{{protocol}}">
                     <RegistryValue Type="string" Name="URL Protocol" Value=""/>
                     <RegistryValue Type="string" Value="URL:{{bundle_id}} protocol"/>
                     <RegistryKey Key="DefaultIcon">

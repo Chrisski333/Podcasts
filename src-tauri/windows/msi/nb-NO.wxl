@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of the Windows Installer package (.msi) in nb-NO - generated, see the comment at the top of main.wxs -->
+<WixLocalization Culture="nb-no" Codepage="1252" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="TauriLanguage">1044</String>
+  <String Id="TauriCodepage">1252</String>
+  <String Id="LaunchApp">Start AUTEVICO Mediaverse Podcasts</String>
+  <String Id="DowngradeErrorMessage">En nyere versjon av AUTEVICO Mediaverse Podcasts er allerede installert.</String>
+  <String Id="PathEnvVarFeature">Legg til installasjonsmappen for AUTEVICO Mediaverse Podcasts i systemmiljøvariabelen PATH. Da kan AUTEVICO Mediaverse Podcasts startes fra hvor som helst.</String>
+  <String Id="InstallAppFeature">Installerer AUTEVICO Mediaverse Podcasts.</String>
+  <String Id="AutevicoScopeTitle">Installasjonstype</String>
+  <String Id="AutevicoScopeDescription">Velg hvem som kan bruke [ProductName] på denne datamaskinen.</String>
+  <String Id="AutevicoScopeAll">For alle brukere av denne datamaskinen (anbefalt)</String>
+  <String Id="AutevicoScopeMe">Bare for meg</String>
+  <String Id="AutevicoScopeAdmin">Installasjon for alle brukere krever administratorrettigheter. Når du klikker på Installer, ber Windows om en bekreftelse eller om passordet til en administrator.</String>
+  <String Id="AutevicoDesktopShortcut">Opprett skrivebordssnarvei</String>
+</WixLocalization>

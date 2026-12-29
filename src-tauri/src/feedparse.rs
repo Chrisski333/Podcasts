@@ -598,6 +598,22 @@ pub struct Show {
     pub funding: Vec<Funding>,
     /// Live broadcasts (<podcast:liveItem>)
     pub live: Vec<LiveItem>,
+    /// The podcast's own global id (<podcast:guid>, a UUID; '' if missing) - lets other feeds point to it in their podroll
+    pub pod_guid: String,
+    /// Podcasts this podcast recommends (<podcast:podroll>)
+    pub podroll: Vec<PodrollItem>,
+}
+
+/// A podcast recommended in the podroll of a feed (<podcast:podroll><podcast:remoteItem feedGuid=".." feedUrl=".."/>). At least one of
+/// both is set; the name and cover are looked up when shown (see podroll.rs).
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize, PartialEq)]
+pub struct PodrollItem {
+    /// <podcast:guid> of the recommended podcast (lower case, '' if not given)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub guid: String,
+    /// Feed address of the recommended podcast ('' if not given)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
 }
 
 /// An episode from the feed (only entries with an audio/video file)
@@ -702,6 +718,33 @@ fn funding(ch: &El) -> Vec<Funding> {
     }
     v.truncate(10);
     v
+}
+
+/// The podroll of a channel (<podcast:podroll>, at most 30 podcasts): entries of other media types (music, video, ...), without a usable
+/// id and doubles are left out
+fn podroll(ch: &El) -> Vec<PodrollItem> {
+    let mut v: Vec<PodrollItem> = Vec::new();
+    for roll in ch.children("podcast:podroll") {
+        for it in roll.children("podcast:remoteItem") {
+            let medium = it.attr("medium").unwrap_or("podcast").trim().to_ascii_lowercase();
+            if !medium.is_empty() && medium != "podcast" {
+                continue;
+            }
+            let guid = it.attr("feedGuid").map(|g| g.trim().to_ascii_lowercase()).filter(|g| is_guid(g)).unwrap_or_default();
+            let url = web_url(it.attr("feedUrl")).unwrap_or_default();
+            if (guid.is_empty() && url.is_empty()) || v.iter().any(|x| (!guid.is_empty() && x.guid == guid) || (!url.is_empty() && x.url == url)) {
+                continue;
+            }
+            v.push(PodrollItem { guid, url });
+        }
+    }
+    v.truncate(30);
+    v
+}
+
+/// true if `g` looks like a podcast guid (a UUID: hex digits and hyphens, 32 hex digits)
+fn is_guid(g: &str) -> bool {
+    g.len() <= 40 && g.chars().all(|c| c.is_ascii_hexdigit() || c == '-') && g.chars().filter(char::is_ascii_hexdigit).count() == 32
 }
 
 /// The live broadcasts of a channel (<podcast:liveItem>, at most 20; entries without a valid status are left out). An item without a
@@ -809,6 +852,8 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
         is_video: false,
         funding: funding(ch),
         live: live_items(ch),
+        pod_guid: Some(ch.ctext("podcast:guid").trim().to_ascii_lowercase()).filter(|g| is_guid(g)).unwrap_or_default(),
+        podroll: podroll(ch),
     };
     let mut episodes = Vec::new();
     for it in ch.children("item") {
@@ -864,7 +909,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
 /// Fingerprint of a feed: SHA-1 of its text plus PARSER_VERSION. If a feed has the same fingerprint as at its last update, nothing in it
 /// changed: it is then neither read nor written again (most feeds do not change between two updates, and most servers do not support
 /// conditional requests). PARSER_VERSION is raised whenever the reading of feeds changes, so that every feed is read anew once.
-const PARSER_VERSION: &str = "3.3.1";
+const PARSER_VERSION: &str = "3.3.2";
 pub fn fingerprint(xml: &str) -> String {
     let mut h = Sha1::new();
     h.update(PARSER_VERSION.as_bytes());
@@ -1011,5 +1056,30 @@ mod tests {
         assert_eq!((b.status.as_str(), b.url.as_str(), b.link.as_deref()), ("pending", "", Some("https://example.org/soon")));
         assert!(b.guid.starts_with("Soon@") && b.start > 0);
         assert_eq!(f.episodes.len(), 1, "live items are no episodes");
+    }
+
+    /// Podroll (<podcast:podroll>) and the podcast's own guid
+    #[test]
+    fn podroll_and_guid() {
+        let xml = r#"<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>T</title>
+            <podcast:guid> 917393E3-1B1E-5CEF-ACE4-EDAA54E1F810 </podcast:guid>
+            <podcast:podroll>
+              <podcast:remoteItem feedGuid="FBB3A0A0-0000-5000-8000-000000000001" feedUrl="https://example.org/a.xml"/>
+              <podcast:remoteItem feedUrl="https://example.org/a.xml"/>
+              <podcast:remoteItem feedGuid="fbb3a0a0-0000-5000-8000-000000000002"/>
+              <podcast:remoteItem feedGuid="not-a-guid"/>
+              <podcast:remoteItem feedUrl="https://example.org/m.xml" medium="music"/>
+              <podcast:remoteItem feedUrl="javascript:x"/>
+            </podcast:podroll>
+            <item><title>E</title><enclosure url="https://example.org/e.mp3" type="audio/mpeg"/></item></channel></rss>"#;
+        let f = parse(xml).unwrap();
+        assert_eq!(f.show.pod_guid, "917393e3-1b1e-5cef-ace4-edaa54e1f810");
+        assert_eq!(
+            f.show.podroll,
+            vec![
+                PodrollItem { guid: "fbb3a0a0-0000-5000-8000-000000000001".into(), url: "https://example.org/a.xml".into() },
+                PodrollItem { guid: "fbb3a0a0-0000-5000-8000-000000000002".into(), url: String::new() },
+            ]
+        );
     }
 }

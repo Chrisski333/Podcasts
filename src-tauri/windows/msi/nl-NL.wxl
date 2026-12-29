@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of the Windows Installer package (.msi) in nl-NL - generated, see the comment at the top of main.wxs -->
+<WixLocalization Culture="nl-nl" Codepage="1252" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="TauriLanguage">1043</String>
+  <String Id="TauriCodepage">1252</String>
+  <String Id="LaunchApp">AUTEVICO Mediaverse Podcasts starten</String>
+  <String Id="DowngradeErrorMessage">Er is al een nieuwere versie van AUTEVICO Mediaverse Podcasts geïnstalleerd.</String>
+  <String Id="PathEnvVarFeature">De installatiemap van AUTEVICO Mediaverse Podcasts aan de systeemomgevingsvariabele PATH toevoegen. Zo kan AUTEVICO Mediaverse Podcasts vanaf elke locatie worden gestart.</String>
+  <String Id="InstallAppFeature">Installeert AUTEVICO Mediaverse Podcasts.</String>
+  <String Id="AutevicoScopeTitle">Installatietype</String>
+  <String Id="AutevicoScopeDescription">Kies wie [ProductName] op deze computer kan gebruiken.</String>
+  <String Id="AutevicoScopeAll">Voor alle gebruikers van deze computer (aanbevolen)</String>
+  <String Id="AutevicoScopeMe">Alleen voor mij</String>
+  <String Id="AutevicoScopeAdmin">Installeren voor alle gebruikers vereist beheerdersrechten. Als u op Installeren klikt, vraagt Windows om een bevestiging of om het wachtwoord van een beheerder.</String>
+  <String Id="AutevicoDesktopShortcut">Maak een snelkoppeling aan op het bureaublad</String>
+</WixLocalization>

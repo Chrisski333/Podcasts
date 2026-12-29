@@ -395,6 +395,10 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         .unwrap_or(Value::Null),
         // Seasons and trailer of a show (show page): seasons = [{ season, name, n }] (only if the feed numbers its episodes by seasons),
         // trailer = the newest episode marked as trailer (<itunes:episodeType>trailer</itunes:episodeType>) or null
+        // Podroll of a show (podcasts it recommends, see podroll.rs) as cards; [] with the setting 'podroll' off
+        "podroll:show" => json!(crate::podroll::of_show(core, arg_i(a, 0)).await?),
+        // Section 'Recommended by your podcasts' of the start page (from the podrolls of the subscriptions); [] or one section
+        "podroll:home" => json!(crate::podroll::home(core).await?),
         "shows:seasons" => {
             rd(core, move |c| {
                 let seasons = rows(

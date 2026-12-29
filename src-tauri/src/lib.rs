@@ -40,6 +40,7 @@ pub mod mobile;
 pub mod netkind;
 pub mod opml;
 pub mod platform;
+pub mod podroll;
 pub mod secrets;
 pub mod settings;
 pub mod sync;

@@ -100,6 +100,8 @@ const ICONS = {
   output: `<rect ${S} x="5.5" y="2.5" width="13" height="19" rx="2.5"/><circle ${S} cx="12" cy="14.5" r="3.6"/><circle fill="currentColor" cx="12" cy="7.2" r="1.5"/>`,
   person: `<circle ${S} cx="12" cy="8" r="4"/><path ${S} d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/>`,
   heart: `<path ${S} d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>`,
+  // (ratings; filled by CSS where a star counts, see .stars)
+  star: `<path ${S} d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>`,
   link: `<path ${S} d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>`,
   volume: `<path ${S} d="M4 9.5v5h4l5 4v-13l-5 4zM16.5 9a4 4 0 0 1 0 6"/>`,
   refresh: `<path ${S} d="M20 11a8 8 0 1 0-2 5.5M20 4v7h-7"/>`,
@@ -448,6 +450,7 @@ const NAV = [
   { id: 'latest', label: 'nav.latest', icon: 'clock' },
   { id: 'playlists', label: 'nav.playlists', icon: 'playlist' },
   { id: 'saved', label: 'nav.saved', icon: 'bookmark' },
+  { id: 'favorites', label: 'nav.favorites', icon: 'star' },
   { id: 'bookmarks', label: 'nav.bookmarks', icon: 'flag' },
   { id: 'downloads', label: 'nav.downloads', icon: 'download' },
   { id: 'history', label: 'nav.history', icon: 'history' },
@@ -623,13 +626,15 @@ function episodeRow(e, i, opts = {}) {
   const seNo = [e.season != null && e.season >= 0 ? (e.season_name || t('ep.season', { s: e.season })) : null, e.episode_no != null && e.episode_no >= 0 ? t('ep.no', { n: e.episode_no }) : null].filter(Boolean).join(' · ');
   const meta = [opts.heard && e.last_played ? fmtHeard(e.last_played) : fmtDate(e.pub_date), opts.showName ? e.show_title : null, seNo || null, dls === 'queued' ? t('dl.queued') : dls === 'downloading' ? t('dl.running') : null].filter(Boolean).join(' · ');
   const kind = e.ep_type === 'trailer' || e.ep_type === 'bonus' ? h('span', { class: 'ep-kind' }, t('ep.' + e.ep_type)) : null;
+  // (own rating: small stars after the meta line; screen readers get it as text in the summary of the row)
+  const stars = e.rating > 0 ? h('span', { class: 'ep-stars', title: t('rate.n', { n: e.rating }), 'aria-hidden': 'true' }, '★'.repeat(e.rating)) : null;
   // (screen readers: the row is a group whose name sums it up - title, podcast, date, length and state; read when the focus enters it)
-  const sum = [e.title, e.show_title, meta, e.duration ? fmtMin(e.duration) : null, now ? t('a11y.nowPlaying') : null, e.played ? t('ep.played') : prog ? pl : null, e.dl_state === 'done' ? t('ep.dlDone') : null].filter(Boolean).join(', ');
+  const sum = [e.title, e.show_title, meta, e.duration ? fmtMin(e.duration) : null, now ? t('a11y.nowPlaying') : null, e.rating > 0 ? t('rate.label') + ': ' + t('rate.n', { n: e.rating }) : null, e.played ? t('ep.played') : prog ? pl : null, e.dl_state === 'done' ? t('ep.dlDone') : null].filter(Boolean).join(', ');
   const row = h('div', { class: 'ep' + (now ? ' now' : '') + (e.played ? ' played' : ''), 'data-ep': e.id, role: 'group', 'aria-label': sum, oncontextmenu: (ev) => { ev.preventDefault(); epMenu(e, ev.clientX, ev.clientY); } },
     h('div', { style: 'position:relative;flex:none;cursor:pointer', 'aria-label': t('a11y.playEp', { t: e.title }), onclick: () => play(e) },
       cover(e.image_url || e.show_image), h('div', { class: 'pl', html: icon(now && !media.paused ? 'pause' : 'play', 30) })),
     h('div', { class: 'body' },
-      h('div', { class: 'm' }, e.is_video ? '▣ ' : '', meta, kind),
+      h('div', { class: 'm' }, e.is_video ? '▣ ' : '', meta, kind, stars),
       h('div', { class: 'tt', onclick: () => openEpisode(e.id) }, e.title),
       e.tr_hit ? trHit(e) : fitSnippet(h('div', { class: 'sn' }), e.snippet || ''),
       h('div', { class: 'ft' },
@@ -794,8 +799,8 @@ async function playlistPicker(e, x, y, keep) {
 }
 /* ---------- Smart playlists (see smartlist.rs) ---------- */
 // The kinds of rules in the order of the menu, and the value a new rule of each kind starts with
-const SMART_KINDS = ['state', 'shows', 'cats', 'langs', 'downloaded', 'saved', 'minDur', 'maxDur', 'age', 'text'];
-const SMART_START = { state: 'unplayed', shows: [], cats: [], langs: [], downloaded: true, saved: true, minDur: 10, maxDur: 30, age: 7, text: '' };
+const SMART_KINDS = ['state', 'shows', 'cats', 'langs', 'downloaded', 'saved', 'rating', 'minDur', 'maxDur', 'age', 'text'];
+const SMART_START = { state: 'unplayed', shows: [], cats: [], langs: [], downloaded: true, saved: true, rating: 4, minDur: 10, maxDur: 30, age: 7, text: '' };
 const SMART_SORTS = ['newest', 'oldest', 'shortest', 'longest', 'show'];
 // Editor of a smart playlist: p = the playlist to change, or null for a new one. Name (only when new), 'all rules' / 'at least one
 // rule', the rules (each: kind, value, remove), sort order and highest number. Below the number and length of the episodes the rules
@@ -828,6 +833,7 @@ async function openSmartEditor(p) {
       case 'downloaded': case 'saved': return sel([['true', t('smart.yes')], ['false', t('smart.no')]], c.v, (v) => { c.v = v === 'true'; changed(); }, name);
       case 'minDur': case 'maxDur': return h('span', { class: 'sm-unit' }, numInp(c.v, 1440, (v) => { c.v = v; changed(); }, name), t('smart.minutes'));
       case 'age': return h('span', { class: 'sm-unit' }, numInp(c.v, 3650, (v) => { c.v = v; changed(); }, name), t('smart.days'));
+      case 'rating': return sel([1, 2, 3, 4, 5].map((n) => [n, t('fav.atLeast', { n })]), c.v, (v) => { c.v = +v; changed(); }, name);
       case 'text': { const el = h('input', { class: 'inp', type: 'text', value: c.v, spellcheck: 'false', 'aria-label': name }); el.oninput = () => { c.v = el.value; changed(); }; return el; }
       case 'shows': return checks(c, [...state.shows].sort((a, b) => a.title.localeCompare(b.title, LOC)).map((s) => [s.feed_url, s.title]), name);
       case 'cats': return checks(c, filterCats(), name);
@@ -941,6 +947,62 @@ function popup(x, y, items) {
   m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
   return m;
 }
+/* ---------- Ratings (since 3.4.0) ---------- */
+// Own rating of an episode with 1-5 stars (0 = none); stored in the core (synchronised), shown in the lists and in 'Favorites'
+async function setRating(e, n) {
+  await api.eps.setRating(e.id, n);
+  e.rating = n;
+  patchEpisode(e.id, { rating: n });
+  // (star widgets of the same episode elsewhere on screen follow)
+  document.querySelectorAll('.stars').forEach((w) => w._sync && w._sync(e.id, n));
+  toast(n ? t('rate.label') + ': ' + t('rate.n', { n }) : t('rate.removed'));
+}
+// Five stars as a radio group (episode window, 'Now playing'): a click chooses, a click on the chosen star removes the rating; the arrow
+// keys move between the stars (and choose), as usual for a radio group. Screen readers read e.g. 'Rating, 4 of 5 stars, selected'.
+function starWidget(e) {
+  const box = h('div', { class: 'stars', role: 'radiogroup', 'aria-label': t('rate.label') });
+  const btns = [1, 2, 3, 4, 5].map((n) => h('button', { class: 'star', role: 'radio', 'aria-label': t('rate.n', { n }), title: t('rate.n', { n }), html: icon('star', 20),
+    onclick: () => setRating(e, n === e.rating ? 0 : n),
+    onkeydown: (ev) => {
+      const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[ev.key];
+      if (!d) return;
+      ev.preventDefault();
+      const k = Math.max(1, Math.min(5, n + d));
+      btns[k - 1].focus();
+      if (k !== e.rating) setRating(e, k);
+    } }));
+  const paint = () => btns.forEach((b, k) => {
+    const n = k + 1, r = e.rating || 0;
+    b.classList.toggle('on', n <= r);
+    b.setAttribute('aria-checked', String(n === r));
+    b.tabIndex = (r ? n === r : n === 1) ? 0 : -1;
+  });
+  box._sync = (id, n) => { if (id === e.id) { e.rating = n; paint(); } };
+  box.append(...btns);
+  paint();
+  return box;
+}
+// Menu 'Rate': 5 ... 1 stars and (if rated) remove the rating; the current rating is marked
+function ratePicker(e, x, y) {
+  const m = popup(x, y, [
+    ...[5, 4, 3, 2, 1].map((n) => ({ label: '★'.repeat(n) + '☆'.repeat(5 - n) + '  ' + t('rate.n', { n }), icon: n === e.rating ? 'check' : null, run: () => setRating(e, n) })),
+    ...(e.rating > 0 ? ['-', { label: t('rate.remove'), icon: 'close', run: () => setRating(e, 0) }] : []),
+  ]);
+  m.setAttribute('aria-label', t('rate.menu'));
+}
+/* ---------- Putting new episodes into 'Up next' (since 3.4.0, see updater::auto_queue) ---------- */
+// The modes of shows.auto_queue (index = value) and the allowed highest sizes of 'Up next' (setting queueMax, 0 = no limit)
+const AQ_MODES = ['off', 'end', 'top'];
+const QUEUE_MAX = [10, 25, 50, 100, 200, 500];
+// Menu of a show: no / at the end / at the top (the current mode is marked)
+function autoQueuePicker(s, x, y) {
+  const m = popup(x, y, AQ_MODES.map((k, v) => ({ label: t('aq.' + k), icon: v === (s.auto_queue || 0) ? 'check' : null, run: async () => {
+    await api.shows.setAutoQueue(s.id, v);
+    s.auto_queue = v;
+    toast(t('aq.saved', { t: s.title, v: t('aq.' + k) }));
+  } })));
+  m.setAttribute('aria-label', t('aq.label'));
+}
 // Context menu of an episode (play, add to / remove from 'Up next', playlist, save, mark as played, download, go to show, details); extra = entries of the
 // list it is shown in (they come first)
 function epMenu(e, x, y, extra, play) {
@@ -952,6 +1014,7 @@ function epMenu(e, x, y, extra, play) {
     { label: t('m.toPlaylist'), icon: 'playlist', run: () => playlistPicker(e, x, y) },
     '-',
     { label: e.saved ? t('m.unsave') : t('m.save'), icon: 'bookmark', run: async () => { await api.eps.setSaved(e.id, !e.saved); patchEpisode(e.id, { saved: e.saved ? 0 : 1 }); } },
+    { label: e.rating > 0 ? t('rate.label') + ': ' + t('rate.n', { n: e.rating }) : t('rate.menu'), icon: 'star', run: () => ratePicker(e, x, y) },
     ...(e.dl_state ? [{ label: e.dl_keep ? t('m.unkeep') : t('m.keep'), icon: 'pin', run: async () => { await api.eps.setKeep(e.id, !e.dl_keep); patchEpisode(e.id, { dl_keep: e.dl_keep ? 0 : 1 }); } }] : []),
     { label: e.played ? t('m.markUnplayed') : t('m.markPlayed'), icon: 'check', run: async () => { await api.eps.setPlayed(e.id, !e.played); patchEpisode(e.id, { played: e.played ? 0 : 1, position: 0 }); } },
     e.dl_state === 'done' ? { label: t('m.delDl'), icon: 'trash', run: () => api.dl.remove(e.id) } : { label: t('m.dl'), icon: 'download', run: () => api.dl.start(e.id) },
@@ -973,6 +1036,7 @@ async function openEpisode(id) {
         h('div', { style: 'color:var(--fg2);font-size:12px;text-transform:uppercase' }, [fmtDate(e.pub_date), e.duration ? fmtMin(e.duration) : '', e.is_video ? t('d.video') : ''].filter(Boolean).join(' · ')),
         h('h2', null, e.title),
         h('div', { class: 'show-link', onclick: () => { closeOverlay(); go({ name: 'show', id: e.show_id }); } }, e.show_title),
+        starWidget(e),
         h('div', { class: 'btns' },
           h('button', { class: 'btn', onclick: () => { closeOverlay(); playEpisode(e.id); } }, ic('play', 16), t('ep.play')),
           h('button', { class: 'btn sec', onclick: () => { queueAdd(e.id, false); } }, ic('queue', 16), t('d.later')),
@@ -1173,6 +1237,7 @@ function showMenu(s, x, y) {
       if (e && e.dl_state === 'done') { toast(t('sm.dlHave')); return; }
       api.dl.start(id); toast(t('sm.dlStarted')); } },
     '-',
+    ...(s.subscribed !== 0 ? [{ label: t('aq.label'), icon: 'queue', run: () => autoQueuePicker(s, x, y) }] : []),
     { label: t('sm.info'), icon: 'info', run: () => openShowInfo(s.id) },
     { label: t('sm.unsub'), icon: 'trash', run: async () => { if (await unsubscribe(s.id, s.title) && state.route && state.route.name === 'shows') rerender(); } },
   ]);
@@ -1431,6 +1496,28 @@ const VIEWS = {
     const { q, fields } = searchOf(route);
     main.append(h('div', { class: 'page' }, pageHead(t('nav.saved'), searchSub(q)), episodeList({ kind: 'saved', q, fields }, { empty: q ? noHits(q) : h('div', { class: 'empty' }, ic('bookmark', 40), h('h3', null, t('saved.none')), t('saved.sub')) })));
   },
+  // Favorites (since 3.4.0): the rated episodes, best first (among the same rating the most recently rated first). Filters: podcast (only
+  // the ones with rated episodes) and minimum rating, remembered in the browser storage.
+  async favorites(route) {
+    const { q, fields } = searchOf(route);
+    let f = { show: 0, min: 1 };
+    try { f = { ...f, ...JSON.parse(localStorage.getItem('favFilter') || '{}') }; } catch { /* default */ }
+    const shows = await api.eps.ratedShows();
+    if (f.show && !shows.some((s) => s.id === f.show)) f.show = 0;
+    const store = () => { try { localStorage.setItem('favFilter', JSON.stringify(f)); } catch { /* not stored */ } rerender(); };
+    const pick = (label, value, opts, on) => {
+      const s = h('select', { class: 'sel' }, opts.map(([v, l]) => h('option', { value: String(v), ...(String(v) === String(value) ? { selected: '' } : {}) }, l)));
+      s.onchange = () => on(s.value);
+      return h('label', { class: 'fav-f' }, h('span', null, label), s);
+    };
+    const bar = shows.length ? h('div', { class: 'fav-bar' },
+      pick(t('flt.show'), f.show, [[0, t('fav.allShows')], ...shows.map((s) => [s.id, s.title])], (v) => { f.show = +v; store(); }),
+      pick(t('rate.label'), f.min, [1, 2, 3, 4, 5].map((n) => [n, t('fav.atLeast', { n })]), (v) => { f.min = +v; store(); })) : null;
+    const filtered = f.show || f.min > 1;
+    main.append(h('div', { class: 'page' }, pageHead(t('nav.favorites'), searchSub(q)), bar,
+      episodeList({ kind: 'rated', minRating: f.min, ...(f.show ? { showIds: [f.show] } : {}), q, fields }, {
+        empty: q ? noHits(q) : filtered ? h('div', { class: 'empty' }, t('fav.noMatch')) : h('div', { class: 'empty' }, ic('star', 40), h('h3', null, t('fav.none')), t('fav.sub')) })));
+  },
   // Downloads: running and waiting downloads first (with the progress ring), then the downloaded episodes; with count and storage usage
   // and a filter bar (podcast, language, category, played state), all in the same style. The bar offers only podcasts/languages/categories
   // that occur among the downloads; a podcast, language or category chip is hidden if there is just one value, and the played state chip
@@ -1505,6 +1592,7 @@ const VIEWS = {
           h('div', { class: 'np-meta' }, [fmtDate(e.pub_date), e.duration ? fmtMin(e.duration) : '', e.is_video ? t('d.video') : ''].filter(Boolean).join(' · ')),
           h('h1', { class: 'np-h1' }, e.title),
           h('div', { class: 'au' }, h('span', { class: 'lnk', onclick: () => go({ name: 'show', id: e.show_id }) }, e.show_title)),
+          starWidget(e),
           h('div', { class: 'btns' }, playBtn,
             h('button', { class: 'btn sec', onclick: (ev) => { const r = ev.currentTarget.getBoundingClientRect(); playlistPicker(e, r.left, r.bottom + 4, true); } }, ic('playlist', 16), t('d.toPlaylist'))),
           x && x.people.length ? peopleRow(x.people) : null)),
@@ -2292,6 +2380,8 @@ const KEY_ACTIONS = [
   ['mute', '', () => { media.muted = !media.muted; toast(t(media.muted ? 'keys.muted' : 'keys.unmuted')); }],
   ['sleep', '', () => el.sleep.click()],
   ['search', '', () => menuCommand('search')],
+  // rating of the episode in the player (since 3.4.0, without keys until the user assigns some); rate0 removes the rating
+  ...[1, 2, 3, 4, 5, 0].map((n) => ['rate' + n, '', () => { if (state.ep && !state.ep.live) setRating(state.ep, n); }]),
   // accessibility (a11y.js): F6 = next area (sidebar, content, player); jump to the player
   ['region', 'F6', () => nextArea()],
   ['toPlayer', '', () => focusArea('player')],
@@ -3284,6 +3374,8 @@ async function openShowInfo(id) {
   const lang = h('select', { class: 'sel inp' }, [h('option', { value: '' }, t('info.langNone')), ...codes.map(([c, n]) => h('option', { value: c, ...(c === i.language ? { selected: '' } : {}) }, n))]);
   const auto = h('input', { type: 'checkbox', ...(i.auto_download ? { checked: '' } : {}) });
   const notif = h('input', { type: 'checkbox', ...(i.notify ? { checked: '' } : {}) });
+  // put new episodes into 'Up next' (no / at the end / at the top, see updater::auto_queue)
+  const aq = h('select', { class: 'sel inp' }, AQ_MODES.map((k, v) => h('option', { value: String(v), ...(v === (i.auto_queue || 0) ? { selected: '' } : {}) }, t('aq.' + k))));
   // number of downloads kept for this podcast ('' = as in the settings)
   const keepName = (n) => (n ? t('set.keepNewest', { n }) : t('set.keepAll'));
   const keepN = h('select', { class: 'sel inp' }, [['', t('info.keepDefault', { v: keepName(SET.dlKeepN || 0) })], ...[0, ...DL_KEEP].map((n) => [String(n), keepName(n)])]
@@ -3292,7 +3384,7 @@ async function openShowInfo(id) {
   const ro = (label, text) => fld(label, h('div', { class: 'ro' }, text));
   // Save: sends the input to the core and updates the display
   const save = async () => {
-    await api.shows.update(i.id, { title: name.value, author: pub.value, description: desc.value, copyright: copy.value, cats: cats.value.split(','), language: lang.value, auto_download: auto.checked, notify: notif.checked, dl_keep_n: keepN.value === '' ? null : +keepN.value });
+    await api.shows.update(i.id, { title: name.value, author: pub.value, description: desc.value, copyright: copy.value, cats: cats.value.split(','), language: lang.value, auto_download: auto.checked, notify: notif.checked, auto_queue: +aq.value, dl_keep_n: keepN.value === '' ? null : +keepN.value });
     closeOverlay(); await loadShows(); updateBadges(); toast(t('info.saved'));
     if (state.route && ['shows', 'show'].includes(state.route.name)) rerender();
   };
@@ -3319,6 +3411,7 @@ async function openShowInfo(id) {
     h('label', { class: 'set-check' }, auto, t('info.auto')),
     i.subscribed ? h('label', { class: 'set-check' }, notif, t('info.notify')) : null,
     i.subscribed ? h('div', { class: 'fld', style: 'margin-top:10px' }, h('label', null, t('info.keepN')), keepN) : null,
+    i.subscribed ? h('div', { class: 'fld', style: 'margin-top:10px' }, h('label', null, t('aq.label')), aq) : null,
     h('div', { class: 'btns end' },
       // left: unsubscribe and (if there are manual changes) reset; right: cancel and save
       h('div', { class: 'btns-left' },
@@ -3485,7 +3578,7 @@ function updateMenu() {
     view: k('view'), search: k('search'), stats: t('stats.open'), fullscreen: k('fullscreen'),
     playback: k('playback'), playPause: k('playPause'), back: t('p.back', { n: SET.skipBack }), fwd: t('p.fwd', { n: SET.skipFwd }),
     window: k('window'), minimize: k('minimize'), zoom: k('zoom'), front: k('front') };
-  for (const v of ['nowplaying', 'home', 'discover', 'shows', 'latest', 'playlists', 'saved', 'bookmarks', 'downloads', 'history', 'transcripts', 'review']) labels[v] = t('nav.' + v);
+  for (const v of ['nowplaying', 'home', 'discover', 'shows', 'latest', 'playlists', 'saved', 'favorites', 'bookmarks', 'downloads', 'history', 'transcripts', 'review']) labels[v] = t('nav.' + v);
   labels.help = k('help'); labels.helpItem = t('help.item');
   api.setMenu({ labels, discoverOn: viewOn('discover'), homeOn: viewOn('home'), historyOn: viewOn('history'), stats: SET.stats !== false, review: !!state.review });
 }
@@ -3737,6 +3830,12 @@ async function openSettings() {
       row(t('set.latest'), sel(SET.latestRange || '7d', LATEST_KEYS.map((k) => [k, t('set.lat.' + k)]), async (v) => { await saveSetting({ latestRange: v }); if (state.route && state.route.name === 'latest') rerender(); })),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.onStart ? { checked: '' } : {}), onchange: (ev) => saveSetting({ onStart: ev.target.checked }) }), t('set.onStart')),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.confirmUnsub !== false ? { checked: '' } : {}), onchange: (ev) => saveSetting({ confirmUnsub: ev.target.checked }) }), t('set.confirmUnsub')),
+      // Putting new episodes into 'Up next' by themselves (since 3.4.0; which podcasts do it is chosen per podcast): highest size of
+      // 'Up next' and whether those episodes are downloaded too
+      h('div', { class: 'set-h' }, t('nav.queue')),
+      row(t('aq.max'), sel(String(SET.queueMax ?? 50), [['0', t('aq.noMax')], ...QUEUE_MAX.map((n) => [String(n), t('aq.maxN', { n })])], (v) => saveSetting({ queueMax: +v }))),
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.queueDl === true ? { checked: '' } : {}), onchange: (ev) => saveSetting({ queueDl: ev.target.checked }) }), t('aq.dl')),
+      h('div', { class: 'set-hint flat' }, t('aq.hint')),
       // Podcast directories of 'Discover' and the recommendations (Podcast Index only if this version has its key)
       row(t('set.dirSource'), SET.piAvailable ? sel(SET.dirSource || 'both', [['both', t('set.dirBoth')], ['apple', 'Apple Podcasts'], ['pi', 'Podcast Index']], async (v) => { await saveSetting({ dirSource: v }); if (state.route && ['discover', 'home'].includes(state.route.name)) rerender(); })
         : h('span', { class: 'set-desc', style: 'margin:0' }, t('set.dirNoPi'))),

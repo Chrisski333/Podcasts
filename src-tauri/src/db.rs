@@ -73,7 +73,11 @@ CREATE TABLE IF NOT EXISTS shows(
   -- The show's own global id from the feed (<podcast:guid>, lower case; '' if none) and the podcasts it recommends (<podcast:podroll>)
   -- as a JSON array [{ guid, url }] (see podroll.rs)
   pod_guid TEXT NOT NULL DEFAULT '',
-  podroll TEXT NOT NULL DEFAULT '[]'
+  podroll TEXT NOT NULL DEFAULT '[]',
+  -- Put new episodes into 'Up next' by themselves: 0 = no, 1 = at the end, 2 = at the top (see updater::auto_queue); aq_ts = its time
+  -- stamp of the synchronisation
+  auto_queue INTEGER NOT NULL DEFAULT 0,
+  aq_ts INTEGER NOT NULL DEFAULT 0
 );
 -- Fast access to the subscribed shows
 CREATE INDEX IF NOT EXISTS idx_shows_sub ON shows(subscribed);
@@ -132,6 +136,9 @@ CREATE TABLE IF NOT EXISTS episodes(
   -- Time of the playback up to which the episode is hidden in 'Continue listening' (menu 'Don't show again' in 'Recommendations'; it
   -- comes back when it is heard again and again not finished, because last_played is then newer). Synchronised across devices.
   cont_hide INTEGER NOT NULL DEFAULT 0,
+  -- Own rating of the user: 1-5 stars, 0 = not rated ('Favorites'); rating_ts = time stamp of the synchronisation
+  rating INTEGER NOT NULL DEFAULT 0,
+  rating_ts INTEGER NOT NULL DEFAULT 0,
   UNIQUE(show_id, guid)
 );
 -- Indexes for the list views (show, latest, downloaded, saved, in progress, history) - partial indexes (WHERE ...) stay small
@@ -295,13 +302,15 @@ const NOW_MS: &str = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
 /// Synchronised values and the columns of their time stamps: (table, column, time stamp column). The triggers set the time stamp whenever
 /// a value really changes - wherever the change comes from. A change that sets the time stamp itself (a value taken over from another
 /// device keeps that device's time stamp) is left alone by the triggers. Each trigger also notes the change in sync_meta('dirty').
-const SYNC_FIELDS: [(&str, &str, &str); 6] = [
+const SYNC_FIELDS: [(&str, &str, &str); 8] = [
     ("episodes", "position", "pos_ts"),
     ("episodes", "played", "played_ts"),
     ("episodes", "saved", "saved_ts"),
+    ("episodes", "rating", "rating_ts"),
     ("shows", "subscribed", "sub_ts"),
     ("shows", "auto_download", "auto_ts"),
     ("shows", "notify", "notify_ts"),
+    ("shows", "auto_queue", "aq_ts"),
 ];
 
 /// SQL of all triggers of the synchronisation: the time stamps of SYNC_FIELDS, every change of the queue (sets 'queue_ts') and of the
@@ -403,6 +412,14 @@ fn migrate(c: &Connection) -> Result<()> {
     if !has("playlists", "rules")? {
         c.execute_batch("ALTER TABLE playlists ADD COLUMN rules TEXT")?;
     }
+    // 3.4.0: ratings of episodes, putting new episodes into 'Up next' by themselves
+    if !has("episodes", "rating")? {
+        c.execute_batch("ALTER TABLE episodes ADD COLUMN rating INTEGER NOT NULL DEFAULT 0; ALTER TABLE episodes ADD COLUMN rating_ts INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if !has("shows", "auto_queue")? {
+        c.execute_batch("ALTER TABLE shows ADD COLUMN auto_queue INTEGER NOT NULL DEFAULT 0; ALTER TABLE shows ADD COLUMN aq_ts INTEGER NOT NULL DEFAULT 0")?;
+    }
+    c.execute_batch("CREATE INDEX IF NOT EXISTS idx_ep_rating ON episodes(rating DESC, rating_ts DESC) WHERE rating > 0")?;
     Ok(())
 }
 
@@ -579,7 +596,7 @@ pub fn cats_of(cats: &str) -> Vec<String> {
 /// Columns that are enough for episode lists. Long texts (description) are deliberately NOT loaded - that keeps lists with thousands of
 /// episodes fast.
 pub const LIGHT: &str = "e.id, e.show_id, e.title, e.snippet, e.pub_date, e.duration, e.is_video, e.played, e.position,
-  e.saved, e.dl_state, e.dl_keep, e.image_url, e.last_played, e.season, e.episode_no, e.season_name, e.ep_type, s.title AS show_title,
+  e.saved, e.rating, e.dl_state, e.dl_keep, e.image_url, e.last_played, e.season, e.episode_no, e.season_name, e.ep_type, s.title AS show_title,
   s.image_url AS show_image";
 
 /// Sort orders of the 'downloads' view (the value of sc.sort selects one; the keys are the ones used by the UI)
@@ -664,6 +681,8 @@ struct Scope {
 ///   queue       the queue in its order
 ///   playlist    the episodes of a playlist in their order (sc.playlistId); a smart playlist becomes 'smart' (see smartlist::resolve)
 ///   smart       the episodes of the rule set sc.rules in its order (see smartlist.rs)
+///   rated       'Favorites': the rated episodes, best first (most recently rated first among the same rating); sc.minRating = at least
+///               this many stars
 ///   history     the episodes heard, most recently heard first (heard after sc.after, the time the history was cleared; without the ones
 ///               the user removed from it, see hist_hide). Playbacks on other devices count too: the synchronisation sets last_played.
 ///   person      episodes in which a person appears (sc.person = name_key, see the table people)
@@ -702,6 +721,11 @@ fn scope(sc: &Value) -> Scope {
         "saved" => {
             wh.push("e.saved = 1".into());
             order = "e.saved_at DESC".into();
+        }
+        "rated" => {
+            wh.push("e.rating >= ?".into());
+            params.push(SqlValue::Integer(i(sc, "minRating").clamp(1, 5)));
+            order = "e.rating DESC, e.rating_ts DESC, e.id DESC".into();
         }
         "history" => {
             wh.push("e.last_played IS NOT NULL".into());

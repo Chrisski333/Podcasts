@@ -41,7 +41,9 @@ pub fn latest_range_ms(k: &str) -> Option<i64> {
 /// Allowed skip distances (seconds) of the forward/back buttons
 const SKIPS: [i64; 8] = [5, 10, 15, 30, 45, 60, 90, 120];
 /// Views that can be shown at program start
-const START_VIEWS: [&str; 10] = ["nowplaying", "home", "discover", "shows", "latest", "playlists", "saved", "downloads", "history", "transcripts"];
+const START_VIEWS: [&str; 11] = ["nowplaying", "home", "discover", "shows", "latest", "playlists", "saved", "favorites", "downloads", "history", "transcripts"];
+/// Allowed highest numbers of episodes in 'Up next' for putting new episodes there by themselves (0 = no limit)
+pub const QUEUE_MAX: [i64; 7] = [0, 10, 25, 50, 100, 200, 500];
 /// Allowed values of the download rules: days after playing, downloads per podcast, storage limit in GB
 pub const DL_DAYS: [i64; 6] = [0, 1, 3, 7, 14, 30];
 pub const DL_KEEP: [i64; 7] = [0, 1, 2, 3, 5, 10, 20];
@@ -49,10 +51,11 @@ const DL_GB: [i64; 8] = [0, 1, 2, 5, 10, 20, 50, 100];
 
 /// Settings that are synchronised across devices if syncSettings is on. Not synchronised are the ones that belong to a device: folders
 /// (downloads, synchronisation), parallel downloads (depends on the connection), the device id and the times of the last updates.
-pub const SYNCED: [&str; 31] = [
+pub const SYNCED: [&str; 33] = [
     "lang", "theme", "accent", "accentChosen", "skipBack", "skipFwd", "interval", "onStart", "autoDeleteDl", "discoverOn", "latestRange",
     "confirmUnsub", "notifyNew", "notifyDl", "notifyNext", "stats", "updateCheck", "homeOn", "recExternal", "dirSource", "startView",
     "autoDeleteDays", "historyOn", "histClear", "reviewHide", "trIndex", "audioLevel", "voiceBoost", "sleepFade", "sleepShake", "podroll",
+    "queueMax", "queueDl",
 ];
 
 /// Default values of all settings.
@@ -64,6 +67,8 @@ pub const SYNCED: [&str; 31] = [
 ///   discoverOn / homeOn / historyOn = the views 'Discover', 'Recommendations' and 'History' are available; recExternal = the
 ///     recommendations also suggest podcasts that are not subscribed; podroll = show the podcasts recommended in the feeds of the shows
 ///     (show page and start page, see podroll.rs); dirSource = podcast directories: 'both', 'apple' or 'pi'
+///   queueMax = highest number of episodes in 'Up next' up to which new episodes are put there by themselves (podcasts with 'Put new
+///     episodes in Up next', see updater::auto_queue; 0 = no limit); queueDl = also download the episodes put there
 ///   notifyNew / notifyDl / notifyNext = notifications of new episodes, finished downloads and the next episode of the queue
 ///   confirmUnsub = ask before unsubscribing; latestRange = period of the 'Latest episodes' view
 ///   lastRefresh / prevRefresh = times of the last and the previous full update
@@ -89,7 +94,7 @@ pub fn defaults() -> Map<String, Value> {
         "autoDeleteDays": 0, "dlKeepN": 0, "dlMaxGB": 0, "dlNoMetered": false, "dlTimeOn": false, "dlFrom": "22:00", "dlTo": "06:00",
         "startView": "shows", "gpService": "", "gpServer": "", "gpUser": "", "gpPass": "", "wpUrl": "", "wpUser": "", "wpSecret": "",
         "syncDir": "", "deviceId": "", "syncSettings": false, "setTs": {}, "updateCheck": true, "updateAuto": true, "updateLast": 0, "homeOn": true,
-        "recExternal": true, "podroll": true, "dirSource": "both", "notifyNew": true, "notifyDl": true, "notifyNext": true, "dlParallel": 1, "downloadDir": "",
+        "recExternal": true, "podroll": true, "queueMax": 50, "queueDl": false, "dirSource": "both", "notifyNew": true, "notifyDl": true, "notifyNext": true, "dlParallel": 1, "downloadDir": "",
         "stats": true, "skipBack": 15, "skipFwd": 30, "lang": "auto", "theme": "auto", "accent": "petrol", "accentChosen": false,
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
@@ -217,7 +222,7 @@ impl Settings {
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
             "syncSettings", "updateCheck", "updateAuto", "a11yFocus", "a11yContrast", "a11yIcons", "a11yMotion", "toastLong", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "podroll", "trIndex", "audioLevel", "voiceBoost",
-            "sleepFade", "sleepShake", "autoBackup"]
+            "sleepFade", "queueDl", "sleepShake", "autoBackup"]
         {
             if let Some(v) = bool_of(k) {
                 set(k, json!(v));
@@ -259,6 +264,9 @@ impl Settings {
         }
         if let Some(v) = int_of("autoDeleteDays").filter(|v| DL_DAYS.contains(v)) {
             set("autoDeleteDays", json!(v));
+        }
+        if let Some(v) = int_of("queueMax").filter(|v| QUEUE_MAX.contains(v)) {
+            set("queueMax", json!(v));
         }
         if let Some(v) = int_of("dlKeepN").filter(|v| DL_KEEP.contains(v)) {
             set("dlKeepN", json!(v));

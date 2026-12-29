@@ -34,7 +34,7 @@
     liveUrl: (id) => env.media + 'l/' + id,
     shows: {
       list: inv('shows:list'), get: inv('shows:get'), preview: inv('shows:preview'), subscribe: inv('shows:subscribe'),
-      subscribeId: inv('shows:subscribeId'), unsubscribe: inv('shows:unsubscribe'), setAuto: inv('shows:setAuto'),
+      subscribeId: inv('shows:subscribeId'), unsubscribe: inv('shows:unsubscribe'), setAuto: inv('shows:setAuto'), setAutoQueue: inv('shows:setAutoQueue'),
       refresh: inv('shows:refresh'), latestEp: inv('shows:latestEp'), info: inv('shows:info'), update: inv('shows:update'),
       resetInfo: inv('shows:resetInfo'), markAllPlayed: inv('shows:markAllPlayed'), search: inv('shows:search'),
       seasons: inv('shows:seasons'),
@@ -54,7 +54,7 @@
     search: { query: inv('search:query'), top: inv('search:top') },
     eps: {
       count: inv('eps:count'), range: inv('eps:range'), get: inv('eps:get'), progress: inv('eps:progress'), setPlayed: inv('eps:setPlayed'),
-      setSaved: inv('eps:setSaved'), setKeep: inv('eps:setKeep'), extras: inv('eps:extras'), chapters: inv('eps:chapters'),
+      setSaved: inv('eps:setSaved'), setRating: inv('eps:setRating'), ratedShows: inv('eps:ratedShows'), setKeep: inv('eps:setKeep'), extras: inv('eps:extras'), chapters: inv('eps:chapters'),
       transcript: inv('eps:transcript'), trIndex: inv('trindex:status'),
     },
     people: { show: inv('people:show'), get: inv('people:get') },

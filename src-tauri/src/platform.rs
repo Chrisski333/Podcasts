@@ -19,7 +19,7 @@ use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri_plugin_dialog::DialogExt;
 
 /// English texts of the menu (used until the UI sends the texts of the chosen language, see 'menu:labels')
-const MENU_EN: [(&str, &str); 46] = [
+const MENU_EN: [(&str, &str); 47] = [
     ("about", "About AUTEVICO Mediaverse Podcasts"), ("settings", "Settings…"), ("hide", "Hide Podcasts"), ("hideOthers", "Hide Others"),
     ("showAll", "Show All"), ("quit", "Quit Podcasts"), ("file", "File"), ("addFeed", "Add Feed…"), ("import", "Import OPML…"),
     ("export", "Export OPML…"), ("refresh", "Refresh All"), ("close", "Close Window"), ("edit", "Edit"), ("undo", "Undo"), ("redo", "Redo"),
@@ -29,6 +29,7 @@ const MENU_EN: [(&str, &str); 46] = [
     ("stats", "Statistics"), ("fullscreen", "Enter Full Screen"), ("playback", "Playback"), ("playPause", "Play/Pause"), ("back", "Skip Back"),
     ("fwd", "Skip Forward"), ("window", "Window"), ("minimize", "Minimize"), ("zoom", "Zoom"), ("front", "Bring All to Front"), ("help", "Help"),
     ("helpItem", "AUTEVICO Mediaverse Podcasts Help"), ("services", "Services"), ("transcripts", "Transcripts"), ("bookmarks", "Bookmarks"),
+    ("favorites", "Favorites"),
 ];
 
 /// State of the menu: texts and the switches that show or hide entries
@@ -222,7 +223,7 @@ pub fn build_menu(core: &Arc<Core>) {
             .item(&PredefinedMenuItem::paste(app, Some(&l("paste")))?)
             .item(&PredefinedMenuItem::select_all(app, Some(&l("selectAll")))?)
             .build()?;
-        let views: Vec<&str> = ["nowplaying", "home", "discover", "shows", "latest", "playlists", "saved", "bookmarks", "downloads", "history", "transcripts"]
+        let views: Vec<&str> = ["nowplaying", "home", "discover", "shows", "latest", "playlists", "saved", "favorites", "bookmarks", "downloads", "history", "transcripts"]
             .into_iter()
             .filter(|v| (*v != "discover" || m.discover_on) && (*v != "home" || m.home_on) && (*v != "history" || m.history_on))
             .collect();

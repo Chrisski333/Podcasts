@@ -21,6 +21,7 @@
 //!   maxDur      minutes                 at most this long (episodes of unknown length do not count)
 //!   age         days                    published in the last N days
 //!   text        "words"                 the title contains this text
+//!   rating      1..5                    rated with at least this many stars (since 3.4.0)
 //! Only episodes of subscribed podcasts are taken. Smart playlists are synchronised across devices with their rules (see sync.rs) and
 //! are part of backups like every playlist.
 
@@ -73,6 +74,7 @@ pub fn clean(v: &Value) -> Option<Value> {
             "downloaded" | "saved" => val.as_bool().map(|b| json!(b)),
             "minDur" | "maxDur" => num(val, 24 * 60).map(|n| json!(n)),
             "age" => num(val, 3650).map(|n| json!(n)),
+            "rating" => num(val, 5).map(|n| json!(n)),
             "text" => text(val, 200).map(|t| json!(t)),
             _ => None,
         };
@@ -138,6 +140,10 @@ pub fn cond(rules: &Value) -> (String, Vec<SqlValue>, String, i64) {
             "age" => {
                 parts.push("e.pub_date >= ?".into());
                 p.push(SqlValue::Integer(now_ms() - v.as_i64().unwrap_or(0) * 86_400_000));
+            }
+            "rating" => {
+                parts.push("e.rating >= ?".into());
+                p.push(SqlValue::Integer(v.as_i64().unwrap_or(1)));
             }
             "text" => {
                 parts.push("e.title LIKE ? ESCAPE '\\'".into());

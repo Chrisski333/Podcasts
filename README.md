@@ -122,7 +122,8 @@ npm run e2e                     # end-to-end test of the real program (Linux: ne
 
 The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
-playback through the local media server, queue, playlists, smart playlists, the synchronisation of two devices through a folder and accessibility
+playback through the local media server, queue, playlists, smart playlists, ratings and favorites, adding new episodes to Up Next by
+themselves, the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
 program, so a change in `ui/` needs a new build.
@@ -183,10 +184,25 @@ program, so a change in `ui/` needs a new build.
   parameters) every time the list is shown, counted or played, so it is always up to date. The editor shows how many episodes match
   while editing; "Edit rules" on the list's page changes them. Episodes cannot be added, moved or removed by hand; playing, renaming,
   deleting, backups and the synchronisation (the rules travel with the playlist; podcasts are named by their feed address) work as for
-  other playlists. Versions before 3.3.3 show a synchronised smart playlist as an empty playlist.
+  other playlists. Versions before 3.3.3 show a synchronised smart playlist as an empty playlist. Since 3.4.0 there is also the rule
+  "rating at least N stars".
+- **Ratings and favorites** (since 3.4.0; columns `episodes.rating` 0-5 and `rating_ts`): every episode can get 1 to 5 stars - in the
+  context menu of an episode ("Rate"), in the episode window and in "Now Playing" (five stars as a radio group: a click chooses, a click
+  on the chosen star removes the rating, the arrow keys move and choose) and with own keyboard shortcuts for the playing episode
+  (actions "Rate episode: 1 of 5" ... "5 of 5" and "Remove the episode's rating", without keys by default). Rated episodes show small
+  stars in the lists (screen readers get "Rating: 4 of 5 stars" in the summary of the row). The view "Favorites" lists the rated
+  episodes, best first (among the same rating the most recently rated first), with filters by podcast and minimum rating (remembered).
+  Ratings are synchronised like the other episode states (the newer change wins; older versions ignore them) and are part of backups.
+- **Adding new episodes to Up Next by themselves** (since 3.4.0; column `shows.auto_queue` 0 = no, 1 = at the end, 2 = at the top,
+  `aq_ts`; `src-tauri/src/updater.rs`, `auto_queue`): set per podcast in its context menu ("Add new episodes to Up Next") or its
+  information window. After an update, the new episodes of such a podcast go into Up Next - not on the first load of a feed (the back
+  catalogue when subscribing), not if published more than 7 days ago, not if played, not trailers and not if they are in Up Next
+  already; several in the order of publication. Settings (Podcasts → Up Next): highest size of Up Next (`queueMax`: no limit, 10, 25,
+  50 (default), 100, 200, 500 - once reached, nothing more is added and nothing is pushed out) and "Also download episodes added
+  automatically" (`queueDl`, off; the rules of automatic downloads apply). The mode of a podcast is synchronised.
 - **Help**: question mark next to the gear, macOS menu "Help" (Cmd+?) and F1 - topics on the left, text on the right, in all languages
   of the UI (`ui/help.js`).
-- **Library**: shows, latest episodes, playlists, saved, downloaded. "Latest episodes" shows the episodes published within the period chosen in the
+- **Library**: shows, latest episodes, playlists, saved, favorites, downloaded. "Latest episodes" shows the episodes published within the period chosen in the
   settings (since the last update, 24 h, 48 h, 7 days (default), 14 days, last month, unlimited); "since the last update" means published after the
   full update before the most recent one, i.e. the episodes the most recent update brought
 - **History**: the episodes heard, most recently heard first ("Heard: today, 14:05"), including episodes heard on other devices (the

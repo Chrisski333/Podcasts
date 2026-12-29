@@ -802,3 +802,15 @@ select.inp { height: 32px; padding: 0 8px; max-width: none; }
 .sheet.smart .sm-two { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
 .sheet.smart .sm-two .fld { flex: 1 1 220px; }
 .sheet.smart .sm-preview { font-weight: 600; color: var(--fg); }
+
+/* Ratings (3.4.0): five stars as a radio group (episode window, 'Now playing'); a chosen star is filled with the accent color. Small stars
+   in the meta line of an episode row. 'Favorites': filter bar (podcast, minimum rating). */
+.stars { display: inline-flex; gap: 2px; margin: 6px 0 2px; }
+.stars .star { background: none; border: 0; padding: 3px; border-radius: 6px; color: var(--fg2); cursor: pointer; line-height: 0; }
+.stars .star:hover { background: var(--hover); color: var(--accent); }
+.stars .star.on { color: var(--accent); }
+.stars .star.on svg path { fill: currentColor; }
+.ep-stars { color: var(--accent); margin-left: 6px; letter-spacing: 1px; }
+.fav-bar { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0 0 14px; }
+.fav-bar .fav-f { display: inline-flex; align-items: center; gap: 8px; color: var(--fg2); font-size: 13px; }
+.fav-bar .sel { max-width: 260px; }

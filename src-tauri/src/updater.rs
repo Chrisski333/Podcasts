@@ -22,9 +22,10 @@ pub struct Updater {
     done: Notify,
 }
 
-/// Updates one show; new episodes of shows with automatic downloads are downloaded (at most 3), new episodes of subscribed shows with
-/// notifications on are collected for the notification - only episodes published in the last 7 days, so that a podcast that republishes
-/// its archive or moves to a new address does not flood the notifications.
+/// Updates one show; new episodes of shows with automatic downloads are downloaded (at most 3), new episodes of shows with 'Put new
+/// episodes in Up next' go there (see auto_queue), new episodes of subscribed shows with notifications on are collected for the
+/// notification - only episodes published in the last 7 days, so that a podcast that republishes its archive or moves to a new address
+/// does not flood the notifications or 'Up next'.
 pub async fn refresh(core: &Arc<Core>, id: i64, force: bool) -> anyhow::Result<Vec<i64>> {
     let live_before = live_ids(core, id).await;
     let (ids, auto) = feeds::refresh_show(core, id, force).await?;
@@ -33,6 +34,13 @@ pub async fn refresh(core: &Arc<Core>, id: i64, force: bool) -> anyhow::Result<V
         crate::downloads::auto_download(core, ids.iter().take(3).copied().collect());
     }
     if !ids.is_empty() {
+        let queued = auto_queue(core, id, &ids).await?;
+        if !queued.is_empty() {
+            core.data_changed("queue");
+            if core.set().b("queueDl") {
+                crate::downloads::auto_download(core, queued);
+            }
+        }
         let list = ids.clone();
         let found = core
             .db
@@ -52,6 +60,48 @@ pub async fn refresh(core: &Arc<Core>, id: i64, force: bool) -> anyhow::Result<V
         }
     }
     Ok(ids)
+}
+
+/// Puts the new episodes `ids` of the show `id` into 'Up next' if the show asks for it (shows.auto_queue: 1 = at the end, 2 = at the
+/// top). Only for subscribed shows, and not: the first load of a feed (all its episodes are new - the back catalogue when subscribing,
+/// also on a device that got the subscription by synchronisation), episodes published more than 7 days ago (an archive that is
+/// republished), played episodes, trailers and episodes that are in 'Up next' already. Several new episodes go in the order of publication (the oldest first). With the
+/// setting queueMax only as many as still fit; episodes in 'Up next' are never pushed out. 'Up next' then no longer counts as started
+/// from a playlist. Returns the ids put into 'Up next'.
+pub async fn auto_queue(core: &Arc<Core>, id: i64, ids: &[i64]) -> anyhow::Result<Vec<i64>> {
+    let max = core.set().i("queueMax");
+    let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    let ids_n = ids.len();
+    core.db
+        .write(move |c| {
+            let mode = db::one::<i64, _>(c, "SELECT auto_queue FROM shows WHERE id=? AND subscribed=1", [id])?.unwrap_or(0);
+            let total = db::one::<i64, _>(c, "SELECT COUNT(*) FROM episodes WHERE show_id=?", [id])?.unwrap_or(0);
+            if mode == 0 || total <= ids_n as i64 {
+                return Ok(vec![]);
+            }
+            let sql = format!(
+                "SELECT id FROM episodes WHERE id IN ({list}) AND pub_date >= ? AND played = 0 AND ep_type <> 'trailer'
+                   AND id NOT IN (SELECT episode_id FROM queue) ORDER BY pub_date, id"
+            );
+            let mut new = db::col::<i64, _>(c, &sql, [now_ms() - 7 * 86_400_000])?;
+            let cur = db::col::<i64, _>(c, "SELECT episode_id FROM queue ORDER BY ord", [])?;
+            if max > 0 {
+                new.truncate((max - cur.len() as i64).max(0) as usize);
+            }
+            if new.is_empty() {
+                return Ok(vec![]);
+            }
+            let all: Vec<i64> = if mode == 2 { new.iter().chain(cur.iter()).copied().collect() } else { cur.iter().chain(new.iter()).copied().collect() };
+            db::tx(c, |c| {
+                db::exec(c, "DELETE FROM queue", [])?;
+                for (k, e) in all.iter().enumerate() {
+                    db::exec(c, "INSERT INTO queue(ord, episode_id) VALUES(?, ?)", rusqlite::params![k as i64 + 1, e])?;
+                }
+                db::set_meta(c, "queue_playlist", 0)
+            })?;
+            Ok(new)
+        })
+        .await
 }
 
 /// Ids of the broadcasts of a show that are live now (see live_items in db.rs)

@@ -94,6 +94,11 @@ const feed10 = () => `<?xml version="1.0" encoding="UTF-8"?>
 <item><title>Episode 10.1</title><guid>t10-e1</guid><pubDate>${new Date(Date.now() - 864e5).toUTCString()}</pubDate>
 <enclosure url="http://127.0.0.1:${port}/a/10-1.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>2</itunes:duration></item>
 </channel></rss>`;
+// Feed 13: putting new episodes into 'Up next' (updater::auto_queue): the test adds items (extra13: [guid, title, age in hours, type])
+let extra13 = [];
+const feed13 = () => feed(13).replace('</channel>', extra13.map(([g, t, hrs, type]) => `<item><title>${t}</title><guid>${g}</guid>
+<pubDate>${new Date(Date.now() - hrs * 36e5).toUTCString()}</pubDate>${type ? `<itunes:episodeType>${type}</itunes:episodeType>` : ''}
+<enclosure url="http://127.0.0.1:${port}/a/13-${g}.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>2</itunes:duration></item>`).join('\n') + '</channel>');
 // A faulty WebVTT file: no header, no blank lines between the cues, times without fraction - and served as plain text
 const BROKEN_VTT = '1\n00:00:01 --> 00:00:03\nHello zebra world\n2\n00:00:03 --> 00:00:05\nSecond line\n';
 // Private feeds (7, 8) and their audio: only with the login user / secret (HTTP Basic), otherwise 401
@@ -104,6 +109,7 @@ const server = http.createServer((req, res) => {
   if (/^\/(p\d+\.xml|pa\/)/.test(req.url) && req.headers.authorization !== AUTH) { res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }); res.end(); }
   else if ((m = /^\/p(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(pfeed(+m[1])); }
   else if (/^\/pa\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
+  else if (req.url === '/f13.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed13()); }
   else if (req.url === '/f10.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed10()); }
   else if (req.url === '/f9.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed9()); }
   else if (req.url === '/live.wav') { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': LIVE_AUDIO.length }); res.end(LIVE_AUDIO); }
@@ -361,7 +367,7 @@ try {
   assert.equal(await A.d.executeScript('return parseClock("1:02:03") + "," + parseClock("90") + "," + parseClock("x:1")'), '3723,90,null');
 
   step('own keyboard shortcuts');
-  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 15, 'all actions listed');
+  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 21, 'all actions listed');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: { bookmark: 'Shift+KeyM' } }).then(done);`);
   assert.equal((await call(A.d, 'settings.get')).keys.bookmark, 'Shift+KeyM', 'stored');
   const press = (code, key, shift) => A.d.executeScript(`document.body.focus(); document.dispatchEvent(new KeyboardEvent('keydown', { code: '${code}', key: '${key}', shiftKey: ${!!shift}, bubbles: true }))`);
@@ -506,6 +512,81 @@ try {
   await sleep(300);
   assert.deepEqual(await titlesOf(smartSc), ['Episode 2.1'], 'rules saved from the editor');
 
+  /* 5f4. ratings and 'Favorites' (since 3.4.0): set and remove, order and filters, the smart playlist rule, the view, the stars */
+  step('ratings and favorites');
+  const eps2 = await call(A.d, 'eps.range', { kind: 'show', showId: r2.showId }, 0, 10);
+  const e2 = (n) => eps2.find((x) => x.title === 'Episode 2.' + n);
+  await call(A.d, 'eps.setRating', e2(1).id, 4);
+  await call(A.d, 'eps.setRating', e2(2).id, 9); // (clamped to 5)
+  await call(A.d, 'eps.setRating', e2(3).id, 2);
+  assert.deepEqual(await titlesOf({ kind: 'rated' }), ['Episode 2.2', 'Episode 2.1', 'Episode 2.3'], 'best first');
+  assert.deepEqual(await titlesOf({ kind: 'rated', minRating: 3 }), ['Episode 2.2', 'Episode 2.1'], 'minimum rating');
+  assert.deepEqual(await titlesOf({ kind: 'rated', showIds: [r9.showId] }), [], 'podcast filter');
+  assert.equal((await call(A.d, 'eps.get', e2(2).id)).rating, 5);
+  assert.deepEqual(await call(A.d, 'eps.ratedShows'), [{ id: r2.showId, title: 'Test podcast 2' }]);
+  assert.equal((await call(A.d, 'playlists.preview', { conds: [{ k: 'rating', v: 4 }] })).n, 2, 'smart playlist rule "rating"');
+  // the view: rows with small stars (and the rating in the summary for screen readers)
+  await goView({ name: 'favorites' });
+  let fav = null;
+  for (let k = 0; k < 20 && !(fav && fav.rows === 3); k++) {
+    await sleep(200);
+    fav = await A.d.executeScript(`return { rows: document.querySelectorAll('#main .ep[data-ep]').length, stars: [...document.querySelectorAll('#main .ep .ep-stars')].map((s) => s.textContent),
+      label: (document.querySelector('#main .ep[data-ep]') || { getAttribute: () => '' }).getAttribute('aria-label'), bar: document.querySelectorAll('#main .fav-bar select').length }`);
+  }
+  assert.deepEqual(fav.stars, ['★★★★★', '★★★★', '★★'], 'stars in the rows: ' + JSON.stringify(fav));
+  assert.ok(fav.label.includes('Rating: 5 of 5 stars') && fav.bar === 2, 'summary and filters: ' + JSON.stringify(fav));
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'favorites.png'), await A.d.takeScreenshot(), 'base64');
+  // the stars of the episode window: a click chooses, a click on the chosen star removes the rating
+  await A.d.executeAsyncScript(`const done = arguments[0]; openEpisode(${e2(1).id}).then(() => setTimeout(done, 300));`);
+  assert.equal(await A.d.executeScript(`return document.querySelectorAll('.sheet .stars .star.on').length`), 4);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'episode-stars.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript(`document.querySelectorAll('.sheet .stars .star')[2].click()`);
+  await sleep(300);
+  assert.equal((await call(A.d, 'eps.get', e2(1).id)).rating, 3, 'star clicked');
+  assert.equal(await A.d.executeScript(`return document.querySelector('.sheet .stars .star[aria-checked=true]').getAttribute('aria-label')`), '3 of 5 stars');
+  await A.d.executeScript(`document.querySelectorAll('.sheet .stars .star')[2].click()`);
+  await sleep(300);
+  assert.equal((await call(A.d, 'eps.get', e2(1).id)).rating, 0, 'rating removed');
+  await A.d.executeScript('closeOverlay()');
+  await call(A.d, 'eps.setRating', e2(1).id, 4);
+  assert.ok(await A.d.executeScript(`return ['rate1', 'rate5', 'rate0'].every((k) => KEY_ACTIONS.some((a) => a[0] === k && a[1] === ''))`), 'keyboard actions without keys');
+
+  /* 5f5. putting new episodes into 'Up next' (updater::auto_queue): not the back catalogue, at the top / at the end, no trailers or old
+     episodes, the highest size of 'Up next' */
+  step('new episodes into Up next');
+  const q0 = await call(A.d, 'queue.ids');
+  await call(A.d, 'queue.clear');
+  const r13 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f13.xml`);
+  await call(A.d, 'shows.setAutoQueue', r13.showId, 2);
+  assert.equal((await call(A.d, 'shows.info', r13.showId)).auto_queue, 2);
+  await call(A.d, 'shows.refresh', r13.showId);
+  assert.deepEqual(await call(A.d, 'queue.ids'), [], 'nothing without new episodes');
+  const first13 = (await call(A.d, 'eps.range', { kind: 'show', showId: r13.showId }, 0, 10))[0];
+  await call(A.d, 'queue.add', first13.id, false);
+  extra13 = [['a', 'New A', 2], ['b', 'New B', 1], ['tr', 'Trailer', 1, 'trailer'], ['old', 'Old one', 24 * 30]];
+  await call(A.d, 'shows.refresh', r13.showId);
+  const titleOfId = async (ids) => Promise.all(ids.map(async (id) => (await call(A.d, 'eps.get', id)).title));
+  assert.deepEqual(await titleOfId(await call(A.d, 'queue.ids')), ['New A', 'New B', first13.title], 'at the top, oldest first, no trailer or old episode');
+  await call(A.d, 'shows.update', r13.showId, { auto_queue: 1 });
+  extra13.push(['c', 'New C', 0.5]);
+  await call(A.d, 'shows.refresh', r13.showId);
+  assert.deepEqual((await titleOfId(await call(A.d, 'queue.ids'))).slice(-1), ['New C'], 'at the end');
+  // highest size: 10 - of 8 new episodes only 6 fit (4 are there); nothing is pushed out
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ queueMax: 10 }).then(done);`);
+  for (let k = 0; k < 8; k++) extra13.push(['m' + k, 'More ' + k, 0.2 - k * 0.01]);
+  await call(A.d, 'shows.refresh', r13.showId);
+  const q13 = await titleOfId(await call(A.d, 'queue.ids'));
+  assert.equal(q13.length, 10, 'highest size: ' + q13);
+  assert.deepEqual(q13.slice(0, 4), ['New A', 'New B', first13.title, 'New C']);
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ queueMax: 50 }).then(done);`);
+  // the settings and the menus
+  await A.d.executeAsyncScript('const done = arguments[0]; settingsTab = "pod"; openSettings().then(() => setTimeout(done, 300));');
+  assert.equal(await A.d.executeScript(`return [...document.querySelectorAll('.sheet.set .set-row')].some((r) => r.textContent.startsWith('Add automatically up to'))`), true);
+  await A.d.executeScript('closeOverlay(); settingsTab = "ui";');
+  await call(A.d, 'shows.unsubscribe', r13.showId);
+  await call(A.d, 'queue.clear');
+  for (const id of q0) await call(A.d, 'queue.add', id, false);
+
   /* 5g. accessibility (a11y.js): automatic check of every view, the settings, a menu and a window with axe-core; then real key presses */
   step('accessibility: automatic check (axe-core)');
   await A.d.executeScript(fs.readFileSync(path.join(root, 'node_modules', 'axe-core', 'axe.min.js'), 'utf8') + '\n;return true');
@@ -530,12 +611,17 @@ try {
   for (const x of await axeRun('document', noContrast)) axeIssues.push('menu > ' + x);
   await A.d.executeAsyncScript(`const done = arguments[0]; closeOverlay(); openEpisode(${ep.id}).then(() => setTimeout(done, 300));`);
   for (const x of await axeRun('document', noContrast)) axeIssues.push('episode window > ' + x);
+  // the menus 'Rate' and 'Add new episodes to Up Next'
+  await A.d.executeScript(`closeOverlay(); ratePicker({ id: ${e2(1).id}, rating: 4 }, 100, 100)`);
+  for (const x of await axeRun('document', noContrast)) axeIssues.push('rate menu > ' + x);
+  await A.d.executeScript(`closeOverlay(); autoQueuePicker({ id: ${r2.showId}, title: 'x', auto_queue: 0 }, 100, 100)`);
+  for (const x of await axeRun('document', noContrast)) axeIssues.push('auto queue menu > ' + x);
   // the editor of smart playlists, with a rule of every kind
   await A.d.executeAsyncScript(`const done = arguments[0]; closeOverlay(); openSmartEditor(null).then(() => {
     const add = document.querySelector('.sheet.smart .sm-add');
     for (const k of SMART_KINDS.slice(1)) { add.click(); const s = [...document.querySelectorAll('.sheet.smart .sm-rule')].pop().querySelector('select'); s.value = k; s.dispatchEvent(new Event('change')); }
     setTimeout(done, 400); });`);
-  assert.equal(await A.d.executeScript(`return document.querySelectorAll('.sheet.smart .sm-rule').length`), 10, 'a rule of every kind');
+  assert.equal(await A.d.executeScript(`return document.querySelectorAll('.sheet.smart .sm-rule').length`), 11, 'a rule of every kind');
   for (const x of await axeRun('document', noContrast)) axeIssues.push('smart playlist editor > ' + x);
   await A.d.executeScript('closeOverlay()');
   // higher contrast: the main views reach the contrast of WCAG AA (light and dark are checked by the theme of the test machine)
@@ -547,6 +633,7 @@ try {
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yContrast: false }).then(() => { applyA11y(); done(); });`);
   assert.deepEqual(axeIssues, [], 'accessibility findings:\n' + axeIssues.join('\n'));
   await call(A.d, 'playlists.delete', smartId);
+  for (const n of [1, 2, 3]) await call(A.d, 'eps.setRating', e2(n).id, 0);
 
   step('accessibility: keyboard');
   const keys = (...k) => A.d.actions().sendKeys(...k).perform();
@@ -600,7 +687,7 @@ try {
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yIcons: true, a11yMotion: true, a11yFocus: true, fontScale: 125 }).then(() => { applyA11y(); done(); });`);
   assert.equal(await A.d.executeScript('const c = document.documentElement.classList; return [c.contains("a11y-icons"), c.contains("a11y-motion"), c.contains("a11y-focus"), scrollMode()].join()'), 'true,true,true,auto');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yIcons: false, a11yMotion: false, a11yFocus: false, fontScale: 100 }).then(() => { applyA11y(); done(); });`);
-  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 15, 'with the keys of the areas');
+  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 21, 'with the keys of the areas');
 
   step('sound: loudness and voices through Web Audio');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ audioLevel: true, voiceBoost: true }).then(() => { soundApply(); done(); });`);

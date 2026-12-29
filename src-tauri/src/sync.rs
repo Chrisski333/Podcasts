@@ -27,9 +27,11 @@
 //!     download'.
 //!
 //! File format (JSON, gzip): { format: 1, app, version, device: { id, name, platform }, written,
-//!   shows: [[feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts, auto_queue, aq_ts]],
-//!   eps:   [[show index, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide, rating, rating_ts]],
-//!   (auto_queue/aq_ts and rating/rating_ts since 3.4.0; older versions ignore them, and their files lack them: read as 0)
+//!   shows: [[feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts, auto_queue, aq_ts, groups, groups_ts]],
+//!   eps:   [[show index, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide, rating, rating_ts,
+//!            note, note_ts]],
+//!   (auto_queue/aq_ts and rating/rating_ts since 3.4.0, groups (array of names)/groups_ts and note/note_ts since 3.4.1; older versions
+//!   ignore them, and their files lack them: read as 0 / empty)
 //!   queue: { ts, items: [[show index, guid]] },
 //!   playlists: [[uid, name, ts, [[show index, guid]], rules]], plGone: [[uid, ts]] (rules: of a smart playlist, since 3.3.3, else null),
 //!   marks: [[uid, show index, guid, at, note, ts, deleted]] (bookmarks, since 3.1.0; older versions ignore them),
@@ -639,9 +641,9 @@ fn guid_of(v: &Value) -> String {
 pub fn snapshot(c: &Connection) -> Result<Value> {
     let shows = rows(
         c,
-        "SELECT id, feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts, auto_queue, aq_ts FROM shows
-         WHERE sub_ts > 0 OR auto_ts > 0 OR notify_ts > 0 OR aq_ts > 0
-           OR id IN (SELECT show_id FROM episodes WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0 OR rating_ts > 0)
+        "SELECT id, feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts, auto_queue, aq_ts, groups, groups_ts FROM shows
+         WHERE sub_ts > 0 OR auto_ts > 0 OR notify_ts > 0 OR aq_ts > 0 OR groups_ts > 0
+           OR id IN (SELECT show_id FROM episodes WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0 OR rating_ts > 0 OR note_ts > 0)
            OR id IN (SELECT e.show_id FROM queue q JOIN episodes e ON e.id = q.episode_id)
            OR id IN (SELECT e.show_id FROM playlist_items i JOIN episodes e ON e.id = i.episode_id)
            OR id IN (SELECT e.show_id FROM bookmarks b JOIN episodes e ON e.id = b.episode_id) ORDER BY id",
@@ -651,14 +653,15 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
     let ix = |r: &Value| idx.get(&i(r, "show_id")).copied();
     let eps: Vec<Value> = rows(
         c,
-        "SELECT show_id, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide, rating, rating_ts FROM episodes
-         WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0 OR rating_ts > 0",
+        "SELECT show_id, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide, rating, rating_ts, note, note_ts FROM episodes
+         WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0 OR rating_ts > 0 OR note_ts > 0",
         [],
     )?
     .iter()
     .filter_map(|e| {
         Some(json!([ix(e)?, s(e, "guid"), e["position"].as_f64().unwrap_or(0.0).round() as i64, i(e, "pos_ts"), i(e, "last_played"), i(e, "played"),
-            i(e, "played_ts"), i(e, "saved"), i(e, "saved_at"), i(e, "saved_ts"), i(e, "cont_hide"), i(e, "rating"), i(e, "rating_ts")]))
+            i(e, "played_ts"), i(e, "saved"), i(e, "saved_at"), i(e, "saved_ts"), i(e, "cont_hide"), i(e, "rating"), i(e, "rating_ts"),
+            s(e, "note"), i(e, "note_ts")]))
     })
     .collect();
     let items: Vec<Value> =
@@ -679,7 +682,7 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
         .iter()
         .map(|x| {
             json!([s(x, "feed_url"), s(x, "title"), s(x, "author"), i(x, "subscribed"), i(x, "sub_ts"), i(x, "auto_download"), i(x, "auto_ts"),
-                i(x, "notify"), i(x, "notify_ts"), i(x, "auto_queue"), i(x, "aq_ts")])
+                i(x, "notify"), i(x, "notify_ts"), i(x, "auto_queue"), i(x, "aq_ts"), crate::groups::parse(s(x, "groups")), i(x, "groups_ts")])
         })
         .collect();
     Ok(json!({ "shows": shows, "eps": eps, "queue": { "ts": meta(c, "queue_ts")?, "items": items }, "playlists": playlists, "plGone": gone,
@@ -791,10 +794,11 @@ const SET_SAVED: &str = "UPDATE episodes SET saved=?, saved_at=?, saved_ts=? WHE
 // ('Don't show again' in 'Continue listening': the later time wins)
 const SET_CONT_HIDE: &str = "UPDATE episodes SET cont_hide=? WHERE id=? AND cont_hide < ?";
 const SET_RATING: &str = "UPDATE episodes SET rating=?, rating_ts=? WHERE id=? AND rating_ts < ?";
+const SET_NOTE: &str = "UPDATE episodes SET note=?, note_ts=? WHERE id=? AND note_ts < ?";
 
-/// Local episode (id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide, rating_ts) of a show by guid
+/// Local episode (id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide, rating_ts, note_ts) of a show by guid
 fn get_ep(c: &Connection, show: i64, guid: &str) -> Result<Option<Value>> {
-    crate::db::row(c, "SELECT id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide, rating_ts FROM episodes WHERE show_id=? AND guid=?", params![show, guid])
+    crate::db::row(c, "SELECT id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide, rating_ts, note_ts FROM episodes WHERE show_id=? AND guid=?", params![show, guid])
 }
 
 /// Takes over the newer values of all files. So that the program never waits long for the database, the comparison of the episodes happens
@@ -816,7 +820,7 @@ async fn merge(core: &Arc<Core>, docs: Arc<Vec<Value>>, aliases: Arc<HashMap<Str
                 for e in doc["eps"].as_array().into_iter().flatten() {
                     let Some(Some(sid)) = doc_ids[di].get(n(&e[0]) as usize) else { continue };
                     let Some(l) = get_ep(c, *sid, &guid_of(&e[1]))? else {
-                        if n(&e[3]).max(n(&e[6])).max(n(&e[9])).max(n(&e[10])).max(n(&e[12])) > 0 {
+                        if n(&e[3]).max(n(&e[6])).max(n(&e[9])).max(n(&e[10])).max(n(&e[12])).max(n(&e[14])) > 0 {
                             missing.insert(*sid);
                         }
                         continue;
@@ -849,6 +853,11 @@ async fn merge(core: &Arc<Core>, docs: Arc<Vec<Value>>, aliases: Arc<HashMap<Str
                     if n(&e[12]) > i(&l, "rating_ts") {
                         let r = n(&e[11]).clamp(0, 5);
                         ops.push((SET_RATING, vec![V::Integer(r), V::Integer(n(&e[12])), V::Integer(id), V::Integer(n(&e[12]))], id, false));
+                    }
+                    // (note since 3.4.1)
+                    if n(&e[14]) > i(&l, "note_ts") {
+                        let note = crate::db::clean_note(e[13].as_str().unwrap_or(""));
+                        ops.push((SET_NOTE, vec![V::Text(note), V::Integer(n(&e[14])), V::Integer(id), V::Integer(n(&e[14]))], id, false));
                     }
                 }
             }
@@ -901,7 +910,7 @@ fn merge_rest(c: &Connection, docs: &[Value], mut doc_ids: Vec<Vec<Option<i64>>>
     for (di, doc) in docs.iter().enumerate() {
         for (k, sh) in doc["shows"].as_array().into_iter().flatten().enumerate() {
             let Some(Some(id)) = doc_ids[di].get(k).copied() else { continue };
-            let Some(l) = crate::db::row(c, "SELECT id, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts, aq_ts FROM shows WHERE id=?", [id])? else {
+            let Some(l) = crate::db::row(c, "SELECT id, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts, aq_ts, groups_ts FROM shows WHERE id=?", [id])? else {
                 doc_ids[di][k] = None; // (deleted in the meantime)
                 continue;
             };
@@ -920,6 +929,11 @@ fn merge_rest(c: &Connection, docs: &[Value], mut doc_ids: Vec<Vec<Option<i64>>>
             }
             if n(&sh[10]) > i(&l, "aq_ts") {
                 exec(c, "UPDATE shows SET auto_queue=?, aq_ts=? WHERE id=?", params![n(&sh[9]).clamp(0, 2), n(&sh[10]), id])?;
+                changed = true;
+            }
+            if n(&sh[12]) > i(&l, "groups_ts") {
+                let g = crate::groups::clean(&crate::groups::names_of(&sh[11]));
+                exec(c, "UPDATE shows SET groups=?, groups_ts=? WHERE id=?", params![json!(g).to_string(), n(&sh[12]), id])?;
                 changed = true;
             }
         }
@@ -1151,7 +1165,8 @@ mod tests {
             exec(c, "UPDATE shows SET subscribed=1 WHERE id=1", [])?;
             exec(c, "UPDATE episodes SET played=1 WHERE id=1", [])?;
             exec(c, "UPDATE episodes SET saved=1, saved_at=5 WHERE id=2", [])?;
-            exec(c, "UPDATE episodes SET rating=4 WHERE id=2", [])?;
+            exec(c, "UPDATE episodes SET rating=4, note='Good one' WHERE id=2", [])?;
+            exec(c, "UPDATE shows SET groups='[\"News\"]' WHERE id=1", [])?;
             exec(c, "UPDATE shows SET auto_queue=2 WHERE id=1", [])?;
             exec(c, "INSERT INTO queue(ord, episode_id) VALUES(1, 2)", [])?;
             exec(c, "INSERT INTO playlists(name, created_at, updated_at, uid) VALUES('L', 1, 1, '0123456789abcdef')", [])?;
@@ -1173,6 +1188,8 @@ mod tests {
             let rated = e.as_array().unwrap().iter().find(|x| x[1] == "g2").unwrap();
             assert_eq!(rated[11], 4);
             assert!(n(&rated[12]) > 0);
+            assert_eq!(rated[13], "Good one");
+            assert!(n(&rated[14]) > 0);
             let (changed, missing) = tx(c, |c| merge_rest(c, &docs, ids.clone(), &HashMap::new()))?;
             assert!(changed);
             assert!(missing.is_empty());
@@ -1183,6 +1200,7 @@ mod tests {
             assert_eq!(one::<i64, _>(c, "SELECT subscribed FROM shows WHERE id=1", [])?, Some(1));
             assert_eq!(crate::db::col::<i64, _>(c, "SELECT episode_id FROM queue ORDER BY ord", [])?, vec![2]);
             assert_eq!(one::<i64, _>(c, "SELECT auto_queue FROM shows WHERE id=1", [])?, Some(2));
+            assert_eq!(one::<String, _>(c, "SELECT groups FROM shows WHERE id=1", [])?, Some("[\"News\"]".into()), "groups taken over");
             assert_eq!(one::<String, _>(c, "SELECT name FROM playlists WHERE uid='0123456789abcdef'", [])?.as_deref(), Some("L"));
             assert_eq!(one::<String, _>(c, "SELECT rules FROM playlists WHERE uid='0123456789abcdef'", [])?, None);
             let sid = one::<i64, _>(c, "SELECT id FROM playlists WHERE uid='fedcba9876543210'", [])?.unwrap();

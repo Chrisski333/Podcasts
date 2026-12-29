@@ -814,3 +814,21 @@ select.inp { height: 32px; padding: 0 8px; max-width: none; }
 .fav-bar { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0 0 14px; }
 .fav-bar .fav-f { display: inline-flex; align-items: center; gap: 8px; color: var(--fg2); font-size: 13px; }
 .fav-bar .sel { max-width: 260px; }
+
+/* Groups of the podcasts (3.4.1): row of group buttons above the filter bar of 'Shows'; the windows 'Groups of …' and 'Manage groups'.
+   Notes of episodes: the note field of the episode window and of 'Now playing', the small note sign in an episode row. */
+.grp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+.grp-row .icon-btn { margin-left: 2px; }
+.sheet.grp .grp-box { max-height: 260px; overflow: auto; margin: 6px 0 12px; }
+.sheet.grp .grp-new { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.sheet.grp .grp-new .inp { flex: 1; }
+.sheet.grp .grp-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; max-height: 340px; overflow: auto; }
+.sheet.grp .grp-item { display: flex; gap: 10px; align-items: center; }
+.sheet.grp .grp-item .inp { flex: 1; }
+.sheet.grp .grp-n { color: var(--fg2); font-size: 12px; white-space: nowrap; }
+.note-box { margin: 14px 0 6px; }
+.note-box .note-l { display: flex; flex-direction: column; gap: 6px; }
+.note-box .note-l > span { display: inline-flex; align-items: center; gap: 6px; color: var(--fg2); font-size: 12px; text-transform: uppercase; }
+.note-box .note-ta { width: 100%; resize: vertical; min-height: 54px; box-sizing: border-box; }
+.note-box .note-st { display: block; min-height: 16px; color: var(--fg2); font-size: 12px; margin-top: 2px; }
+.ep-note { color: var(--accent); margin-left: 6px; display: inline-flex; vertical-align: -2px; }

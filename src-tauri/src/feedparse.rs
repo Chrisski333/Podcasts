@@ -945,21 +945,32 @@ pub fn parse_outlines(xml: &str) -> anyhow::Result<Vec<Value>> {
     let tree = parse_tree(xml);
     let opml = tree.child("opml").ok_or_else(|| anyhow::anyhow!("Not an OPML file"))?;
     let mut out = Vec::new();
-    fn walk(el: &El, out: &mut Vec<Value>) {
+    // (groups, since 3.4.1: the name of the folder outline around a podcast - an outline without a feed address - and the entries of
+    // its attribute 'category', comma separated paths like "/News" or "/Science/Space" of which the last part counts)
+    fn walk(el: &El, folder: Option<&str>, out: &mut Vec<Value>) {
         for k in &el.kids {
             if let Node::El(e) = k {
+                let mut inner = folder;
                 if e.name == "outline" {
                     let xu = e.attrs.iter().find(|(n, _)| n.eq_ignore_ascii_case("xmlUrl")).map(|(_, v)| v.clone());
                     if let Some(u) = xu.filter(|u| !u.is_empty()) {
                         let title = e.attr("title").or(e.attr("text")).unwrap_or("");
-                        out.push(json!({ "url": u, "title": title }));
+                        let mut groups: Vec<String> = folder.map(String::from).into_iter().collect();
+                        for c in e.attr("category").unwrap_or("").split(',') {
+                            if let Some(last) = c.split('/').map(str::trim).rfind(|x| !x.is_empty()) {
+                                groups.push(last.to_string());
+                            }
+                        }
+                        out.push(json!({ "url": u, "title": title, "groups": crate::groups::clean(&groups) }));
+                    } else {
+                        inner = e.attr("text").or(e.attr("title")).filter(|t| !t.trim().is_empty()).or(folder);
                     }
                 }
-                walk(e, out);
+                walk(e, inner, out);
             }
         }
     }
-    walk(opml, &mut out);
+    walk(opml, None, &mut out);
     Ok(out)
 }
 

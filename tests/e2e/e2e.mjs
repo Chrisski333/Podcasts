@@ -587,6 +587,57 @@ try {
   await call(A.d, 'queue.clear');
   for (const id of q0) await call(A.d, 'queue.add', id, false);
 
+  /* 5f6. groups of the podcasts (groups.rs, since 3.4.1): set (cleaned), list, the group row of 'Shows', smart rule, rename/merge, delete */
+  step('groups of podcasts');
+  assert.deepEqual(await call(A.d, 'groups.set', r2.showId, ['News', ' news ', 'Kids,Fun']), ['News', 'Kids Fun'], 'cleaned');
+  await call(A.d, 'shows.update', r1.showId, { groups: ['News'] });
+  assert.deepEqual(await call(A.d, 'groups.list'), [{ name: 'Kids Fun', n: 1 }, { name: 'News', n: 2 }]);
+  assert.deepEqual((await call(A.d, 'shows.info', r2.showId)).groups, ['News', 'Kids Fun']);
+  assert.equal((await call(A.d, 'playlists.preview', { conds: [{ k: 'groups', v: ['Kids Fun'] }] })).n, 3, 'smart playlist rule "group"');
+  await A.d.executeAsyncScript('const done = arguments[0]; loadShows().then(done);');
+  await goView({ name: 'shows' });
+  const grpRow = async () => A.d.executeScript(`return { btns: [...document.querySelectorAll('#main .grp-row .chip')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')),
+    tiles: document.querySelectorAll('#main .tile').length }`);
+  let gr = null;
+  for (let k = 0; k < 20 && !(gr && gr.btns.length === 3); k++) { await sleep(200); gr = await grpRow(); }
+  assert.deepEqual(gr.btns, ['All*', 'Kids Fun (1)', 'News (2)'], 'group row');
+  await A.d.executeScript(`[...document.querySelectorAll('#main .grp-row .chip')][1].click()`);
+  await sleep(400);
+  gr = await grpRow();
+  assert.ok(gr.btns[1].endsWith('*') && gr.tiles === 1, 'one group shown: ' + JSON.stringify(gr));
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'groups.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript(`[...document.querySelectorAll('#main .grp-row .chip')][0].click()`);
+  await sleep(300);
+  assert.equal(await call(A.d, 'groups.rename', 'Kids Fun', 'news'), 1);
+  assert.deepEqual((await call(A.d, 'shows.info', r2.showId)).groups, ['News'], 'merged with the same name');
+  assert.equal(await call(A.d, 'groups.delete', 'News'), 2);
+  assert.deepEqual(await call(A.d, 'groups.list'), []);
+  await call(A.d, 'groups.set', r2.showId, ['Kids']); // (for the accessibility check of the windows; removed afterwards)
+  await A.d.executeAsyncScript('const done = arguments[0]; loadShows().then(done);');
+
+  /* 5f7. notes on episodes (since 3.4.1): set (trimmed), the mark in the rows, the search field 'Notes', smart rule, the note field */
+  step('notes on episodes');
+  await call(A.d, 'eps.setNote', e2(1).id, '  Remember the zebra part  ');
+  assert.equal((await call(A.d, 'eps.get', e2(1).id)).note, 'Remember the zebra part');
+  assert.equal((await call(A.d, 'eps.range', { kind: 'show', showId: r2.showId }, 0, 10)).find((x) => x.id === e2(1).id).has_note, 1);
+  const onlyNotes = { name: false, eps: false, desc: false, tr: false, notes: true };
+  assert.deepEqual(await titlesOf({ kind: 'show', showId: r2.showId, q: 'zebra', fields: onlyNotes }), ['Episode 2.1'], 'found by its note');
+  assert.deepEqual(await titlesOf({ kind: 'show', showId: r2.showId, q: 'zebra', fields: { ...onlyNotes, notes: false, eps: true } }), [], 'not without the field');
+  assert.equal((await call(A.d, 'playlists.preview', { conds: [{ k: 'note', v: true }] })).n, 1, 'smart playlist rule "has a note"');
+  // the note field of the episode window saves by itself; the row shows the note sign
+  await A.d.executeAsyncScript(`const done = arguments[0]; openEpisode(${e2(2).id}).then(() => setTimeout(done, 300));`);
+  await A.d.executeScript(`const ta = document.querySelector('.sheet .note-ta'); ta.value = 'Typed note'; ta.dispatchEvent(new Event('input'));`);
+  await sleep(1300);
+  assert.equal((await call(A.d, 'eps.get', e2(2).id)).note, 'Typed note', 'saved while typing');
+  assert.equal(await A.d.executeScript(`return document.querySelector('.sheet .note-st').textContent`), 'Note saved');
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'note.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript('closeOverlay()');
+  await goView({ name: 'show', id: r2.showId });
+  let noteMarks = 0;
+  for (let k = 0; k < 20 && noteMarks !== 2; k++) { await sleep(200); noteMarks = await A.d.executeScript(`return document.querySelectorAll('#main .ep .ep-note').length`); }
+  assert.equal(noteMarks, 2, 'note signs in the rows');
+  assert.ok(await A.d.executeScript(`return SEARCH_FIELDS.some(([k]) => k === 'notes')`), 'search option "Notes"');
+
   /* 5g. accessibility (a11y.js): automatic check of every view, the settings, a menu and a window with axe-core; then real key presses */
   step('accessibility: automatic check (axe-core)');
   await A.d.executeScript(fs.readFileSync(path.join(root, 'node_modules', 'axe-core', 'axe.min.js'), 'utf8') + '\n;return true');
@@ -616,12 +667,20 @@ try {
   for (const x of await axeRun('document', noContrast)) axeIssues.push('rate menu > ' + x);
   await A.d.executeScript(`closeOverlay(); autoQueuePicker({ id: ${r2.showId}, title: 'x', auto_queue: 0 }, 100, 100)`);
   for (const x of await axeRun('document', noContrast)) axeIssues.push('auto queue menu > ' + x);
+  // the windows 'Groups of …' and 'Manage groups', the note window of the context menu
+  await A.d.executeScript(`closeOverlay(); openGroupPicker(state.shows.find((x) => x.id === ${r2.showId}))`);
+  for (const x of await axeRun('document', noContrast)) axeIssues.push('groups window > ' + x);
+  await A.d.executeScript(`closeOverlay(); openGroupManager()`);
+  for (const x of await axeRun('document', noContrast)) axeIssues.push('manage groups > ' + x);
+  await A.d.executeScript(`closeOverlay(); editNote({ id: ${e2(1).id} })`);
+  await sleep(300);
+  for (const x of await axeRun('document', noContrast)) axeIssues.push('note window > ' + x);
   // the editor of smart playlists, with a rule of every kind
   await A.d.executeAsyncScript(`const done = arguments[0]; closeOverlay(); openSmartEditor(null).then(() => {
     const add = document.querySelector('.sheet.smart .sm-add');
     for (const k of SMART_KINDS.slice(1)) { add.click(); const s = [...document.querySelectorAll('.sheet.smart .sm-rule')].pop().querySelector('select'); s.value = k; s.dispatchEvent(new Event('change')); }
     setTimeout(done, 400); });`);
-  assert.equal(await A.d.executeScript(`return document.querySelectorAll('.sheet.smart .sm-rule').length`), 11, 'a rule of every kind');
+  assert.equal(await A.d.executeScript(`return document.querySelectorAll('.sheet.smart .sm-rule').length`), 13, 'a rule of every kind');
   for (const x of await axeRun('document', noContrast)) axeIssues.push('smart playlist editor > ' + x);
   await A.d.executeScript('closeOverlay()');
   // higher contrast: the main views reach the contrast of WCAG AA (light and dark are checked by the theme of the test machine)
@@ -634,6 +693,9 @@ try {
   assert.deepEqual(axeIssues, [], 'accessibility findings:\n' + axeIssues.join('\n'));
   await call(A.d, 'playlists.delete', smartId);
   for (const n of [1, 2, 3]) await call(A.d, 'eps.setRating', e2(n).id, 0);
+  for (const n of [1, 2]) await call(A.d, 'eps.setNote', e2(n).id, '');
+  await call(A.d, 'groups.delete', 'Kids');
+  await A.d.executeAsyncScript('const done = arguments[0]; loadShows().then(done);');
 
   step('accessibility: keyboard');
   const keys = (...k) => A.d.actions().sendKeys(...k).perform();

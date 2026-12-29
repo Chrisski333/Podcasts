@@ -123,7 +123,7 @@ npm run e2e                     # end-to-end test of the real program (Linux: ne
 The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
 playback through the local media server, queue, playlists, smart playlists, ratings and favorites, adding new episodes to Up Next by
-themselves, the synchronisation of two devices through a folder and accessibility
+themselves, groups, notes, the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
 program, so a change in `ui/` needs a new build.
@@ -193,6 +193,18 @@ program, so a change in `ui/` needs a new build.
   stars in the lists (screen readers get "Rating: 4 of 5 stars" in the summary of the row). The view "Favorites" lists the rated
   episodes, best first (among the same rating the most recently rated first), with filters by podcast and minimum rating (remembered).
   Ratings are synchronised like the other episode states (the newer change wins; older versions ignore them) and are part of backups.
+- **Groups of podcasts** (since 3.4.1; `src-tauri/src/groups.rs`, columns `shows.groups` - JSON array of names - and `groups_ts`):
+  own groups such as "News" or "Kids"; a podcast can be in several. Assigned in the context menu of a podcast ("Groups…", with a field
+  for new groups) or in its information window (names separated by commas). The view "Shows" gets a row with "All" and one button per
+  group (with its number of podcasts) above the filter bar; the button at its end opens "Manage groups" (rename - merges with a group of
+  the same name - and delete; the podcasts stay subscribed). A group exists while a podcast is in it. Smart playlists offer the rule
+  "Group". The groups of a podcast are synchronised (the newer list wins). OPML export writes them as `category="/News,/Kids"`; the
+  import takes groups from that attribute (last part of each path) and from folder outlines around the podcasts (the innermost folder).
+- **Notes on episodes** (since 3.4.1; columns `episodes.note`, up to 5000 characters, and `note_ts`): a note field in the episode window
+  and in "Now Playing" (saved by itself while typing, an empty field removes the note) and "Add note…" / "Edit note…" in the context
+  menu of an episode. Episodes with a note show a small note sign in the lists (screen readers: "Has a note"). The search has a fifth
+  field "Notes" that finds the notes of episodes and of bookmarks; smart playlists offer the rule "Has a note". Notes are synchronised
+  (the newer change wins) and part of backups. Bookmarks keep their own notes for single places in an episode.
 - **Adding new episodes to Up Next by themselves** (since 3.4.0; column `shows.auto_queue` 0 = no, 1 = at the end, 2 = at the top,
   `aq_ts`; `src-tauri/src/updater.rs`, `auto_queue`): set per podcast in its context menu ("Add new episodes to Up Next") or its
   information window. After an update, the new episodes of such a podcast go into Up Next - not on the first load of a feed (the back
@@ -455,6 +467,7 @@ src-tauri/src/
   home.rs             the sections of 'Recommendations'
   podroll.rs          podroll: the podcasts recommended in the feeds (looking them up, start page section)
   smartlist.rs        smart playlists: their rules and the SQL made from them
+  groups.rs           groups of the podcasts: clean names, list, rename/merge, delete
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)
   trindex.rs          search index of the transcripts (background loading, FTS5)

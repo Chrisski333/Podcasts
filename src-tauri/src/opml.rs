@@ -18,7 +18,7 @@ use crate::feeds::{fetch_feed, find_subscribed_by_name, find_subscribed_by_url, 
 use crate::feedparse::ReadResult;
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::Semaphore;
@@ -49,6 +49,8 @@ pub struct ImportSession {
     pub dup: usize,
     /// Feeds that cannot be loaded: { url, title, error }
     pub failed: Vec<Value>,
+    /// Groups of the podcasts in the file (folders / attribute 'category', see groups.rs) by normalised feed address
+    pub groups: HashMap<String, Vec<String>>,
 }
 
 impl ImportSession {
@@ -102,9 +104,13 @@ pub async fn start(core: &Arc<Core>, file: std::path::PathBuf) -> Value {
     };
     let Some(list) = list else { return json!({ "error": true }) };
     // The same address (after normalisation) several times in the file is only kept once
-    let (mut seen, mut entries) = (HashSet::new(), vec![]);
+    let (mut seen, mut entries, mut groups) = (HashSet::new(), vec![], HashMap::new());
     for o in &list {
         let url = s(o, "url").to_string();
+        let g = crate::groups::names_of(&o["groups"]);
+        if !g.is_empty() {
+            groups.entry(norm_url(&url)).or_insert_with(Vec::new).extend(g);
+        }
         if seen.insert(norm_url(&url)) {
             entries.push(Entry { url, title: s(o, "title").to_string() });
         }
@@ -118,6 +124,7 @@ pub async fn start(core: &Arc<Core>, file: std::path::PathBuf) -> Value {
         items: vec![],
         dup: 0,
         failed: vec![],
+        groups,
     });
     json!({ "total": total, "unique": unique })
 }
@@ -277,8 +284,9 @@ pub async fn run(core: &Arc<Core>, filter: &Value, urls: &Value) -> Value {
     let total = chosen.len();
     let sem = Arc::new(Semaphore::new(PARALLEL));
     let done = Arc::new(AtomicUsize::new(0));
+    let groups = Arc::new(s.groups.clone());
     let jobs = chosen.into_iter().map(|i| {
-        let (sem, done, core) = (sem.clone(), done.clone(), core.clone());
+        let (sem, done, core, groups) = (sem.clone(), done.clone(), core.clone(), groups.clone());
         async move {
             let _p = sem.acquire().await.ok();
             let url = crate::db::s(&i, "url").to_string();
@@ -286,6 +294,12 @@ pub async fn run(core: &Arc<Core>, filter: &Value, urls: &Value) -> Value {
             for _ in 0..2 {
                 if let Ok(r) = crate::feeds::load_feed(&core, &url, true).await {
                     res = Some(r["duplicate"] == Value::Bool(true));
+                    // (a newly subscribed podcast gets its groups of the file; an already subscribed one keeps its own)
+                    if res == Some(false)
+                        && let (Some(id), Some(g)) = (r["showId"].as_i64(), groups.get(&norm_url(&url)).cloned())
+                    {
+                        let _ = core.db.write(move |c| crate::groups::set(c, id, &g)).await;
+                    }
                     break;
                 }
             }
@@ -305,22 +319,27 @@ pub async fn run(core: &Arc<Core>, filter: &Value, urls: &Value) -> Value {
     json!({ "ok": ok, "dup": dup, "fail": fail, "skipped": s.items.len() - total, "total": s.total })
 }
 
-/// The subscribed shows that match the export filter, sorted by title: (title, feed address)
-pub async fn exportable(core: &Arc<Core>, filter: &Value) -> Result<Vec<(String, String)>> {
+/// The subscribed shows that match the export filter, sorted by title: (title, feed address, groups)
+pub async fn exportable(core: &Arc<Core>, filter: &Value) -> Result<Vec<(String, String, Vec<String>)>> {
     let f = normalize_filter(filter);
-    let list = core.db.read(|c| rows(c, "SELECT title, feed_url, language, cats FROM shows WHERE subscribed=1 ORDER BY title COLLATE NOCASE", [])).await?;
+    let list = core.db.read(|c| rows(c, "SELECT title, feed_url, language, cats, groups FROM shows WHERE subscribed=1 ORDER BY title COLLATE NOCASE", [])).await?;
     Ok(list
         .iter()
         .filter(|r| passes_filter(s(r, "language"), &cats_of(s(r, "cats")), &f))
-        .map(|r| (s(r, "title").to_string(), s(r, "feed_url").to_string()))
+        .map(|r| (s(r, "title").to_string(), s(r, "feed_url").to_string(), crate::groups::parse(s(r, "groups"))))
         .collect())
 }
 
-/// OPML text of a list of shows
-pub fn opml_text(list: &[(String, String)]) -> String {
+/// OPML text of a list of shows; the groups go into the attribute 'category' as "/Name,/Other" (OPML 2.0; names have no ',' or '/')
+pub fn opml_text(list: &[(String, String, Vec<String>)]) -> String {
     use crate::util::xml_escape as esc;
-    let lines: Vec<String> =
-        list.iter().map(|(t, u)| format!("    <outline type=\"rss\" text=\"{}\" title=\"{}\" xmlUrl=\"{}\"/>", esc(t), esc(t), esc(u))).collect();
+    let lines: Vec<String> = list
+        .iter()
+        .map(|(t, u, g)| {
+            let cat = if g.is_empty() { String::new() } else { format!(" category=\"{}\"", esc(&g.iter().map(|x| format!("/{x}")).collect::<Vec<_>>().join(","))) };
+            format!("    <outline type=\"rss\" text=\"{}\" title=\"{}\" xmlUrl=\"{}\"{cat}/>", esc(t), esc(t), esc(u))
+        })
+        .collect();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head><title>AUTEVICO Mediaverse Podcasts subscriptions</title></head>\n  <body>\n{}\n  </body>\n</opml>\n",
         lines.join("\n")
@@ -357,10 +376,17 @@ mod tests {
 
     #[test]
     fn text() {
-        let t = opml_text(&[("A & B".into(), "https://x/feed?a=1&b=2".into())]);
+        let t = opml_text(&[("A & B".into(), "https://x/feed?a=1&b=2".into(), vec!["News".into(), "Kids & Family".into()])]);
         assert!(t.contains("text=\"A &amp; B\""));
         assert!(t.contains("xmlUrl=\"https://x/feed?a=1&amp;b=2\""));
+        assert!(t.contains("category=\"/News,/Kids &amp; Family\""));
         let back = crate::feedparse::parse_outlines(&t).unwrap();
         assert_eq!(back[0]["url"], "https://x/feed?a=1&b=2");
+        assert_eq!(back[0]["groups"], json!(["News", "Kids & Family"]));
+        // groups from folders (the innermost folder counts) and from 'category'
+        let f = r#"<opml version="2.0"><body><outline text="Science"><outline text="Space"><outline xmlUrl="https://a/f" category="/x/Daily"/></outline>
+            <outline xmlUrl="https://b/f"/></outline><outline xmlUrl="https://c/f"/></body></opml>"#;
+        let back = crate::feedparse::parse_outlines(f).unwrap();
+        assert_eq!(back.iter().map(|o| o["groups"].clone()).collect::<Vec<_>>(), vec![json!(["Space", "Daily"]), json!(["Science"]), json!([])]);
     }
 }

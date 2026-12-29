@@ -77,7 +77,10 @@ CREATE TABLE IF NOT EXISTS shows(
   -- Put new episodes into 'Up next' by themselves: 0 = no, 1 = at the end, 2 = at the top (see updater::auto_queue); aq_ts = its time
   -- stamp of the synchronisation
   auto_queue INTEGER NOT NULL DEFAULT 0,
-  aq_ts INTEGER NOT NULL DEFAULT 0
+  aq_ts INTEGER NOT NULL DEFAULT 0,
+  -- Own groups of the podcast (JSON array of names, see groups.rs); groups_ts = its time stamp of the synchronisation
+  groups TEXT NOT NULL DEFAULT '[]',
+  groups_ts INTEGER NOT NULL DEFAULT 0
 );
 -- Fast access to the subscribed shows
 CREATE INDEX IF NOT EXISTS idx_shows_sub ON shows(subscribed);
@@ -139,6 +142,9 @@ CREATE TABLE IF NOT EXISTS episodes(
   -- Own rating of the user: 1-5 stars, 0 = not rated ('Favorites'); rating_ts = time stamp of the synchronisation
   rating INTEGER NOT NULL DEFAULT 0,
   rating_ts INTEGER NOT NULL DEFAULT 0,
+  -- Own note of the user about the episode ('' = none; searchable, see search_cond); note_ts = time stamp of the synchronisation
+  note TEXT NOT NULL DEFAULT '',
+  note_ts INTEGER NOT NULL DEFAULT 0,
   UNIQUE(show_id, guid)
 );
 -- Indexes for the list views (show, latest, downloaded, saved, in progress, history) - partial indexes (WHERE ...) stay small
@@ -302,15 +308,17 @@ const NOW_MS: &str = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
 /// Synchronised values and the columns of their time stamps: (table, column, time stamp column). The triggers set the time stamp whenever
 /// a value really changes - wherever the change comes from. A change that sets the time stamp itself (a value taken over from another
 /// device keeps that device's time stamp) is left alone by the triggers. Each trigger also notes the change in sync_meta('dirty').
-const SYNC_FIELDS: [(&str, &str, &str); 8] = [
+const SYNC_FIELDS: [(&str, &str, &str); 10] = [
     ("episodes", "position", "pos_ts"),
     ("episodes", "played", "played_ts"),
     ("episodes", "saved", "saved_ts"),
     ("episodes", "rating", "rating_ts"),
+    ("episodes", "note", "note_ts"),
     ("shows", "subscribed", "sub_ts"),
     ("shows", "auto_download", "auto_ts"),
     ("shows", "notify", "notify_ts"),
     ("shows", "auto_queue", "aq_ts"),
+    ("shows", "groups", "groups_ts"),
 ];
 
 /// SQL of all triggers of the synchronisation: the time stamps of SYNC_FIELDS, every change of the queue (sets 'queue_ts') and of the
@@ -420,6 +428,13 @@ fn migrate(c: &Connection) -> Result<()> {
         c.execute_batch("ALTER TABLE shows ADD COLUMN auto_queue INTEGER NOT NULL DEFAULT 0; ALTER TABLE shows ADD COLUMN aq_ts INTEGER NOT NULL DEFAULT 0")?;
     }
     c.execute_batch("CREATE INDEX IF NOT EXISTS idx_ep_rating ON episodes(rating DESC, rating_ts DESC) WHERE rating > 0")?;
+    // 3.4.1: groups of the podcasts, notes of the episodes
+    if !has("shows", "groups")? {
+        c.execute_batch("ALTER TABLE shows ADD COLUMN groups TEXT NOT NULL DEFAULT '[]'; ALTER TABLE shows ADD COLUMN groups_ts INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if !has("episodes", "note")? {
+        c.execute_batch("ALTER TABLE episodes ADD COLUMN note TEXT NOT NULL DEFAULT ''; ALTER TABLE episodes ADD COLUMN note_ts INTEGER NOT NULL DEFAULT 0")?;
+    }
     Ok(())
 }
 
@@ -596,7 +611,7 @@ pub fn cats_of(cats: &str) -> Vec<String> {
 /// Columns that are enough for episode lists. Long texts (description) are deliberately NOT loaded - that keeps lists with thousands of
 /// episodes fast.
 pub const LIGHT: &str = "e.id, e.show_id, e.title, e.snippet, e.pub_date, e.duration, e.is_video, e.played, e.position,
-  e.saved, e.rating, e.dl_state, e.dl_keep, e.image_url, e.last_played, e.season, e.episode_no, e.season_name, e.ep_type, s.title AS show_title,
+  e.saved, e.rating, e.note <> '' AS has_note, e.dl_state, e.dl_keep, e.image_url, e.last_played, e.season, e.episode_no, e.season_name, e.ep_type, s.title AS show_title,
   s.image_url AS show_image";
 
 /// Sort orders of the 'downloads' view (the value of sc.sort selects one; the keys are the ones used by the UI)
@@ -609,6 +624,13 @@ fn dl_sort(k: &str) -> &'static str {
         "pubDesc" => "e.pub_date DESC",
         _ => "e.dl_at DESC",
     }
+}
+
+/// Longest note of an episode (characters)
+pub const NOTE_MAX: usize = 5000;
+/// A note of an episode as stored: without spaces at the ends, at most NOTE_MAX characters
+pub fn clean_note(n: &str) -> String {
+    n.trim().chars().take(NOTE_MAX).collect()
 }
 
 /// Is the search field `k` chosen? fields = { name, eps, desc } (missing = all three)
@@ -629,10 +651,11 @@ pub(crate) fn like(q: &str) -> String {
     s
 }
 
-/// Search condition for the text `q` in the fields chosen by the user. fields = { name, eps, desc, tr } (missing = all):
+/// Search condition for the text `q` in the fields chosen by the user. fields = { name, eps, desc, tr, notes } (missing = all):
 ///   name = podcast name (show title), eps = episode title, desc = podcast description (show description and the start of the episode
 ///   description, the 'snippet' - the full episode descriptions are deliberately not searched because that would be slow in large libraries),
-///   tr = the transcripts in the search index (all words, as starts of words - see trindex.rs).
+///   tr = the transcripts in the search index (all words, as starts of words - see trindex.rs), notes = the own notes of the episode and
+///   of its bookmarks (since 3.4.1).
 /// Returns (sql, parameters) or None if there is no search text. If no field is chosen, nothing can match ('0').
 pub fn search_cond(q: &str, fields: &Value) -> Option<(String, Vec<SqlValue>)> {
     let q = q.trim();
@@ -650,6 +673,10 @@ pub fn search_cond(q: &str, fields: &Value) -> Option<(String, Vec<SqlValue>)> {
     if field_on(fields, "desc") {
         parts.push("s.description LIKE ? ESCAPE '\\'");
         parts.push("e.snippet LIKE ? ESCAPE '\\'");
+    }
+    if field_on(fields, "notes") {
+        parts.push("e.note LIKE ? ESCAPE '\\'");
+        parts.push("e.id IN (SELECT episode_id FROM bookmarks WHERE deleted = 0 AND note LIKE ? ESCAPE '\\')");
     }
     let mut params: Vec<SqlValue> = parts.iter().map(|_| SqlValue::Text(l.clone())).collect();
     // the transcripts (search index, see trindex.rs)
@@ -783,6 +810,12 @@ fn scope(sc: &Value) -> Scope {
     if !langs.is_empty() {
         wh.push(format!("s.language IN ({})", vec!["?"; langs.len()].join(",")));
         params.extend(langs.into_iter().map(SqlValue::Text));
+    }
+    // (groups of the podcast, see groups.rs)
+    let groups: Vec<String> = list("groups").iter().filter_map(|v| v.as_str().map(String::from)).collect();
+    if !groups.is_empty() {
+        wh.push(format!("EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(s.groups) THEN s.groups ELSE '[]' END) WHERE value IN ({}))", vec!["?"; groups.len()].join(",")));
+        params.extend(groups.into_iter().map(SqlValue::Text));
     }
     let cats: Vec<String> = list("cats").iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect();
     if !cats.is_empty() {

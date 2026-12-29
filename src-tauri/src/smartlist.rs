@@ -22,6 +22,8 @@
 //!   age         days                    published in the last N days
 //!   text        "words"                 the title contains this text
 //!   rating      1..5                    rated with at least this many stars (since 3.4.0)
+//!   groups      ["News", ...]           the podcast is in one of these own groups (since 3.4.1, see groups.rs)
+//!   note        true / false            the episode has an own note (since 3.4.1)
 //! Only episodes of subscribed podcasts are taken. Smart playlists are synchronised across devices with their rules (see sync.rs) and
 //! are part of backups like every playlist.
 
@@ -75,6 +77,8 @@ pub fn clean(v: &Value) -> Option<Value> {
             "minDur" | "maxDur" => num(val, 24 * 60).map(|n| json!(n)),
             "age" => num(val, 3650).map(|n| json!(n)),
             "rating" => num(val, 5).map(|n| json!(n)),
+            "groups" => Some(crate::groups::clean(&crate::groups::names_of(val))).filter(|g| !g.is_empty()).map(|g| json!(g)),
+            "note" => val.as_bool().map(|b| json!(b)),
             "text" => text(val, 200).map(|t| json!(t)),
             _ => None,
         };
@@ -141,6 +145,16 @@ pub fn cond(rules: &Value) -> (String, Vec<SqlValue>, String, i64) {
                 parts.push("e.pub_date >= ?".into());
                 p.push(SqlValue::Integer(now_ms() - v.as_i64().unwrap_or(0) * 86_400_000));
             }
+            "groups" => {
+                let g = crate::groups::names_of(v);
+                if g.is_empty() {
+                    parts.push("0".into());
+                } else {
+                    parts.push(format!("EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(s.groups) THEN s.groups ELSE '[]' END) WHERE value IN ({}))", vec!["?"; g.len()].join(",")));
+                    p.extend(g.into_iter().map(SqlValue::Text));
+                }
+            }
+            "note" => parts.push(if v.as_bool() == Some(true) { "e.note <> ''" } else { "e.note = ''" }.into()),
             "rating" => {
                 parts.push("e.rating >= ?".into());
                 p.push(SqlValue::Integer(v.as_i64().unwrap_or(1)));

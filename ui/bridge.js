@@ -54,7 +54,7 @@
     search: { query: inv('search:query'), top: inv('search:top') },
     eps: {
       count: inv('eps:count'), range: inv('eps:range'), get: inv('eps:get'), progress: inv('eps:progress'), setPlayed: inv('eps:setPlayed'),
-      setSaved: inv('eps:setSaved'), setRating: inv('eps:setRating'), ratedShows: inv('eps:ratedShows'), setKeep: inv('eps:setKeep'), extras: inv('eps:extras'), chapters: inv('eps:chapters'),
+      setSaved: inv('eps:setSaved'), setRating: inv('eps:setRating'), setNote: inv('eps:setNote'), ratedShows: inv('eps:ratedShows'), setKeep: inv('eps:setKeep'), extras: inv('eps:extras'), chapters: inv('eps:chapters'),
       transcript: inv('eps:transcript'), trIndex: inv('trindex:status'),
     },
     people: { show: inv('people:show'), get: inv('people:get') },
@@ -66,6 +66,8 @@
       ids: inv('queue:ids'), add: inv('queue:add'), remove: inv('queue:remove'), clear: inv('queue:clear'), pop: inv('queue:pop'),
       move: inv('queue:move'), source: inv('queue:source'), saveAs: inv('queue:saveAs'),
     },
+    // groups of the podcasts (since 3.4.1, see groups.rs)
+    groups: { list: inv('groups:list'), set: inv('groups:set'), rename: inv('groups:rename'), delete: inv('groups:delete') },
     playlists: {
       list: inv('playlists:list'), get: inv('playlists:get'), create: inv('playlists:create'), rename: inv('playlists:rename'),
       delete: inv('playlists:delete'), add: inv('playlists:add'), remove: inv('playlists:remove'), move: inv('playlists:move'),

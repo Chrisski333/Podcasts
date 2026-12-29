@@ -353,6 +353,10 @@ fn shows_update(c: &Connection, id: i64, p: &Value) -> Result<(bool, bool)> {
     if let Some(b) = p["notify"].as_bool() {
         set.push(("notify", V::Integer(b as i64)));
     }
+    // (own groups of the podcast, see groups.rs)
+    if p.get("groups").is_some_and(Value::is_array) {
+        set.push(("groups", V::Text(json!(crate::groups::clean(&crate::groups::names_of(&p["groups"]))).to_string())));
+    }
     // (put new episodes into 'Up next': 0 = no, 1 = at the end, 2 = at the top)
     if let Some(m) = p["auto_queue"].as_i64().filter(|m| (0..=2).contains(m)) {
         set.push(("auto_queue", V::Integer(m)));
@@ -388,7 +392,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             let list = rd(core, |c| {
                 rows(
                     c,
-                    "SELECT s.id, s.feed_url, s.title, s.author, s.image_url, s.is_video, s.auto_download, s.auto_queue, s.language, s.cats, s.last_refresh,
+                    "SELECT s.id, s.feed_url, s.title, s.author, s.image_url, s.is_video, s.auto_download, s.auto_queue, s.groups, s.language, s.cats, s.last_refresh,
                        s.fail_count, s.first_fail, s.last_fail, s.fail_perm,
                        (SELECT COUNT(*) FROM episodes e WHERE e.show_id=s.id AND e.played=0 AND e.pub_date > s.added_at - 1209600000) AS unplayed,
                        (SELECT MAX(pub_date) FROM episodes e WHERE e.show_id=s.id) AS latest
@@ -400,6 +404,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             let now = now_ms();
             json!(list.into_iter().map(|mut x| {
                 x["dead"] = json!(crate::feeds::is_dead(&x, now));
+                x["groups"] = json!(crate::groups::parse(s(&x, "groups")));
                 x
             }).collect::<Vec<_>>())
         }
@@ -522,7 +527,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                 Ok(json!({
                     "id": sh["id"], "title": sh["title"], "author": s(&sh, "author"), "description": s(&sh, "description"), "copyright": s(&sh, "copyright"),
                     "feed_url": sh["feed_url"], "image_url": sh["image_url"], "language": s(&sh, "language"), "cats": cats_of(s(&sh, "cats")),
-                    "auto_download": sh["auto_download"], "auto_queue": sh["auto_queue"], "added_at": sh["added_at"], "last_refresh": sh["last_refresh"],
+                    "auto_download": sh["auto_download"], "auto_queue": sh["auto_queue"], "groups": crate::groups::parse(s(&sh, "groups")), "added_at": sh["added_at"], "last_refresh": sh["last_refresh"],
                     "edited": !crate::feeds::parse_edits(sh["user_edits"].as_str()).is_empty(), "ep_count": i(&cnt, "n"), "unplayed": i(&cnt, "u"),
                     "latest": i(&cnt, "latest"), "subscribed": sh["subscribed"], "notify": sh["notify"], "dl_keep_n": sh["dl_keep_n"],
                     "fail_count": sh["fail_count"], "first_fail": sh["first_fail"], "last_error": s(&sh, "last_error"),
@@ -764,6 +769,30 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             wr(core, move |c| exec(c, "UPDATE episodes SET dl_keep=? WHERE id=?", params![on, id])).await?;
             core.data_changed("eps");
             Value::Null
+        }
+        // Own note of an episode ('' removes it; synchronised, searchable - see db::search_cond)
+        "eps:setNote" => {
+            let note = crate::db::clean_note(&arg_s(a, 1));
+            wr(core, move |c| exec(c, "UPDATE episodes SET note=? WHERE id=?", params![note, id])).await?;
+            core.data_changed("eps");
+            Value::Null
+        }
+        // Groups of the podcasts (see groups.rs):
+        //   groups:list              -> [{ name, n }] the groups of the subscribed podcasts with their number of podcasts
+        //   groups:set (id, [names]) -> the groups of a podcast (stored, cleaned list)
+        //   groups:rename (old, new) / groups:delete (name) -> changes all podcasts in that group; returns their number
+        "groups:list" => rd(core, crate::groups::list).await?,
+        "groups:set" => {
+            let names = crate::groups::names_of(arg(a, 1));
+            let g = wr(core, move |c| crate::groups::set(c, id, &names)).await?;
+            core.data_changed("shows");
+            json!(g)
+        }
+        "groups:rename" | "groups:delete" => {
+            let (old, new) = (arg_s(a, 0), if ch == "groups:rename" { Some(arg_s(a, 1)) } else { None });
+            let n = wr(core, move |c| crate::groups::change(c, &old, new.as_deref())).await?;
+            core.data_changed("shows");
+            json!(n)
         }
         // The podcasts that have rated episodes (filter of the view 'Favorites'), by name
         "eps:ratedShows" => json!(

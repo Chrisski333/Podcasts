@@ -101,6 +101,8 @@ const ICONS = {
   person: `<circle ${S} cx="12" cy="8" r="4"/><path ${S} d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/>`,
   heart: `<path ${S} d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>`,
   // (ratings; filled by CSS where a star counts, see .stars)
+  // (own note of an episode)
+  note: `<path ${S} d="M6 3.5h9l3.5 3.5v13.5H6z M14.5 3.5V7.5h4 M9 12h6.5 M9 15.5h4.5"/>`,
   star: `<path ${S} d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>`,
   link: `<path ${S} d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>`,
   volume: `<path ${S} d="M4 9.5v5h4l5 4v-13l-5 4zM16.5 9a4 4 0 0 1 0 6"/>`,
@@ -627,14 +629,15 @@ function episodeRow(e, i, opts = {}) {
   const meta = [opts.heard && e.last_played ? fmtHeard(e.last_played) : fmtDate(e.pub_date), opts.showName ? e.show_title : null, seNo || null, dls === 'queued' ? t('dl.queued') : dls === 'downloading' ? t('dl.running') : null].filter(Boolean).join(' · ');
   const kind = e.ep_type === 'trailer' || e.ep_type === 'bonus' ? h('span', { class: 'ep-kind' }, t('ep.' + e.ep_type)) : null;
   // (own rating: small stars after the meta line; screen readers get it as text in the summary of the row)
+  const noteMark = e.has_note ? h('span', { class: 'ep-note', title: t('note.has'), 'aria-hidden': 'true', html: icon('note', 13) }) : null;
   const stars = e.rating > 0 ? h('span', { class: 'ep-stars', title: t('rate.n', { n: e.rating }), 'aria-hidden': 'true' }, '★'.repeat(e.rating)) : null;
   // (screen readers: the row is a group whose name sums it up - title, podcast, date, length and state; read when the focus enters it)
-  const sum = [e.title, e.show_title, meta, e.duration ? fmtMin(e.duration) : null, now ? t('a11y.nowPlaying') : null, e.rating > 0 ? t('rate.label') + ': ' + t('rate.n', { n: e.rating }) : null, e.played ? t('ep.played') : prog ? pl : null, e.dl_state === 'done' ? t('ep.dlDone') : null].filter(Boolean).join(', ');
+  const sum = [e.title, e.show_title, meta, e.duration ? fmtMin(e.duration) : null, now ? t('a11y.nowPlaying') : null, e.rating > 0 ? t('rate.label') + ': ' + t('rate.n', { n: e.rating }) : null, e.has_note ? t('note.has') : null, e.played ? t('ep.played') : prog ? pl : null, e.dl_state === 'done' ? t('ep.dlDone') : null].filter(Boolean).join(', ');
   const row = h('div', { class: 'ep' + (now ? ' now' : '') + (e.played ? ' played' : ''), 'data-ep': e.id, role: 'group', 'aria-label': sum, oncontextmenu: (ev) => { ev.preventDefault(); epMenu(e, ev.clientX, ev.clientY); } },
     h('div', { style: 'position:relative;flex:none;cursor:pointer', 'aria-label': t('a11y.playEp', { t: e.title }), onclick: () => play(e) },
       cover(e.image_url || e.show_image), h('div', { class: 'pl', html: icon(now && !media.paused ? 'pause' : 'play', 30) })),
     h('div', { class: 'body' },
-      h('div', { class: 'm' }, e.is_video ? '▣ ' : '', meta, kind, stars),
+      h('div', { class: 'm' }, e.is_video ? '▣ ' : '', meta, kind, stars, noteMark),
       h('div', { class: 'tt', onclick: () => openEpisode(e.id) }, e.title),
       e.tr_hit ? trHit(e) : fitSnippet(h('div', { class: 'sn' }), e.snippet || ''),
       h('div', { class: 'ft' },
@@ -799,8 +802,10 @@ async function playlistPicker(e, x, y, keep) {
 }
 /* ---------- Smart playlists (see smartlist.rs) ---------- */
 // The kinds of rules in the order of the menu, and the value a new rule of each kind starts with
-const SMART_KINDS = ['state', 'shows', 'cats', 'langs', 'downloaded', 'saved', 'rating', 'minDur', 'maxDur', 'age', 'text'];
-const SMART_START = { state: 'unplayed', shows: [], cats: [], langs: [], downloaded: true, saved: true, rating: 4, minDur: 10, maxDur: 30, age: 7, text: '' };
+const SMART_KINDS = ['state', 'shows', 'groups', 'cats', 'langs', 'downloaded', 'saved', 'rating', 'note', 'minDur', 'maxDur', 'age', 'text'];
+const SMART_START = { state: 'unplayed', shows: [], groups: [], cats: [], langs: [], downloaded: true, saved: true, rating: 4, note: true, minDur: 10, maxDur: 30, age: 7, text: '' };
+// kinds whose value is a list of check boxes (shown below the line of the rule)
+const SMART_LISTS = ['shows', 'groups', 'cats', 'langs'];
 const SMART_SORTS = ['newest', 'oldest', 'shortest', 'longest', 'show'];
 // Editor of a smart playlist: p = the playlist to change, or null for a new one. Name (only when new), 'all rules' / 'at least one
 // rule', the rules (each: kind, value, remove), sort order and highest number. Below the number and length of the episodes the rules
@@ -830,13 +835,14 @@ async function openSmartEditor(p) {
     const name = kindName(c.k);
     switch (c.k) {
       case 'state': return sel(['unplayed', 'played', 'started', 'new'].map((v) => [v, t('smart.s.' + v)]), c.v, (v) => { c.v = v; changed(); }, name);
-      case 'downloaded': case 'saved': return sel([['true', t('smart.yes')], ['false', t('smart.no')]], c.v, (v) => { c.v = v === 'true'; changed(); }, name);
+      case 'downloaded': case 'saved': case 'note': return sel([['true', t('smart.yes')], ['false', t('smart.no')]], c.v, (v) => { c.v = v === 'true'; changed(); }, name);
       case 'minDur': case 'maxDur': return h('span', { class: 'sm-unit' }, numInp(c.v, 1440, (v) => { c.v = v; changed(); }, name), t('smart.minutes'));
       case 'age': return h('span', { class: 'sm-unit' }, numInp(c.v, 3650, (v) => { c.v = v; changed(); }, name), t('smart.days'));
       case 'rating': return sel([1, 2, 3, 4, 5].map((n) => [n, t('fav.atLeast', { n })]), c.v, (v) => { c.v = +v; changed(); }, name);
       case 'text': { const el = h('input', { class: 'inp', type: 'text', value: c.v, spellcheck: 'false', 'aria-label': name }); el.oninput = () => { c.v = el.value; changed(); }; return el; }
       case 'shows': return checks(c, [...state.shows].sort((a, b) => a.title.localeCompare(b.title, LOC)).map((s) => [s.feed_url, s.title]), name);
       case 'cats': return checks(c, filterCats(), name);
+      case 'groups': return checks(c, showGroups().map(([g]) => [g, g]), name);
       case 'langs': return checks(c, filterLangs(), name);
     }
     return null;
@@ -846,9 +852,9 @@ async function openSmartEditor(p) {
     rulesHost.replaceChildren(...r.conds.map((c, k) => h('div', { class: 'sm-rule' },
       h('div', { class: 'sm-line' },
         sel(SMART_KINDS.map((x) => [x, kindName(x)]), c.k, (x) => { r.conds[k] = { k: x, v: JSON.parse(JSON.stringify(SMART_START[x])) }; drawRules(); changed(); }, t('smart.kind')),
-        ...(['shows', 'cats', 'langs'].includes(c.k) ? [] : [valueOf(c)]),
+        ...(SMART_LISTS.includes(c.k) ? [] : [valueOf(c)]),
         h('button', { class: 'icon-btn', title: t('smart.remove'), 'aria-label': t('smart.remove'), html: icon('close', 16), onclick: () => { r.conds.splice(k, 1); drawRules(); changed(); } })),
-      ['shows', 'cats', 'langs'].includes(c.k) ? valueOf(c) : null)));
+      SMART_LISTS.includes(c.k) ? valueOf(c) : null)));
     if (!r.conds.length) rulesHost.append(h('div', { class: 'ro' }, t('smart.noRules')));
   };
   // number and length of what the rules find now (a little after the last change)
@@ -947,6 +953,101 @@ function popup(x, y, items) {
   m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
   return m;
 }
+/* ---------- Notes of episodes (since 3.4.1) ---------- */
+// Field for the own note of an episode (episode window, 'Now playing'): saved by itself a moment after typing stops and when the field
+// is left; a short message read by screen readers confirms it. The lists mark episodes with a note (has_note).
+function noteBox(e) {
+  const ta = h('textarea', { class: 'inp note-ta', rows: '2', maxlength: '5000', placeholder: t('note.ph') });
+  ta.value = e.note || '';
+  const status = h('span', { class: 'note-st', 'aria-live': 'polite' });
+  let timer = 0, saved = ta.value.trim();
+  const save = async () => {
+    clearTimeout(timer);
+    const v = ta.value.trim();
+    if (v === saved) return;
+    saved = v;
+    await api.eps.setNote(e.id, v);
+    e.note = v;
+    patchEpisode(e.id, { has_note: v ? 1 : 0 });
+    status.textContent = t('note.saved');
+  };
+  ta.oninput = () => { status.textContent = ''; clearTimeout(timer); timer = setTimeout(save, 800); };
+  ta.onblur = save;
+  return h('div', { class: 'note-box' }, h('label', { class: 'note-l' }, h('span', null, ic('note', 14), t('note.label')), ta), status);
+}
+// Context menu 'Add note…' / 'Edit note…': the note in a small window (Ctrl/Cmd+Enter saves; an empty text removes the note)
+async function editNote(e) {
+  const full = await api.eps.get(e.id); if (!full) return;
+  const v = await askNote(t('note.title', { t: full.title }), full.note || '', { max: 5000, ph: t('note.ph') });
+  if (v === null) return;
+  await api.eps.setNote(e.id, v);
+  patchEpisode(e.id, { has_note: v ? 1 : 0 });
+  toast(v ? t('note.saved') : t('note.removed'));
+}
+/* ---------- Groups of the podcasts (since 3.4.1, see groups.rs) ---------- */
+// Window 'Groups of …' (context menu of a podcast): a check box per existing group, a field for a new one; saving stores the checked ones
+function openGroupPicker(s) {
+  closeOverlay();
+  const chosen = new Set(s.groups || []);
+  const names = showGroups().map(([g]) => g);
+  const box = h('div', { class: 'sm-box grp-box', role: 'group', 'aria-label': t('grp.title') });
+  const paint = () => box.replaceChildren(...(names.length ? names.map((g) => {
+    const cb = h('input', { type: 'checkbox', ...(chosen.has(g) ? { checked: '' } : {}) });
+    cb.onchange = () => { if (cb.checked) chosen.add(g); else chosen.delete(g); };
+    return h('label', { class: 'chk' }, cb, h('span', null, g));
+  }) : [h('div', { class: 'ro' }, t('grp.none'))]));
+  const inp = h('input', { class: 'inp', type: 'text', maxlength: '60', placeholder: t('grp.new'), 'aria-label': t('grp.new') });
+  // (the same cleaning as groups::clean_name in the core: no commas or slashes, single spaces; an existing name in another case is used)
+  const add = () => {
+    const g = inp.value.replace(/[,/]/g, ' ').replace(/\s+/g, ' ').trim(); if (!g) return;
+    const same = names.find((x) => x.toLowerCase() === g.toLowerCase());
+    if (!same) names.push(g);
+    chosen.add(same || g); inp.value = ''; paint(); inp.focus();
+  };
+  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+  const save = async () => {
+    if (inp.value.trim()) add();
+    await api.groups.set(s.id, names.filter((g) => chosen.has(g)));
+    closeOverlay(); await loadShows(); toast(t('grp.saved'));
+    if (state.route && ['shows', 'show'].includes(state.route.name)) rerender();
+  };
+  paint();
+  const sheet = h('div', { class: 'sheet export grp', role: 'dialog', 'aria-label': t('grp.ofShow', { t: s.title }) },
+    h('button', { class: 'icon-btn x', title: t('set.close'), onclick: closeOverlay, html: icon('close', 18) }),
+    h('h2', null, t('grp.ofShow', { t: s.title })), box,
+    h('div', { class: 'grp-new' }, inp, h('button', { class: 'btn sec', onclick: add }, ic('plus', 16), t('grp.add'))),
+    h('div', { class: 'btns end' }, h('button', { class: 'btn sec', onclick: closeOverlay }, t('info.cancel')), h('button', { class: 'btn', onclick: save }, t('info.save'))));
+  overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
+  inp.focus();
+}
+// Window 'Manage groups' (button at the end of the group row): rename (merges with a group of the new name) and delete each group
+function openGroupManager() {
+  closeOverlay();
+  const list = h('div', { class: 'grp-list' });
+  const after = async (msg) => { toast(msg); await loadShows(); if (state.route && state.route.name === 'shows') rerender(); paint(); };
+  const paint = () => {
+    const gs = showGroups();
+    list.replaceChildren(...(gs.length ? gs.map(([g, n]) => {
+      const inp = h('input', { class: 'inp', type: 'text', maxlength: '60', value: g, 'aria-label': t('grp.rename', { g }) });
+      let busy = false;
+      const rename = async () => {
+        const v = inp.value.trim();
+        if (busy || !v || v === g) { if (!v) inp.value = g; return; }
+        busy = true; await api.groups.rename(g, v); after(t('grp.renamed'));
+      };
+      inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); rename(); } });
+      inp.addEventListener('change', rename);
+      return h('div', { class: 'grp-item' }, inp, h('span', { class: 'grp-n' }, t('disc.count', { n })),
+        h('button', { class: 'icon-btn', title: t('grp.delete'), 'aria-label': t('grp.delete') + ': ' + g, html: icon('trash', 16), onclick: async () => { await api.groups.delete(g); after(t('grp.deleted', { g })); } }));
+    }) : [h('div', { class: 'ro' }, t('grp.empty'))]));
+  };
+  paint();
+  const sheet = h('div', { class: 'sheet export grp', role: 'dialog', 'aria-label': t('grp.manage') },
+    h('button', { class: 'icon-btn x', title: t('set.close'), onclick: closeOverlay, html: icon('close', 18) }),
+    h('h2', null, t('grp.manage')), h('div', { class: 'set-hint flat' }, t('grp.manageHint')), list,
+    h('div', { class: 'btns end' }, h('button', { class: 'btn', onclick: closeOverlay }, t('set.close'))));
+  overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
+}
 /* ---------- Ratings (since 3.4.0) ---------- */
 // Own rating of an episode with 1-5 stars (0 = none); stored in the core (synchronised), shown in the lists and in 'Favorites'
 async function setRating(e, n) {
@@ -1015,6 +1116,7 @@ function epMenu(e, x, y, extra, play) {
     '-',
     { label: e.saved ? t('m.unsave') : t('m.save'), icon: 'bookmark', run: async () => { await api.eps.setSaved(e.id, !e.saved); patchEpisode(e.id, { saved: e.saved ? 0 : 1 }); } },
     { label: e.rating > 0 ? t('rate.label') + ': ' + t('rate.n', { n: e.rating }) : t('rate.menu'), icon: 'star', run: () => ratePicker(e, x, y) },
+    { label: e.has_note ? t('note.edit') : t('note.add'), icon: 'note', run: () => editNote(e) },
     ...(e.dl_state ? [{ label: e.dl_keep ? t('m.unkeep') : t('m.keep'), icon: 'pin', run: async () => { await api.eps.setKeep(e.id, !e.dl_keep); patchEpisode(e.id, { dl_keep: e.dl_keep ? 0 : 1 }); } }] : []),
     { label: e.played ? t('m.markUnplayed') : t('m.markPlayed'), icon: 'check', run: async () => { await api.eps.setPlayed(e.id, !e.played); patchEpisode(e.id, { played: e.played ? 0 : 1, position: 0 }); } },
     e.dl_state === 'done' ? { label: t('m.delDl'), icon: 'trash', run: () => api.dl.remove(e.id) } : { label: t('m.dl'), icon: 'download', run: () => api.dl.start(e.id) },
@@ -1042,6 +1144,7 @@ async function openEpisode(id) {
           h('button', { class: 'btn sec', onclick: () => { queueAdd(e.id, false); } }, ic('queue', 16), t('d.later')),
           h('button', { class: 'btn sec', onclick: (ev) => { const r = ev.currentTarget.getBoundingClientRect(); playlistPicker(e, r.left, r.bottom + 4, true); } }, ic('playlist', 16), t('d.toPlaylist')),
           h('button', { class: 'btn sec', onclick: () => api.dl.start(e.id) }, ic('download', 16), t('d.dl'))))),
+    noteBox(e),
     h('div', { class: 'rich' }, sanitize(e.description)));
   overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
   // Chapters / transcript (open the side panel) and the people of the episode, as soon as known
@@ -1064,16 +1167,23 @@ async function openEpisode(id) {
 // Periods of the filter 'Last updated' in milliseconds
 const UPD_MS = { '24h': 864e5, '7d': 7 * 864e5, '1m': 30 * 864e5, '2m': 61 * 864e5, '6m': 182 * 864e5, '1y': 365 * 864e5 };
 // Empty filter (show everything)
-const newFilter = () => ({ langs: [], cats: [], authors: [], upd: 'any', unplayed: false });
+const newFilter = () => ({ langs: [], cats: [], authors: [], groups: [], upd: 'any', unplayed: false });
 // Load the stored filter (if present and readable)
 state.filter = newFilter();
 try { const f = JSON.parse(localStorage.getItem('showFilter') || 'null'); if (f) state.filter = { ...newFilter(), ...f }; } catch {}
 if (!Array.isArray(state.filter.authors)) state.filter.authors = [];
+if (!Array.isArray(state.filter.groups)) state.filter.groups = [];
 // Save the filter
 const saveFilter = () => { try { localStorage.setItem('showFilter', JSON.stringify(state.filter)); } catch {} };
 const resetFilter = () => { state.filter = newFilter(); saveFilter(); };
 // Is any filter set?
-const filterActive = () => { const f = state.filter; return f.langs.length || f.cats.length || f.authors.length || f.upd !== 'any' || f.unplayed; };
+const filterActive = () => { const f = state.filter; return f.langs.length || f.cats.length || f.authors.length || f.groups.length || f.upd !== 'any' || f.unplayed; };
+// The own groups of the subscribed podcasts (since 3.4.1, see groups.rs) with the number of podcasts in them, by name: [[name, n]]
+const showGroups = () => {
+  const m = new Map();
+  for (const s of state.shows) for (const g of s.groups || []) m.set(g, (m.get(g) || 0) + 1);
+  return [...m].sort((a, b) => a[0].localeCompare(b[0], LOC, { sensitivity: 'base', numeric: true }));
+};
 // Language name in the UI language (e.g. 'de' -> 'German')
 function langName(c) { try { return cap(new Intl.DisplayNames([LOC], { type: 'language' }).of(c) || c); } catch { return c; } }
 // Choices: only languages/categories that occur in at least one subscribed podcast
@@ -1097,6 +1207,8 @@ function pruneFilter() {
   keepOnly(f.langs, (x) => l.length > 1 && l.includes(x));
   keepOnly(f.cats, (x) => c.length > 1 && c.includes(x));
   keepOnly(f.authors, (x) => a.length > 1 && a.includes(x));
+  const g = showGroups().map((x) => x[0]);
+  keepOnly(f.groups, (x) => g.includes(x));
 }
 // Does a show match the filter? All set criteria must apply (AND); within language/category/publisher one hit is enough (OR)
 function showPasses(s) {
@@ -1104,6 +1216,7 @@ function showPasses(s) {
   if (f.langs.length && !f.langs.includes(s.language)) return false;
   if (f.cats.length && !showCats(s).some((c) => f.cats.includes(c))) return false;
   if (f.authors.length && !f.authors.includes(showAuthor(s))) return false;
+  if (f.groups.length && !(s.groups || []).some((g) => f.groups.includes(g))) return false;
   if (f.upd !== 'any') {
     const age = Date.now() - (s.latest || 0);
     if (f.upd === 'old') { if (age <= 365 * 864e5) return false; }
@@ -1237,7 +1350,7 @@ function showMenu(s, x, y) {
       if (e && e.dl_state === 'done') { toast(t('sm.dlHave')); return; }
       api.dl.start(id); toast(t('sm.dlStarted')); } },
     '-',
-    ...(s.subscribed !== 0 ? [{ label: t('aq.label'), icon: 'queue', run: () => autoQueuePicker(s, x, y) }] : []),
+    ...(s.subscribed !== 0 ? [{ label: t('aq.label'), icon: 'queue', run: () => autoQueuePicker(s, x, y) }, { label: t('grp.menu'), icon: 'shows', run: () => openGroupPicker(s) }] : []),
     { label: t('sm.info'), icon: 'info', run: () => openShowInfo(s.id) },
     { label: t('sm.unsub'), icon: 'trash', run: async () => { if (await unsubscribe(s.id, s.title) && state.route && state.route.name === 'shows') rerender(); } },
   ]);
@@ -1406,8 +1519,8 @@ const VIEWS = {
       return;
     }
     pruneFilter();
-    const barHost = h('div', { class: 'fbar' }), gridHost = h('div');
-    page.append(barHost, gridHost);
+    const grpHost = h('div'), barHost = h('div', { class: 'fbar' }), gridHost = h('div');
+    page.append(grpHost, barHost, gridHost);
     let vl = null;
     const draw = () => {
       if (vl) { vl.destroy(); state.lists = state.lists.filter((x) => x !== vl); vl = null; }
@@ -1427,6 +1540,13 @@ const VIEWS = {
     const bar = () => {
       barHost.replaceChildren();
       const f = state.filter;
+      // the own groups (since 3.4.1): 'All' and one button per group (with its number of podcasts); 'Manage groups' at the end
+      const gs = showGroups();
+      const gBtn = (label, on, run) => h('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: run }, label);
+      grpHost.replaceChildren(...(gs.length ? [h('div', { class: 'grp-row', role: 'group', 'aria-label': t('grp.title') },
+        gBtn(t('grp.all'), !f.groups.length, () => { f.groups = []; changed(); }),
+        ...gs.map(([g, n]) => gBtn(g + ' (' + n + ')', f.groups.length === 1 && f.groups[0] === g, () => { f.groups = [g]; changed(); })),
+        h('button', { class: 'icon-btn', title: t('grp.manage'), 'aria-label': t('grp.manage'), html: icon('sliders', 16), onclick: openGroupManager }))] : []));
       const chip = (label, opts, selected) => filterChip(label, opts, selected, changed);
       const langs = filterLangs(), cats = filterCats(), authors = filterAuthors();
       if (langs.length > 1) barHost.append(chip(t('flt.lang'), langs, f.langs));
@@ -1596,6 +1716,7 @@ const VIEWS = {
           h('div', { class: 'btns' }, playBtn,
             h('button', { class: 'btn sec', onclick: (ev) => { const r = ev.currentTarget.getBoundingClientRect(); playlistPicker(e, r.left, r.bottom + 4, true); } }, ic('playlist', 16), t('d.toPlaylist'))),
           x && x.people.length ? peopleRow(x.people) : null)),
+        noteBox(e),
         ...(e.description ? [desc, more] : []));
       // chapters and transcript (loaded when needed, see extras.rs)
       if (x && (x.chapters || x.maybeChapters)) {
@@ -2657,9 +2778,9 @@ async function addBookmark(ask) {
 }
 markBtn.onclick = () => addBookmark(true);
 // Small window for a note (several lines; Ctrl/Cmd+Enter or 'Save' saves). Resolves to the text ('' allowed) or null (cancelled).
-function askNote(title, value) {
+function askNote(title, value, opts = {}) {
   return new Promise((resolve) => {
-    const ta = h('textarea', { class: 'inp', rows: '4', maxlength: '2000', placeholder: t('bm.notePh') }); ta.value = value || '';
+    const ta = h('textarea', { class: 'inp', rows: '4', maxlength: String(opts.max || 2000), placeholder: opts.ph || t('bm.notePh'), 'aria-label': title }); ta.value = value || '';
     let back;
     const done = (v) => { obs.disconnect(); back.remove(); resolve(v); };
     ta.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) done(ta.value.trim()); });
@@ -3241,10 +3362,11 @@ $('#btn-import').onclick = startImport;
 // browser storage). The view 'Transcripts' always searches the transcripts of all episodes.
 // The transcripts (field 'tr', search index - see trindex.rs) are a fourth field; a hit there shows the place in the transcript in the
 // episode row.
-state.searchFields = { name: true, eps: true, desc: true, tr: true };
+state.searchFields = { name: true, eps: true, desc: true, tr: true, notes: true };
 try { const f = JSON.parse(localStorage.getItem('searchFields') || 'null'); if (f) Object.assign(state.searchFields, f); } catch {}
-if (!state.searchFields.name && !state.searchFields.eps && !state.searchFields.desc && !state.searchFields.tr) state.searchFields = { name: true, eps: true, desc: true, tr: true };
-const SEARCH_FIELDS = [['name', 'search.name'], ['eps', 'search.eps'], ['desc', 'search.desc'], ['tr', 'search.tr']];
+if (!['name', 'eps', 'desc', 'tr', 'notes'].some((k) => state.searchFields[k])) state.searchFields = { name: true, eps: true, desc: true, tr: true, notes: true };
+// (notes = the own notes of episodes and bookmarks, since 3.4.1)
+const SEARCH_FIELDS = [['name', 'search.name'], ['eps', 'search.eps'], ['desc', 'search.desc'], ['tr', 'search.tr'], ['notes', 'search.notes']];
 // Search text and fields of a route, as used by the views and the database (q = '' means: no search)
 const searchOf = (route) => ({ q: ((route && route.q) || '').trim(), fields: { ...state.searchFields } });
 // Extra text for the page header while a search is active ('' without a search)
@@ -3374,6 +3496,8 @@ async function openShowInfo(id) {
   const lang = h('select', { class: 'sel inp' }, [h('option', { value: '' }, t('info.langNone')), ...codes.map(([c, n]) => h('option', { value: c, ...(c === i.language ? { selected: '' } : {}) }, n))]);
   const auto = h('input', { type: 'checkbox', ...(i.auto_download ? { checked: '' } : {}) });
   const notif = h('input', { type: 'checkbox', ...(i.notify ? { checked: '' } : {}) });
+  // own groups of the podcast, comma separated (see groups.rs)
+  const grp = inp((i.groups || []).join(', '), { placeholder: t('grp.hint') });
   // put new episodes into 'Up next' (no / at the end / at the top, see updater::auto_queue)
   const aq = h('select', { class: 'sel inp' }, AQ_MODES.map((k, v) => h('option', { value: String(v), ...(v === (i.auto_queue || 0) ? { selected: '' } : {}) }, t('aq.' + k))));
   // number of downloads kept for this podcast ('' = as in the settings)
@@ -3384,7 +3508,7 @@ async function openShowInfo(id) {
   const ro = (label, text) => fld(label, h('div', { class: 'ro' }, text));
   // Save: sends the input to the core and updates the display
   const save = async () => {
-    await api.shows.update(i.id, { title: name.value, author: pub.value, description: desc.value, copyright: copy.value, cats: cats.value.split(','), language: lang.value, auto_download: auto.checked, notify: notif.checked, auto_queue: +aq.value, dl_keep_n: keepN.value === '' ? null : +keepN.value });
+    await api.shows.update(i.id, { title: name.value, author: pub.value, description: desc.value, copyright: copy.value, cats: cats.value.split(','), language: lang.value, auto_download: auto.checked, notify: notif.checked, auto_queue: +aq.value, ...(i.subscribed ? { groups: grp.value.split(',') } : {}), dl_keep_n: keepN.value === '' ? null : +keepN.value });
     closeOverlay(); await loadShows(); updateBadges(); toast(t('info.saved'));
     if (state.route && ['shows', 'show'].includes(state.route.name)) rerender();
   };
@@ -3412,6 +3536,7 @@ async function openShowInfo(id) {
     i.subscribed ? h('label', { class: 'set-check' }, notif, t('info.notify')) : null,
     i.subscribed ? h('div', { class: 'fld', style: 'margin-top:10px' }, h('label', null, t('info.keepN')), keepN) : null,
     i.subscribed ? h('div', { class: 'fld', style: 'margin-top:10px' }, h('label', null, t('aq.label')), aq) : null,
+    i.subscribed ? h('div', { class: 'fld', style: 'margin-top:10px' }, h('label', null, t('grp.title')), grp) : null,
     h('div', { class: 'btns end' },
       // left: unsubscribe and (if there are manual changes) reset; right: cancel and save
       h('div', { class: 'btns-left' },

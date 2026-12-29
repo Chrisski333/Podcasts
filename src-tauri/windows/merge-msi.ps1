@@ -3,7 +3,8 @@
 #
 # The bundler builds one .msi per language of tauri.conf.json (wix.language), named ..._<culture>.msi. This script takes the English
 # one as the base and adds every other language to it as an embedded language transform (a sub-storage named by the language id, e.g.
-# "1031", made with torch.exe of the WiX toolset the bundler downloaded). The summary property "Template" lists the language ids; Windows
+# "1031", made with the Windows Installer automation like WiGenXfm.vbs of the Windows SDK: the differences of the language version to the
+# unchanged English one, applied without validation). The summary property "Template" lists the language ids; Windows
 # Installer then applies the transform of the display language of Windows by itself when the package is started. Regional variants of
 # a language (e.g. German in Austria, French in Canada, Portuguese in Brazil) get the transform of their language as well.
 # The result is ..._x64.msi (without the culture); the language versions and their update signatures are removed (the build signs the
@@ -24,8 +25,6 @@ $langs = [ordered]@{
 $msis = @(Get-ChildItem src-tauri/target -Recurse -Filter '*.msi' | Where-Object { $_.FullName -match '\\release\\bundle\\msi\\' -and $_.Name -match '_[a-z]{2}-[A-Z]{2}\.msi$' })
 $base = $msis | Where-Object { $_.Name -match '_en-US\.msi$' } | Select-Object -First 1
 if (-not $base) { Write-Host 'merge-msi: no language versions of the .msi found - nothing to do'; exit 0 }
-$torch = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter 'torch.exe' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'WixTools' } | Select-Object -First 1
-if (-not $torch) { throw 'merge-msi: torch.exe (WiX toolset) not found' }
 
 # Windows Installer automation (late bound COM: methods and indexed properties through InvokeMember). The arguments are unwrapped from
 # PowerShell's PSObject first - COM refuses wrapped values (DISP_E_TYPEMISMATCH).
@@ -34,7 +33,7 @@ function Plain([object[]]$params) { , @(foreach ($x in $params) { if ($null -ne 
 function Call($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'InvokeMethod', $null, $obj, (Plain $params)) }
 function GetProp($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'GetProperty', $null, $obj, (Plain $params)) }
 function SetProp($obj, [string]$name, [object[]]$params) { [void]$obj.GetType().InvokeMember($name, 'SetProperty', $null, $obj, (Plain $params)) }
-# Releases COM objects; a database file stays open (locked for torch.exe and the next OpenDatabase) until its database object and every
+# Releases COM objects; a database file stays open (locked for the next OpenDatabase) until its database object and every
 # view and record of it are released
 function Release([object[]]$objs) {
   foreach ($o in $objs) { if ($null -ne $o) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o.PSObject.BaseObject) } }
@@ -72,8 +71,13 @@ foreach ($culture in $langs.Keys) {
   Release @($view, $db)
   # (the language transform base -> this language)
   $mst = [string](Join-Path $work "$culture.mst")
-  & $torch.FullName -nologo -t language $out $copy -out $mst
-  if ($LASTEXITCODE -ne 0) { throw "merge-msi: torch failed for $culture ($LASTEXITCODE)" }
+  Remove-Item $mst -Force -ErrorAction SilentlyContinue
+  $ref = Call $installer 'OpenDatabase' @([string]$base.FullName, 0)
+  $db = Call $installer 'OpenDatabase' @($copy, 0)
+  if (-not (Call $db 'GenerateTransform' @($ref, $mst))) { throw "merge-msi: no differences for $culture" }
+  # (error conditions and validation 0: applied whatever the product's version or code)
+  [void](Call $db 'CreateTransformSummaryInfo' @($ref, $mst, 0, 0))
+  Release @($db, $ref)
   # (check: the base with the transform must have the language of this version)
   $want = $langs[$culture][0]
   $db = Call $installer 'OpenDatabase' @($out, 0)

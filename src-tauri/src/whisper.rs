@@ -604,8 +604,19 @@ mod engine {
         p.set_print_special(false);
         p.set_print_timestamps(false);
         p.set_progress_callback_safe(move |v: i32| progress(v));
-        let c = cancel.clone();
-        p.set_abort_callback_safe(move || c.load(Ordering::SeqCst));
+        // The abort callback is set with the raw functions: set_abort_callback_safe of whisper-rs 0.16 stores the closure as
+        // Box<Box<dyn FnMut>> but reads it back as the closure itself, so it read random memory and aborted at random ("failed to
+        // encode", error -6). Here whisper.cpp gets a plain C function and a pointer to the flag; the flag lives in `cancel` (an Arc
+        // held by the caller) for longer than state.full, which is synchronous.
+        unsafe extern "C" fn abort_cb(flag: *mut std::ffi::c_void) -> bool {
+            // SAFETY: flag points to the AtomicBool inside `cancel`, alive while state.full runs (see above)
+            unsafe { (*(flag as *const AtomicBool)).load(Ordering::SeqCst) }
+        }
+        // SAFETY: see abort_cb
+        unsafe {
+            p.set_abort_callback(Some(abort_cb));
+            p.set_abort_callback_user_data(Arc::as_ptr(cancel) as *mut std::ffi::c_void);
+        }
         state.full(p, pcm).map_err(|e| anyhow::anyhow!("whisper: {e}"))?;
         let lang_now = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or("").to_string();
         let mut out = Vec::new();
@@ -641,6 +652,7 @@ mod engine {
 #[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
 mod tests {
     use super::engine::*;
+    use std::sync::{atomic::AtomicBool, Arc};
 
     #[test]
     fn resampling_and_cutting() {
@@ -658,5 +670,21 @@ mod tests {
         }
         let cut = cut_point(&buf);
         assert!((25 * 16_000..25 * 16_000 + 8_000).contains(&cut), "{cut}");
+    }
+
+    /// A real transcription, several times in a row (only with E2E_WHISPER_MODEL = path of ggml-tiny.bin and E2E_WHISPER_AUDIO = a WAV
+    /// file with English speech; otherwise it does nothing). Guards against aborts that are not asked for (see recognise).
+    #[test]
+    fn real_transcription() {
+        let (Ok(model), Ok(audio)) = (std::env::var("E2E_WHISPER_MODEL"), std::env::var("E2E_WHISPER_AUDIO")) else { return };
+        if !super::supported() {
+            return;
+        }
+        for _ in 0..5 {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let (segs, lang) = transcribe(audio.as_ref(), model.as_ref(), "", 6, &cancel, Arc::new(|_| {})).expect("transcribed");
+            assert_eq!(lang, "en");
+            assert!(!segs.is_empty());
+        }
     }
 }

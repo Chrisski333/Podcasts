@@ -415,6 +415,27 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         }
         // One show with its episode count (detail page)
         // (auth_user = user name of the login of a private feed, see auth.rs; the password is never given to the UI)
+        // Podcasts and episodes of the subscriptions at a place (since 3.5.1, the name of <podcast:location> compared without case; the
+        // same OpenStreetMap object counts too): { shows: [{ id, title, image_url }], eps: [{ id, title, show_title, image_url }] }, at most
+        // 50 each
+        "shows:byPlace" => {
+            let (name, osm) = (arg_s(a, 0).trim().to_lowercase(), arg_s(a, 1).trim().to_ascii_uppercase());
+            rd(core, move |c| {
+                let cond = "place<>'' AND (lower(json_extract(place, '$.name'))=?1 OR (?2<>'' AND json_extract(place, '$.osm')=?2))";
+                let shows = rows(c, &format!("SELECT id, title, image_url FROM shows WHERE subscribed=1 AND {cond} ORDER BY title COLLATE NOCASE LIMIT 50"), params![name, osm])?;
+                let eps = rows(
+                    c,
+                    &format!(
+                        "SELECT e.id, e.title, s.title AS show_title, COALESCE(e.image_url, s.image_url) AS image_url FROM episodes e JOIN shows s ON s.id=e.show_id
+                         WHERE s.subscribed=1 AND {} ORDER BY e.pub_date DESC LIMIT 50",
+                        cond.replace("place", "e.place")
+                    ),
+                    params![name, osm],
+                )?;
+                Ok(json!({ "shows": shows, "eps": eps }))
+            })
+            .await?
+        }
         "shows:get" => rd(core, move |c| {
             row(c, "SELECT s.*, (SELECT COUNT(*) FROM episodes WHERE show_id=s.id) AS ep_count, (SELECT user FROM feed_auth WHERE show_id=s.id) AS auth_user
                     FROM shows s WHERE id=?", [id])
@@ -684,7 +705,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         // ones of its show)
         "eps:extras" => {
             rd(core, move |c| {
-                let Some(e) = row(c, "SELECT id, show_id, audio_url, mime, is_video, chapters_url, chapters_inline, transcripts, soundbites FROM episodes WHERE id=?", [id])? else {
+                let Some(e) = row(c, "SELECT id, show_id, audio_url, mime, is_video, chapters_url, chapters_inline, transcripts, soundbites, social FROM episodes WHERE id=?", [id])? else {
                     return Ok(Value::Null);
                 };
                 let tr: Vec<Value> = serde_json::from_str(s(&e, "transcripts")).unwrap_or_default();
@@ -699,11 +720,21 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                     "transcript": !tr.is_empty() || local, "localTr": local, "people": people,
                     // (since 3.5.0: the soundbites of the feed, [{ start, dur, title }])
                     "soundbites": serde_json::from_str::<Value>(s(&e, "soundbites")).unwrap_or_else(|_| json!([])),
+                    // (since 3.5.1: the protocol of the place to discuss the episode, '' = none; the comments come with eps:comments)
+                    "social": serde_json::from_str::<Vec<crate::feedparse::Social>>(s(&e, "social")).ok()
+                        .and_then(|l| l.iter().find(|x| x.protocol == "activitypub").or(l.first()).map(|x| x.protocol.clone())).unwrap_or_default(),
                 }))
             })
             .await?
         }
         "eps:chapters" => json!(crate::extras::chapters(core, id).await),
+        // Comments on an episode (see comments.rs, since 3.5.1); arg 1 = true reads them anew
+        "eps:comments" => {
+            if arg_b(a, 1) {
+                crate::comments::forget(Some(id));
+            }
+            crate::comments::of_episode(core, id).await?
+        }
         "eps:transcript" => crate::extras::transcript(core, id).await,
         // Transcripts made on this device (see whisper.rs): state, models, jobs
         "tr:status" => crate::whisper::status(core),

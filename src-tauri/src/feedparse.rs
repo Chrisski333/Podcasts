@@ -602,6 +602,114 @@ pub struct Show {
     pub pod_guid: String,
     /// Podcasts this podcast recommends (<podcast:podroll>)
     pub podroll: Vec<PodrollItem>,
+    /// The place of the podcast (<podcast:location>, since 3.5.1)
+    pub place: Option<Place>,
+    /// Its license (<podcast:license>, since 3.5.1)
+    pub license: Option<License>,
+}
+
+/// A place (Podcasting 2.0): <podcast:location rel="subject" geo="geo:30.2672,-97.7431" osm="R113314">Austin, TX</podcast:location>.
+/// rel 'creator' = where it was made, else what it is about ('subject', the default). lat/lon from the geo URI (RFC 5870), osm = the
+/// OpenStreetMap object (type N/W/R and number, e.g. 'R113314'). name is required.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct Place {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub lat: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub lon: Option<f64>,
+    #[serde(skip_serializing_if = "String::is_empty", default)]
+    pub osm: String,
+    pub rel: String,
+}
+
+/// A license (Podcasting 2.0): <podcast:license url="https://...">cc-by-4.0</podcast:license>. name = the identifier or name as given;
+/// url = the given address, else for the Creative Commons identifiers of SPDX the address of the license ('' = none known).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct License {
+    pub name: String,
+    pub url: String,
+}
+
+/// A place to discuss an episode (<podcast:socialInteract protocol="activitypub" uri="https://host/@user/123" accountId="@user@host"
+/// accountUrl="https://host/@user" priority="1"/>, since 3.5.1). protocol 'disabled' = the podcaster switched comments off.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct Social {
+    pub protocol: String,
+    pub uri: String,
+    pub account: String,
+    pub priority: i64,
+}
+
+/// The place of a channel or item (the first <podcast:location> with a name)
+fn place(el: &El) -> Option<Place> {
+    let l = el.children("podcast:location").find(|l| !strip_tags(&l.text()).trim().is_empty())?;
+    let name: String = strip_tags(&l.text()).trim().chars().take(120).collect();
+    // geo:lat,lon[,alt][;params]
+    let (mut lat, mut lon) = (None, None);
+    if let Some(g) = l.attr("geo").map(str::trim).and_then(|g| g.get(..4).filter(|p| p.eq_ignore_ascii_case("geo:")).map(|_| &g[4..])) {
+        let nums: Vec<Option<f64>> = g.split(';').next().unwrap_or("").split(',').take(2).map(|x| x.trim().parse::<f64>().ok()).collect();
+        if let [Some(a), Some(b)] = nums[..]
+            && (-90.0..=90.0).contains(&a)
+            && (-180.0..=180.0).contains(&b)
+        {
+            (lat, lon) = (Some(a), Some(b));
+        }
+    }
+    let osm = l
+        .attr("osm")
+        .map(|o| o.trim().split('#').next().unwrap_or("").to_ascii_uppercase())
+        .filter(|o| o.len() > 1 && matches!(&o[..1], "N" | "W" | "R") && o[1..].bytes().all(|b| b.is_ascii_digit()) && o.len() < 16)
+        .unwrap_or_default();
+    let rel = if l.attr("rel").is_some_and(|r| r.trim().eq_ignore_ascii_case("creator")) { "creator" } else { "subject" };
+    Some(Place { name, lat, lon, osm, rel: rel.into() })
+}
+
+/// The license of a channel or item
+fn license(el: &El) -> Option<License> {
+    let l = el.child("podcast:license")?;
+    let name: String = strip_tags(&l.text()).trim().chars().take(120).collect();
+    if name.is_empty() {
+        return None;
+    }
+    let url = web_url(l.attr("url")).unwrap_or_else(|| cc_url(&name));
+    Some(License { name, url })
+}
+
+/// Address of a Creative Commons license by its SPDX identifier (e.g. 'cc-by-sa-4.0', 'CC0-1.0'); '' for other names
+fn cc_url(id: &str) -> String {
+    let id = id.trim().to_ascii_lowercase();
+    if let Some(v) = id.strip_prefix("cc0-") {
+        return if v == "1.0" { "https://creativecommons.org/publicdomain/zero/1.0/".into() } else { String::new() };
+    }
+    let Some(rest) = id.strip_prefix("cc-") else { return String::new() };
+    let Some((kind, ver)) = rest.rsplit_once('-') else { return String::new() };
+    let kinds = ["by", "by-sa", "by-nd", "by-nc", "by-nc-sa", "by-nc-nd"];
+    if kinds.contains(&kind) && ["1.0", "2.0", "2.5", "3.0", "4.0"].contains(&ver) {
+        format!("https://creativecommons.org/licenses/{kind}/{ver}/")
+    } else {
+        String::new()
+    }
+}
+
+/// The places to discuss an item, by priority (at most 5; those without a web address are left out unless comments are 'disabled')
+fn social(it: &El) -> Vec<Social> {
+    let mut out: Vec<Social> = it
+        .children("podcast:socialInteract")
+        .filter_map(|s| {
+            let protocol = s.attr("protocol").unwrap_or("").trim().to_ascii_lowercase();
+            let uri = web_url(s.attr("uri")).unwrap_or_default();
+            if protocol.is_empty() || (uri.is_empty() && protocol != "disabled") {
+                return None;
+            }
+            let account = s.attr("accountId").unwrap_or("").trim().chars().take(100).collect();
+            let priority = s.attr("priority").and_then(|p| p.trim().parse::<i64>().ok()).unwrap_or(i64::MAX);
+            Some(Social { protocol: protocol.chars().take(30).collect(), uri, account, priority })
+        })
+        .take(5)
+        .collect();
+    out.sort_by_key(|s| s.priority);
+    out
 }
 
 /// A podcast recommended in the podroll of a feed (<podcast:podroll><podcast:remoteItem feedGuid=".." feedUrl=".."/>). At least one of
@@ -645,6 +753,10 @@ pub struct Episode {
     pub alternates: Vec<crate::alternates::Alternate>,
     /// Short parts of the episode the podcast recommends (<podcast:soundbite>, since 3.5.0)
     pub soundbites: Vec<Soundbite>,
+    /// Place, license and the places to discuss the episode (since 3.5.1)
+    pub place: Option<Place>,
+    pub license: Option<License>,
+    pub social: Vec<Social>,
 }
 
 /// A soundbite (Podcasting 2.0): a short part of an episode that the podcast picked, e.g. for sharing or as a preview:
@@ -922,6 +1034,8 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
         live: live_items(ch),
         pod_guid: Some(ch.ctext("podcast:guid").trim().to_ascii_lowercase()).filter(|g| is_guid(g)).unwrap_or_default(),
         podroll: podroll(ch),
+        place: place(ch),
+        license: license(ch),
     };
     let mut episodes = Vec::new();
     for it in ch.children("item") {
@@ -973,6 +1087,9 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
             persons: persons(it),
             alternates: alts,
             soundbites: soundbites(it),
+            place: place(it),
+            license: license(it),
+            social: social(it),
         });
     }
     // Video podcast if one of the 5 newest episodes is a video
@@ -983,7 +1100,7 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
 /// Fingerprint of a feed: SHA-1 of its text plus PARSER_VERSION. If a feed has the same fingerprint as at its last update, nothing in it
 /// changed: it is then neither read nor written again (most feeds do not change between two updates, and most servers do not support
 /// conditional requests). PARSER_VERSION is raised whenever the reading of feeds changes, so that every feed is read anew once.
-const PARSER_VERSION: &str = "3.5.0";
+const PARSER_VERSION: &str = "3.5.1";
 pub fn fingerprint(xml: &str) -> String {
     let mut h = Sha1::new();
     h.update(PARSER_VERSION.as_bytes());
@@ -1113,6 +1230,36 @@ mod tests {
     }
 
     /// Other versions of the media file (<podcast:alternateEnclosure>, also under another prefix) and the size of the main file
+    /// Place, license (with the address of a Creative Commons identifier) and the places to discuss an episode
+    #[test]
+    fn place_license_and_comments() {
+        let x = r#"<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>T</title>
+            <podcast:location geo="geo:30.2672,-97.7431;u=350" osm="r113314">Austin, TX</podcast:location>
+            <podcast:license>CC-BY-SA-4.0</podcast:license>
+            <item><title>E</title><enclosure url="https://example.org/a.mp3" type="audio/mpeg"/>
+            <podcast:location rel="creator" geo="geo:200,1" osm="X12">Studio</podcast:location>
+            <podcast:license url="https://example.org/terms">All rights reserved</podcast:license>
+            <podcast:socialInteract protocol="bluesky" uri="https://bsky.app/profile/a/post/1" priority="2"/>
+            <podcast:socialInteract protocol="activitypub" uri="https://example.social/@pod/123" accountId="@pod@example.social" priority="1"/>
+            <podcast:socialInteract protocol="activitypub" uri="ftp://no"/>
+            </item>
+            <item><title>F</title><enclosure url="https://example.org/b.mp3" type="audio/mpeg"/><podcast:license>my own</podcast:license>
+            <podcast:socialInteract protocol="disabled"/></item></channel></rss>"#;
+        let f = parse(x).expect("feed");
+        assert_eq!(f.show.place, Some(Place { name: "Austin, TX".into(), lat: Some(30.2672), lon: Some(-97.7431), osm: "R113314".into(), rel: "subject".into() }));
+        assert_eq!(f.show.license, Some(License { name: "CC-BY-SA-4.0".into(), url: "https://creativecommons.org/licenses/by-sa/4.0/".into() }));
+        let e = &f.episodes[0];
+        assert_eq!(e.place, Some(Place { name: "Studio".into(), lat: None, lon: None, osm: String::new(), rel: "creator".into() }));
+        assert_eq!(e.license.as_ref().map(|l| l.url.as_str()), Some("https://example.org/terms"));
+        assert_eq!(e.social.iter().map(|s| (s.protocol.as_str(), s.account.as_str())).collect::<Vec<_>>(), [("activitypub", "@pod@example.social"), ("bluesky", "")]);
+        let e = &f.episodes[1];
+        assert_eq!(e.license, Some(License { name: "my own".into(), url: String::new() }));
+        assert_eq!(e.social.len(), 1);
+        assert_eq!(e.social[0].protocol, "disabled");
+        assert_eq!(cc_url("cc0-1.0"), "https://creativecommons.org/publicdomain/zero/1.0/");
+        assert_eq!(cc_url("cc-by-9.9"), "");
+    }
+
     #[test]
     fn soundbites_of_an_item() {
         let x = r#"<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>T</title><item><title>E</title>

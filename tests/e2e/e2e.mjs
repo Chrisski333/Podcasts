@@ -51,9 +51,12 @@ const feed = (n) => `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
 <title>Test podcast ${n}</title><description>Feed ${n} of the test</description><itunes:author>Tester</itunes:author><language>de</language>
 <itunes:category text="Science"/><itunes:image href="http://127.0.0.1:${port}/img/${n}.png"/>
+${n === 2 ? '<podcast:location geo="geo:52.52,13.405" osm="R62422">Berlin</podcast:location><podcast:license>cc-by-4.0</podcast:license>' : ''}
 ${[1, 2, 3].map((i) => `<item><title>Episode ${n}.${i}</title><guid>t${n}-e${i}</guid><pubDate>${new Date(Date.now() - i * 864e5).toUTCString()}</pubDate>
 <description>Description of episode ${n}.${i}</description><enclosure url="http://127.0.0.1:${port}/a/${n}-${i}.wav" type="audio/wav" length="${AUDIO.length}"/>
 ${n === 2 && i === 1 ? `<podcast:soundbite startTime="0.4" duration="1">Best bit</podcast:soundbite><podcast:soundbite startTime="1" duration="1"/>` : ''}
+${n === 2 && i === 1 ? `<podcast:location rel="creator">berlin</podcast:location><podcast:socialInteract protocol="activitypub" uri="http://127.0.0.1:${port}/@pod/42" accountId="@pod@127.0.0.1" priority="1"/>` : ''}
+${n === 2 && i === 2 ? '<podcast:socialInteract protocol="disabled"/>' : ''}
 ${n === 2 && i === 1 ? `<podcast:alternateEnclosure type="audio/wav" bitrate="8000" length="2000" title="Small"><podcast:source uri="http://127.0.0.1:${port}/a/2-1-small.wav"/></podcast:alternateEnclosure>` : ''}
 <itunes:duration>2</itunes:duration></item>`).join('\n')}
 </channel></rss>`;
@@ -115,8 +118,19 @@ try {
 const feed14 = () => feed(14).replace(/<item>[\s\S]*<\/item>/, `<item><title>Spoken words</title><guid>t14-speech</guid><pubDate>${new Date().toUTCString()}</pubDate>
 <enclosure url="http://127.0.0.1:${port}/speech.wav" type="audio/wav" length="${SPEECH.length}"/><itunes:duration>6</itunes:duration></item>`);
 const pfeed = (n) => feed(n).replace(`Test podcast ${n}`, `Private ${n}`).replaceAll('/a/', '/pa/');
+// A tiny Mastodon-style server for the comments (since 3.5.1): post 42 and its thread (two replies to it, one reply to a reply)
+const acct = (u) => ({ username: u, display_name: u === 'pod' ? 'The Podcast' : '', acct: u + '@127.0.0.1', avatar_static: `http://127.0.0.1:${port}/img/1.png`, url: `http://127.0.0.1:${port}/@${u}` });
+const status = (id, to, u, html, extra = {}) => ({ id, in_reply_to_id: to, created_at: '2026-01-02T10:00:00Z', url: `http://127.0.0.1:${port}/@${u}/${id}`, content: html,
+  spoiler_text: '', sensitive: false, replies_count: 0, favourites_count: 1, account: acct(u), ...extra });
+const COMMENTS = () => ({
+  root: status('42', null, 'pod', '<p>New episode: what do you think?</p>'),
+  context: { ancestors: [], descendants: [status('43', '42', 'anna', '<p>Great episode!<script>alert(1)</script></p>'), status('44', '43', 'ben', '<p>Agreed</p>'),
+    status('45', '42', 'cara', '<p>Spoiler inside</p>', { spoiler_text: 'About the ending' })] },
+});
 const server = http.createServer((req, res) => {
   let m;
+  if (req.url === '/api/v1/statuses/42') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(COMMENTS().root)); return; }
+  if (req.url === '/api/v1/statuses/42/context') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(COMMENTS().context)); return; }
   if (/^\/(p\d+\.xml|pa\/)/.test(req.url) && req.headers.authorization !== AUTH) { res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }); res.end(); }
   else if ((m = /^\/p(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(pfeed(+m[1])); }
   else if (/^\/pa\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
@@ -736,6 +750,59 @@ try {
   for (let k = 0; k < 40 && !(clip && clip.paused && clip.t > 1); k++) { await sleep(150); clip = await A.d.executeScript('return { paused: media.paused, t: media.currentTime, id: state.ep && state.ep.id, clip: !!state.clip }'); }
   assert.ok(clip.paused && clip.id === e2(1).id && !clip.clip && clip.t >= 1.3 && clip.t < 1.95, 'stopped at the end of the part: ' + JSON.stringify(clip));
   await A.d.executeScript('closeOverlay()');
+
+  /* 5f10b. equalizer (since 3.5.1): presets, the five sliders, a moved slider makes the curve the own one; the Web Audio chain */
+  step('equalizer');
+  await A.d.executeAsyncScript('const done = arguments[0]; settingsTab = "pod"; openSettings().then(() => setTimeout(done, 300));');
+  const eqSel = await A.d.executeScript(`const s = document.querySelector('.eq-box select'); return { v: s.value, opts: [...s.options].map((o) => o.textContent), sliders: document.querySelectorAll('.eq-box input[type=range]').length,
+    off: document.querySelector('.eq-box input[type=range]').disabled }`);
+  assert.deepEqual(eqSel, { v: 'off', opts: ['Off', 'Clearer speech', 'Less bass', 'More bass', 'Headphones', 'Small speakers', 'Custom'], sliders: 5, off: true });
+  await A.d.executeAsyncScript(`const done = arguments[0]; const s = document.querySelector('.eq-box select'); s.value = 'lessBass'; s.dispatchEvent(new Event('change')); setTimeout(done, 500);`);
+  assert.equal((await call(A.d, 'settings.get')).eq, 'lessBass');
+  const eqOn = await A.d.executeScript(`return { gains: sound.eq && sound.eq.bands.map((b) => b.gain.value), types: sound.eq && sound.eq.bands.map((b) => b.type), vals: [...document.querySelectorAll('.eq-box .eq-v')].map((x) => x.textContent) }`);
+  assert.deepEqual(eqOn, { gains: [-9, -4, 0, 0, 0], types: ['lowshelf', 'peaking', 'peaking', 'peaking', 'highshelf'], vals: ['−9 dB', '−4 dB', '0 dB', '0 dB', '0 dB'] });
+  await A.d.executeScript(`document.querySelector('.eq-box').scrollIntoView({ block: 'center' })`);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'equalizer.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeAsyncScript(`const done = arguments[0]; const r = document.querySelectorAll('.eq-box input[type=range]')[4]; r.value = '5'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); setTimeout(done, 500);`);
+  const eqSet = await call(A.d, 'settings.get');
+  assert.deepEqual([eqSet.eq, eqSet.eqBands], ['custom', [-9, -4, 0, 0, 5]]);
+  assert.equal(await A.d.executeScript(`return document.querySelector('.eq-box select').value`), 'custom');
+  // (values out of range are clamped by the core)
+  await call(A.d, 'settings.set', { eqBands: [30, -30, 0.4, 0, 1] });
+  assert.deepEqual((await call(A.d, 'settings.get')).eqBands, [12, -12, 0, 0, 1]);
+  await call(A.d, 'settings.set', { eq: 'off', eqBands: [0, 0, 0, 0, 0] });
+  await A.d.executeScript('SET.eq = "off"; soundApply(); closeOverlay()');
+
+  /* 5f10c. place and license (since 3.5.1): buttons on the podcast page and in the episode window, 'More from this place' */
+  step('place and license');
+  const show2 = await call(A.d, 'shows.get', e2(1).show_id);
+  assert.deepEqual([JSON.parse(show2.place), JSON.parse(show2.license)], [{ name: 'Berlin', lat: 52.52, lon: 13.405, osm: 'R62422', rel: 'subject' },
+    { name: 'cc-by-4.0', url: 'https://creativecommons.org/licenses/by/4.0/' }]);
+  await A.d.executeAsyncScript(`const done = arguments[0]; go({ name: 'show', id: ${e2(1).show_id} }); setTimeout(done, 800);`);
+  assert.deepEqual(await A.d.executeScript(`return [...document.querySelectorAll('.meta-row .meta-chip')].map((x) => x.textContent)`), ['Place: Berlin', 'License: cc-by-4.0']);
+  await A.d.executeAsyncScript(`const done = arguments[0]; openPlace({ name: 'Berlin', osm: 'R62422' }).then(() => setTimeout(done, 300));`);
+  const place = await A.d.executeScript(`return { h: document.querySelector('.place-sheet h2').textContent.trim(), items: [...document.querySelectorAll('.place-sheet .place-t b')].map((x) => x.textContent) }`);
+  // (the podcast by its place and its first episode by the same name in other letter case)
+  assert.deepEqual(place, { h: 'Berlin', items: ['Test podcast 2', 'Episode 2.1'] });
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'place.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript('closeOverlay()');
+
+  /* 5f10d. comments (since 3.5.1): loaded only after a click, the post and its replies by depth, a content warning, 'disabled' */
+  step('comments');
+  await A.d.executeAsyncScript(`const done = arguments[0]; openEpisode(${e2(1).id}).then(() => setTimeout(done, 700));`);
+  assert.deepEqual(await A.d.executeScript(`return [...document.querySelectorAll('.sheet .meta-chip')].map((x) => x.textContent)`), ['Made in: berlin']);
+  assert.equal(await A.d.executeScript(`return document.querySelectorAll('.sheet .cm-i').length`), 0, 'nothing loaded before the click');
+  await A.d.executeScript(`document.querySelector('.sheet .cm-show').click()`);
+  let cms = null;
+  for (let k = 0; k < 30 && !(cms && cms.length); k++) { await sleep(150); cms = await A.d.executeScript(`return [...document.querySelectorAll('.sheet .cm-i')].map((x) => [x.querySelector('.cm-who b').textContent, getComputedStyle(x).getPropertyValue('--d').trim(), x.querySelector('.cm-t').textContent])`); }
+  assert.deepEqual(cms, [['The Podcast', '0', 'New episode: what do you think?'], ['anna', '1', 'Great episode!'], ['ben', '2', 'Agreed'], ['cara', '1', 'Spoiler inside']]);
+  assert.deepEqual(await A.d.executeScript(`return { script: document.querySelectorAll('.sheet .cm-t script').length, cw: document.querySelector('.sheet .cm-cw summary').textContent, n: document.querySelector('.sheet .cm-n').textContent,
+    open: [...document.querySelectorAll('.sheet .cm-act .btn')].map((b) => b.textContent) }`), { script: 0, cw: 'About the ending', n: '3 replies', open: ['Open on 127.0.0.1', 'Reload'] });
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'comments.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript('closeOverlay()');
+  const cmOff = await call(A.d, 'eps.comments', e2(2).id);
+  assert.deepEqual([cmOff.protocol, cmOff.disabled], ['disabled', true]);
+  assert.equal((await call(A.d, 'eps.comments', e2(3).id)).protocol, '');
 
   /* 5f11. mini player and tray icon (since 3.5.0): the window becomes small with only the player, and back; the tray setting */
   step('mini player and tray icon');

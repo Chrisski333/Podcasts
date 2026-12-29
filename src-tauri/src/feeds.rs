@@ -226,6 +226,14 @@ fn dup_result(d: (i64, String)) -> Value {
 ///     removed, the others keep their id (so that a running live stream, played through the media server by that id, goes on).
 ///
 /// Returns (show id, ids of the newly added episodes).
+/// JSON of an optional value ('' for none) - for the columns place and license
+fn opt_json<T: serde::Serialize>(v: &Option<T>) -> Result<String> {
+    Ok(match v {
+        Some(v) => serde_json::to_string(v)?,
+        None => String::new(),
+    })
+}
+
 pub fn apply_feed(c: &Connection, feed_url: &str, f: &Feed, etag: Option<&str>, lm: Option<&str>, subscribe: bool) -> Result<(i64, Vec<i64>)> {
     let now = now_ms();
     tx(c, |c| {
@@ -244,11 +252,11 @@ pub fn apply_feed(c: &Connection, feed_url: &str, f: &Feed, etag: Option<&str>, 
         exec(
             c,
             "UPDATE shows SET title=?, author=?, description=?, image_url=?, link=?, cats=?, language=?, copyright=?, is_video=?, subscribed=?,
-               added_at=CASE WHEN ?=1 AND subscribed=0 THEN ? ELSE added_at END, last_refresh=?, etag=?, last_modified=?, funding=?, pod_guid=?, podroll=? WHERE id=?",
+               added_at=CASE WHEN ?=1 AND subscribed=0 THEN ? ELSE added_at END, last_refresh=?, etag=?, last_modified=?, funding=?, pod_guid=?, podroll=?, place=?, license=? WHERE id=?",
             params![
                 keep("title", &s.title), keep("author", &s.author), keep("description", &s.description), s.image, s.link, cats,
                 keep("language", &s.language), keep("copyright", &s.copyright), s.is_video as i64, sub, sub, now, now, etag, lm,
-                serde_json::to_string(&s.funding)?, s.pod_guid, serde_json::to_string(&s.podroll)?, id
+                serde_json::to_string(&s.funding)?, s.pod_guid, serde_json::to_string(&s.podroll)?, opt_json(&s.place)?, opt_json(&s.license)?, id
             ],
         )?;
         // Live broadcasts: those no longer in the feed are removed, the others updated or added (by guid, keeping their id)
@@ -270,19 +278,22 @@ pub fn apply_feed(c: &Connection, feed_url: &str, f: &Feed, etag: Option<&str>, 
         {
             let mut ins = c.prepare_cached(
                 "INSERT INTO episodes(show_id, guid, title, snippet, description, pub_date, duration, audio_url, mime, is_video, image_url, season,
-                   episode_no, chapters_url, chapters_inline, transcripts, season_name, ep_type, alternates, enc_len, soundbites)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   episode_no, chapters_url, chapters_inline, transcripts, season_name, ep_type, alternates, enc_len, soundbites,
+                   place, license, social)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(show_id, guid) DO UPDATE SET title=excluded.title, snippet=excluded.snippet, description=excluded.description,
                    audio_url=excluded.audio_url, mime=excluded.mime, is_video=excluded.is_video,
                    duration=CASE WHEN excluded.duration>0 THEN excluded.duration ELSE duration END,
                    chapters_url=excluded.chapters_url, chapters_inline=excluded.chapters_inline, transcripts=excluded.transcripts,
                    season=excluded.season, episode_no=excluded.episode_no, season_name=excluded.season_name, ep_type=excluded.ep_type,
-                   alternates=excluded.alternates, enc_len=excluded.enc_len, soundbites=excluded.soundbites
+                   alternates=excluded.alternates, enc_len=excluded.enc_len, soundbites=excluded.soundbites,
+                   place=excluded.place, license=excluded.license, social=excluded.social
                  WHERE title<>excluded.title OR audio_url<>excluded.audio_url OR description<>excluded.description
                    OR chapters_url IS NOT excluded.chapters_url OR chapters_inline IS NOT excluded.chapters_inline
                    OR transcripts IS NOT excluded.transcripts OR season IS NOT excluded.season OR episode_no IS NOT excluded.episode_no
                    OR season_name IS NOT excluded.season_name OR ep_type<>excluded.ep_type OR alternates<>excluded.alternates
-                   OR enc_len<>excluded.enc_len OR soundbites<>excluded.soundbites",
+                   OR enc_len<>excluded.enc_len OR soundbites<>excluded.soundbites
+                   OR place<>excluded.place OR license<>excluded.license OR social<>excluded.social",
             )?;
             for e in &f.episodes {
                 let chapters = if e.chapters.is_empty() { None } else { Some(serde_json::to_string(&e.chapters)?) };
@@ -290,9 +301,10 @@ pub fn apply_feed(c: &Connection, feed_url: &str, f: &Feed, etag: Option<&str>, 
                 let mime = if e.mime.is_empty() { None } else { Some(&e.mime) };
                 let alts = serde_json::to_string(&e.alternates)?;
                 let bites = serde_json::to_string(&e.soundbites)?;
+                let (place, lic, social) = (opt_json(&e.place)?, opt_json(&e.license)?, serde_json::to_string(&e.social)?);
                 ins.execute(params![
                     id, e.guid, e.title, e.snippet, e.description, e.pub_date, e.duration, e.url, mime, e.is_video as i64, e.image, e.season,
-                    e.episode_no, e.chapters_url, chapters, trs, e.season_name, e.ep_type, alts, e.len, bites
+                    e.episode_no, e.chapters_url, chapters, trs, e.season_name, e.ep_type, alts, e.len, bites, place, lic, social
                 ])?;
             }
         }

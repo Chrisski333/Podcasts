@@ -253,7 +253,7 @@ impl Core {
             "interval": g("interval"), "onStart": g("onStart"), "autoDeleteDl": g("autoDeleteDl"), "discoverOn": g("discoverOn"),
             "latestRange": g("latestRange"), "confirmUnsub": g("confirmUnsub"), "notifyNew": g("notifyNew"), "notifyDl": g("notifyDl"),
             "notifyNext": g("notifyNext"), "syncDir": g("syncDir"), "syncSettings": g("syncSettings"), "updateCheck": g("updateCheck"), "updateAuto": g("updateAuto"), "canUpdate": crate::update::can_install(),
-            "homeOn": g("homeOn"), "recExternal": g("recExternal"), "podroll": g("podroll"), "queueMax": g("queueMax"), "queueDl": g("queueDl"), "tray": g("tray"), "closeToTray": g("closeToTray"), "startView": g("startView"), "autoDeleteDays": g("autoDeleteDays"),
+            "homeOn": g("homeOn"), "recExternal": g("recExternal"), "podroll": g("podroll"), "queueMax": g("queueMax"), "queueDl": g("queueDl"), "eq": g("eq"), "eqBands": g("eqBands"), "tray": g("tray"), "closeToTray": g("closeToTray"), "startView": g("startView"), "autoDeleteDays": g("autoDeleteDays"),
             "dlKeepN": g("dlKeepN"), "dlMaxGB": g("dlMaxGB"), "dlNoMetered": g("dlNoMetered"), "dlTimeOn": g("dlTimeOn"),
             "dlFrom": g("dlFrom"), "dlTo": g("dlTo"), "dirSource": g("dirSource"), "piAvailable": crate::directory::pi_available(),
             "historyOn": g("historyOn"), "reviewHide": g("reviewHide"), "trIndex": g("trIndex"),

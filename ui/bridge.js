@@ -40,6 +40,8 @@
       refresh: inv('shows:refresh'), latestEp: inv('shows:latestEp'), info: inv('shows:info'), update: inv('shows:update'),
       resetInfo: inv('shows:resetInfo'), markAllPlayed: inv('shows:markAllPlayed'), search: inv('shows:search'),
       seasons: inv('shows:seasons'),
+      // podcasts and episodes of the subscriptions at a place (since 3.5.1)
+      byPlace: inv('shows:byPlace'),
     },
     // Login of private feeds (see auth.rs): ids of the shows with a login; set (show, user, password) - an empty user removes it
     auth: { shows: inv('auth:shows'), set: inv('auth:set') },
@@ -57,6 +59,7 @@
     eps: {
       count: inv('eps:count'), range: inv('eps:range'), get: inv('eps:get'), progress: inv('eps:progress'), setPlayed: inv('eps:setPlayed'),
       setSaved: inv('eps:setSaved'), setRating: inv('eps:setRating'), setNote: inv('eps:setNote'), alternates: inv('eps:alternates'), setAlt: inv('eps:setAlt'), ratedShows: inv('eps:ratedShows'), setKeep: inv('eps:setKeep'), extras: inv('eps:extras'), chapters: inv('eps:chapters'),
+      comments: inv('eps:comments'),
       transcript: inv('eps:transcript'), trIndex: inv('trindex:status'),
     },
     people: { show: inv('people:show'), get: inv('people:get') },

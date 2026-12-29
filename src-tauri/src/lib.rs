@@ -27,6 +27,7 @@ pub mod candidates;
 pub mod cast;
 pub mod cleaner;
 pub mod commands;
+pub mod comments;
 pub mod core;
 pub mod db;
 pub mod directory;

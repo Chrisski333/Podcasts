@@ -125,7 +125,7 @@ npm run e2e                     # end-to-end test of the real program (Linux: ne
 The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
 playback through the local media server, queue, playlists, smart playlists, ratings and favorites, adding new episodes to Up Next by
-themselves, groups, notes, versions of an episode, soundbites, the mini player, the tray setting, importing a podcast list, transcripts made on the device (with E2E_WHISPER_MODEL = path of
+themselves, groups, notes, versions of an episode, soundbites, the mini player, the tray setting, importing a podcast list, the equalizer, place and license, comments (from a local Mastodon-style server), transcripts made on the device (with E2E_WHISPER_MODEL = path of
 ggml-tiny.bin), the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
@@ -230,6 +230,24 @@ program, so a change in `ui/` needs a new build.
   "Import playlist…" in "Playlists" makes a new playlist of a podcast list: podcasts not known yet are loaded without subscribing them
   (at most 50 per list; the clean-up keeps them while their episodes are in a playlist), the episodes are found by their guid, and
   missing ones are reported.
+- **Equalizer** (since 3.5.1; settings `eq` - a preset, `off` by default - and `eqBands`, both per device): Settings → Podcasts →
+  Playback offers the presets "Clearer speech", "Less bass", "More bass", "Headphones" and "Small speakers" and five sliders (low shelf
+  100 Hz, peaks at 300 Hz, 1 kHz and 3 kHz, high shelf 8 kHz; -12 to +12 dB each) - moving one makes the curve the own one ("Custom").
+  The filters are Web Audio `BiquadFilterNode`s in the same chain as "Clearer voices" and "Even out loudness" (section "Sound" in
+  `app.js`), with a gain in front that lowers the level by part of the largest lift so that nothing clips; while a slider moves only
+  the gains change, without rebuilding the chain.
+- **Place and license** (since 3.5.1; columns `place` and `license` of `shows` and `episodes`, JSON or `''`): Podcasting 2.0
+  `<podcast:location rel=".." geo="geo:lat,lon" osm="R123">name</podcast:location>` and `<podcast:license url="..">id</podcast:license>`
+  appear as buttons on the podcast page and in the episode window. The place offers the map (OpenStreetMap in the browser, by its OSM
+  object or coordinates) and "More from this place" (`shows:byPlace`: subscribed podcasts and their episodes with the same place name
+  or OSM object); the license opens its text (the given address, or for the SPDX ids of Creative Commons licenses that of the license).
+- **Comments** (since 3.5.1; `src-tauri/src/comments.rs`, column `episodes.social`): Podcasting 2.0 `<podcast:socialInteract
+  protocol=".." uri=".." accountId=".." priority=".."/>` names a post on a social network where the episode is discussed. The episode
+  window and "Now Playing" get a section "Comments"; only a click on "Show comments" asks the server (`eps:comments`). For the protocol
+  `activitypub` the post and its replies are read without an account through the public Mastodon API (`/api/v1/statuses/<id>` and
+  `/context`; Mastodon, GoToSocial, Akkoma/Pleroma) and shown read-only, indented by their depth in the thread (at most 300 replies,
+  kept 5 minutes); other networks and posts that cannot be read get a link to open them in the browser, where one can also reply.
+  `protocol="disabled"` shows that the podcaster switched comments off.
 - **Versions of an episode** (since 3.4.2; `src-tauri/src/alternates.rs`, columns `episodes.alternates` - JSON of the versions -,
   `alt_choice`, `media_url`, `enc_len`): feeds may offer an episode in other versions (Podcasting 2.0 `<podcast:alternateEnclosure>` with
   `<podcast:source>`), e.g. a smaller Opus file, a higher quality, a video or another language. Settings → Downloads → "Preferred version
@@ -514,6 +532,7 @@ src-tauri/src/
   groups.rs           groups of the podcasts: clean names, list, rename/merge, delete
   alternates.rs       other versions of the media file: which file is played and downloaded
   playlistshare.rs    sharing playlists: podcast lists (Podcasting 2.0) and M3U8 out, podcast lists in
+  comments.rs         comments on episodes (<podcast:socialInteract>, Mastodon API for ActivityPub posts)
   whisper.rs          transcripts made on this device: models, queue, decoding, speech recognition
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)

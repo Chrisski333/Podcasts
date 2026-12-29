@@ -105,6 +105,9 @@ const ICONS = {
   // (own note of an episode)
   note: `<path ${S} d="M6 3.5h9l3.5 3.5v13.5H6z M14.5 3.5V7.5h4 M9 12h6.5 M9 15.5h4.5"/>`,
   star: `<path ${S} d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>`,
+  comment: `<path ${S} d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>`,
+  place: `<path ${S} d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle ${S} cx="12" cy="10" r="2.2"/>`,
+  license: `<circle ${S} cx="12" cy="12" r="9"/><path ${S} d="M14.8 9.6a3.4 3.4 0 1 0 0 4.8"/>`,
   link: `<path ${S} d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>`,
   volume: `<path ${S} d="M4 9.5v5h4l5 4v-13l-5 4zM16.5 9a4 4 0 0 1 0 6"/>`,
   refresh: `<path ${S} d="M20 11a8 8 0 1 0-2 5.5M20 4v7h-7"/>`,
@@ -1350,6 +1353,8 @@ async function openEpisode(id) {
           h('button', { class: 'btn sec', onclick: () => api.dl.start(e.id) }, ic('download', 16), t('d.dl'))))),
     noteBox(e),
     altRow(e),
+    // (place and license of the episode, else those of the podcast are not repeated here)
+    metaRow(e),
     h('div', { class: 'rich' }, sanitize(e.description)));
   overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
   // Chapters / transcript (open the side panel) and the people of the episode, as soon as known
@@ -1364,6 +1369,8 @@ async function openEpisode(id) {
   if (x.transcript) btns.append(h('button', { class: 'btn sec', onclick: () => { closeOverlay(); openPanel('transcript', e.id); } }, ic('transcript', 16), t('p.transcript')));
   // soundbites of the feed (since 3.5.0): above the description
   if (x.soundbites && x.soundbites.length) sheet.querySelector('.rich').before(h('div', { class: 'sb-box' }, h('div', { class: 'alt-l' }, ic('volume', 14), t('sb.title')), soundbiteList(x.soundbites, e.id)));
+  // comments (since 3.5.1): after the description
+  if (x.social) sheet.querySelector('.rich').after(h('div', { class: 'cm-box' }, h('div', { class: 'alt-l' }, ic('comment', 14), t('cm.title')), commentsBox(e.id, x.social)));
   // (no transcript: one can be made on this device, see whisper.rs)
   else if (!MOBILE && (trLocal.status || (await loadTrStatus())) && trSupported() && sheet.isConnected) btns.append(trButton(e));
   // (bookmarks of this episode: opens them in the side panel)
@@ -1935,6 +1942,8 @@ const VIEWS = {
       }
       // soundbites of the feed (since 3.5.0)
       if (x && x.soundbites && x.soundbites.length) page.append(h('div', null, h('h2', { class: 'sec' }, t('sb.title')), h('div', { class: 'np-box' }, soundbiteList(x.soundbites, e.id))));
+      // comments (since 3.5.1)
+      if (x && x.social) page.append(h('div', null, h('h2', { class: 'sec' }, t('cm.title')), h('div', { class: 'np-box' }, commentsBox(e.id, x.social))));
       if (x && x.transcript) {
         const host = h('div', null, h('h2', { class: 'sec' }, t('p.transcript')), h('div', { class: 'np-box np-tr' }, h('div', { class: 'empty sm' }, t('ch.loading'))));
         page.append(host);
@@ -2101,7 +2110,7 @@ const VIEWS = {
             h('button', { class: 'btn sec', onclick: async () => { toast(t('show.refreshing')); try { await api.shows.refresh(s.id); toast(t('show.refreshed')); } catch (e) { toast(t('show.error', { e: errText(e) })); } } }, ic('refresh', 16), t('show.refresh')),
             subscribed ? auto : null,
             subscribed ? h('button', { class: 'btn sec', onclick: async () => { await api.shows.markAllPlayed(s.id); } }, t('show.markAll')) : null))),
-      peopleHost, fundingRow(s), liveHost, trailerHost, rollHost,
+      peopleHost, fundingRow(s), metaRow(s), liveHost, trailerHost, rollHost,
       h('div', { class: 'page-h', style: 'margin-top:8px' }, h('h2', { class: 'sec', style: 'margin:0' }, t('show.eps', { n: s.ep_count })), q ? h('span', { class: 'sub' }, searchSub(q)) : null),
       seasonHost, listHost);
     main.append(page);
@@ -2629,6 +2638,43 @@ el.sleep.onclick = () => {
 // The 'Up next' button opens the queue
 el.queue.onclick = () => go({ name: 'nowplaying' });
 
+/* ---- Settings of the equalizer (tab 'Podcasts', section 'Playback') ---- */
+// (row and sel: the helpers of the settings window, see openSettings)
+// dB value of a band as shown ('+3 dB', '−9 dB' with a real minus sign)
+const fmtDb = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + ' dB';
+function eqSection(row, sel) {
+  const host = h('div', { class: 'eq-box' });
+  const paint = () => {
+    const curve = eqCurve() || [0, 0, 0, 0, 0];
+    const on = SET.eq && SET.eq !== 'off';
+    const sliders = EQ_FREQS.map((f, i) => {
+      const val = h('span', { class: 'eq-v' }, fmtDb(curve[i]));
+      const label = f >= 1000 ? f / 1000 + ' kHz' : f + ' Hz';
+      const inp = h('input', { type: 'range', min: '-12', max: '12', step: '1', value: String(curve[i]), 'aria-label': t('eq.band', { f: label }), 'aria-valuetext': val.textContent,
+        ...(on ? {} : { disabled: '' }),
+        oninput: (ev) => {
+          const b = (eqCurve() || [0, 0, 0, 0, 0]).slice(); b[i] = +ev.target.value;
+          val.textContent = fmtDb(b[i]); ev.target.setAttribute('aria-valuetext', val.textContent);
+          SET.eqBands = b; if (SET.eq !== 'custom') { SET.eq = 'custom'; presetSel.value = 'custom'; }
+          eqSetGains(b);
+        },
+        onchange: async () => { await saveSetting({ eq: 'custom', eqBands: SET.eqBands }); soundApply(); } });
+      // (horizontal sliders, one row per band: vertical range inputs are not drawn by every WebView)
+      return h('label', { class: 'eq-band' }, h('span', { class: 'eq-f' }, label), inp, val);
+    });
+    const presetSel = sel(SET.eq || 'off', ['off', ...Object.keys(EQ_PRESETS), 'custom'].map((k) => [k, t('eq.p.' + k)]), async (v) => {
+      // (choosing 'own curve' starts from the curve heard last)
+      const upd = { eq: v };
+      if (v === 'custom' && SET.eq && EQ_PRESETS[SET.eq]) upd.eqBands = EQ_PRESETS[SET.eq].slice();
+      await saveSetting(upd); soundApply(); paint();
+    });
+    presetSel.setAttribute('aria-label', t('eq.title'));
+    host.replaceChildren(row(t('eq.title'), presetSel), h('div', { class: 'eq-bands' + (on ? '' : ' off') }, sliders), h('div', { class: 'set-hint flat' }, t('eq.hint')));
+  };
+  paint();
+  return host;
+}
+
 /* ================= Sound: even loudness and clearer voices ================= */
 // Two settings in the tab 'Podcasts' (both off by default):
 //   audioLevel  'Even out loudness': a compressor lifts quiet passages and tames loud ones, a gain brings the result up to a common level
@@ -2640,10 +2686,24 @@ el.queue.onclick = () => go({ name: 'nowplaying' });
 // played through the local media server (downloads and streams, see mediaSrc and media.rs), whose answers allow it, and the element asks
 // with crossOrigin='anonymous'. The graph is only built when one of the settings is switched on (a media element cannot be taken out of an
 // AudioContext again: after switching both off the sound goes straight through it, without processing).
-const sound = { ctx: null, src: null, nodes: [] };
+const sound = { ctx: null, src: null, nodes: [], eq: null };
+// Equalizer (since 3.5.1; setting 'eq', per device): five bands - a low shelf at 100 Hz, peaks at 300 Hz, 1 kHz and 3 kHz, a high shelf
+// at 8 kHz - with the gains of a preset or of the own curve 'eqBands' (dB, -12 to +12). A gain in front lowers the level by part of the
+// largest lift, so that lifted bands do not clip. It sits after 'clearer voices' and before 'even out loudness' (the compressor then
+// evens out what the equalizer lifted).
+const EQ_FREQS = [100, 300, 1000, 3000, 8000];
+const EQ_PRESETS = { voice: [-4, -1, 1, 3, 1], lessBass: [-9, -4, 0, 0, 0], moreBass: [6, 3, 0, 0, 0], headphones: [2, 0, -1, 1, 3], small: [-8, -3, 1, 3, 2] };
+const eqCurve = () => (SET.eq === 'custom' ? (Array.isArray(SET.eqBands) ? SET.eqBands : [0, 0, 0, 0, 0]) : EQ_PRESETS[SET.eq] || null);
+// The gains of the existing equalizer set anew (while a slider moves: no rebuilding of the chain, no click in the sound)
+function eqSetGains(bands) {
+  if (!sound.eq) return;
+  sound.eq.bands.forEach((f, i) => { f.gain.value = bands[i] || 0; });
+  sound.eq.pre.gain.value = Math.pow(10, -Math.max(0, ...bands) * 0.7 / 20);
+}
 // Builds the AudioContext (once) and connects the nodes for the current settings
 function soundApply() {
-  const want = SET.audioLevel === true || SET.voiceBoost === true;
+  const curve = eqCurve();
+  const want = SET.audioLevel === true || SET.voiceBoost === true || !!curve;
   if (!sound.src) {
     if (!want) return;
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -2669,6 +2729,19 @@ function soundApply() {
     const low = ctx.createBiquadFilter(); low.type = 'peaking'; low.frequency.value = 200; low.Q.value = 1; low.gain.value = -2;
     const pres = ctx.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 2500; pres.Q.value = 0.9; pres.gain.value = 4;
     chain.push(hp, low, pres);
+  }
+  sound.eq = null;
+  if (curve) {
+    const pre = ctx.createGain();
+    const bands = EQ_FREQS.map((f, i) => {
+      const b = ctx.createBiquadFilter();
+      b.type = i === 0 ? 'lowshelf' : i === EQ_FREQS.length - 1 ? 'highshelf' : 'peaking';
+      b.frequency.value = f; if (b.type === 'peaking') b.Q.value = 1;
+      return b;
+    });
+    sound.eq = { pre, bands };
+    eqSetGains(curve);
+    chain.push(pre, ...bands);
   }
   if (SET.audioLevel === true) {
     const comp = ctx.createDynamicsCompressor();
@@ -2912,6 +2985,52 @@ function fundingRow(s) {
     list.map((f) => h('button', { class: 'btn sec sm', title: f.url, onclick: () => api.openExternal(f.url) }, (f.text || '').trim() || host(f.url))));
 }
 
+/* ---- Place and license (since 3.5.1, Podcasting 2.0 <podcast:location> / <podcast:license>) ---- */
+// A row under the information of a podcast or in the window of an episode: the place ('About: Austin, TX' or 'Made in: Studio') - a click
+// opens a menu with the map (OpenStreetMap in the browser) and 'More from this place' -, and the license (opens its text if its address
+// is known). null if there is neither. x = the podcast or episode with the columns place and license (JSON, '' = none).
+const parseJ = (v) => { if (!v) return null; try { return JSON.parse(v); } catch { return null; } };
+function placeUrl(p) {
+  if (p.osm) return 'https://www.openstreetmap.org/' + ({ N: 'node', W: 'way', R: 'relation' }[p.osm[0]] || 'relation') + '/' + p.osm.slice(1);
+  if (p.lat != null && p.lon != null) return `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=12/${p.lat}/${p.lon}`;
+  return '';
+}
+function metaRow(x) {
+  const place = parseJ(x.place), lic = parseJ(x.license);
+  if (!place && !lic) return null;
+  const kids = [];
+  if (place && place.name) {
+    const label = t(place.rel === 'creator' ? 'geo.made' : 'geo.about', { p: place.name });
+    kids.push(h('button', { class: 'btn sec sm meta-chip', 'aria-haspopup': 'menu', onclick: (ev) => {
+      const r = ev.currentTarget.getBoundingClientRect(), url = placeUrl(place);
+      popup(r.left, r.bottom + 4, [
+        ...(url ? [{ label: t('geo.map'), icon: 'place', run: () => api.openExternal(url) }] : []),
+        { label: t('geo.more'), icon: 'search', run: () => openPlace(place) }]);
+    } }, ic('place', 14), label));
+  }
+  if (lic && lic.name) {
+    const label = t('lic.label', { l: lic.name });
+    kids.push(lic.url ? h('button', { class: 'btn sec sm meta-chip', title: lic.url, onclick: () => api.openExternal(lic.url) }, ic('license', 14), label)
+      : h('span', { class: 'meta-chip plain' }, ic('license', 14), label));
+  }
+  return h('div', { class: 'meta-row' }, kids);
+}
+// 'More from this place': the subscribed podcasts and their episodes at the same place (same name or OpenStreetMap object)
+async function openPlace(place) {
+  const r = await api.shows.byPlace(place.name, place.osm || '');
+  closeOverlay();
+  const item = (img, title, sub, run) => h('button', { class: 'place-i', onclick: () => { closeOverlay(); run(); } }, cover(img), h('span', { class: 'place-t' }, h('b', null, title), sub ? h('small', null, sub) : null));
+  const url = placeUrl(place);
+  const sheet = h('div', { class: 'sheet place-sheet', role: 'dialog', 'aria-label': place.name },
+    h('button', { class: 'icon-btn x', title: t('set.close'), onclick: closeOverlay, html: icon('close', 18) }),
+    h('h2', null, ic('place', 18), ' ', place.name),
+    url ? h('button', { class: 'link-btn', onclick: () => api.openExternal(url) }, t('geo.map')) : null,
+    r.shows.length ? h('div', null, h('h3', { class: 'set-h' }, t('nav.shows')), r.shows.map((s) => item(s.image_url, s.title, '', () => go({ name: 'show', id: s.id })))) : null,
+    r.eps.length ? h('div', null, h('h3', { class: 'set-h' }, t('geo.eps')), r.eps.map((e) => item(e.image_url, e.title, e.show_title, () => openEpisode(e.id)))) : null,
+    !r.shows.length && !r.eps.length ? h('div', { class: 'empty sm' }, t('geo.none')) : null);
+  overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
+}
+
 /* ================= Chapters, transcript, people ================= */
 // Chapters and transcripts come from the feed (Podcasting 2.0 / Podlove) or the ID3 tag of MP3 files and are loaded by the core
 // when needed (see extras.rs). The player shows the current chapter after the podcast name and marks the chapters on the progress slider;
@@ -3118,6 +3237,46 @@ function chapterList(chs, id) {
 // Short parts of an episode that the podcast picked (<podcast:soundbite>, see feedparse.rs): a list with title (or 'Soundbite at 1:13'),
 // start and length, and a share button (link with the time). A click plays just that part: the playback stops by itself at its end
 // (state.clip, see the timeupdate handler below) unless the user moves out of the part or loads another episode.
+/* ---- Comments (since 3.5.1, Podcasting 2.0 <podcast:socialInteract>, see comments.rs) ---- */
+// The comments of an episode, read-only. They are only loaded after a click ('Show comments'): reading them asks the server of the social
+// network, which should not happen just by opening a window. A post on a Mastodon-style server (ActivityPub) is shown with its replies
+// (indented by their depth in the thread, at most 4 steps); for other networks there is only the link. Replying happens in the browser.
+// protocol = the protocol the feed names ('disabled' = switched off by the podcaster).
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+function commentsBox(id, protocol) {
+  const host = h('div', { class: 'cm' });
+  if (protocol === 'disabled') { host.append(h('div', { class: 'empty sm' }, t('cm.off'))); return host; }
+  const load = async (fresh) => {
+    host.replaceChildren(h('div', { class: 'empty sm', role: 'status' }, t('ch.loading')));
+    let r;
+    try { r = await api.eps.comments(id, !!fresh); } catch { r = { protocol, error: 'x' }; }
+    if (!host.isConnected) return;
+    const open = r.url ? h('button', { class: 'btn sec sm', onclick: () => api.openExternal((r.root && r.root.url) || r.url) }, ic('link', 14), t('cm.open', { h: hostOf(r.url) })) : null;
+    if (r.protocol === 'disabled') { host.replaceChildren(h('div', { class: 'empty sm' }, t('cm.off'))); return; }
+    if (!r.root) {
+      // (another network, or a post that could not be read: only the link)
+      host.replaceChildren(h('div', { class: 'set-hint flat' }, t(r.protocol === 'activitypub' ? 'cm.failed' : 'cm.other')), h('div', { class: 'cm-act' }, open));
+      return;
+    }
+    const list = r.comments || [];
+    const when = (c) => (c.created ? h('time', { class: 'cm-time', datetime: c.created, title: fmtDateTime(Date.parse(c.created)) }, fmtDate(Date.parse(c.created))) : null);
+    const one = (c) => h('article', { class: 'cm-i' + (c.depth ? '' : ' root'), style: `--d:${Math.min(4, c.depth)}`, 'aria-label': c.author.name },
+      h('div', { class: 'cm-h' }, cover(c.author.avatar, 'cm-av'),
+        h('span', { class: 'cm-who' }, h('b', null, c.author.name), h('small', null, '@' + c.author.acct)), when(c)),
+      // (a content warning hides the text until it is opened, as in the social networks)
+      c.spoiler ? h('details', { class: 'cm-cw' }, h('summary', null, c.spoiler), h('div', { class: 'cm-t rich' }, sanitize(c.html)))
+        : h('div', { class: 'cm-t rich' }, sanitize(c.html)));
+    host.replaceChildren(
+      one(r.root),
+      h('div', { class: 'cm-n' }, list.length ? t('cm.n', { n: list.length }) + (r.more ? ' +' : '') : t('cm.none')),
+      ...list.map(one),
+      h('div', { class: 'cm-act' }, open, h('button', { class: 'btn sec sm', onclick: () => load(true) }, ic('refresh', 14), t('cm.reload'))),
+      h('div', { class: 'set-hint flat' }, t('cm.reply')));
+  };
+  host.append(h('button', { class: 'btn sec sm cm-show', onclick: () => load(false) }, ic('comment', 14), t('cm.show')));
+  return host;
+}
+
 function soundbiteList(bites, id) {
   // (a row: a real button that plays the part - its visible text is its name for screen readers - and the share button beside it)
   return h('div', { class: 'ch-list sb-list', 'data-ep': id }, bites.map((b) => h('div', { class: 'ch-i sb-i' },
@@ -4246,6 +4405,8 @@ async function openSettings() {
       h('div', { class: 'set-hint flat' }, t('set.audioLevelHint')),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.voiceBoost === true ? { checked: '' } : {}), onchange: async (ev) => { await saveSetting({ voiceBoost: ev.target.checked }); soundApply(); } }), t('set.voiceBoost')),
       h('div', { class: 'set-hint flat' }, t('set.voiceBoostHint')),
+      // equalizer (since 3.5.1): preset and the five bands (a moved slider makes the curve the own one)
+      eqSection(row, sel),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.sleepFade === true ? { checked: '' } : {}), onchange: async (ev) => {
         await saveSetting({ sleepFade: ev.target.checked });
         if (typeof state.sleep === 'number') { stopFade(); armSleep(Math.max(0, sleepEnd - Date.now())); } // (a running timer follows the setting)

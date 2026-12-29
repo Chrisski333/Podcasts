@@ -58,6 +58,10 @@ pub const SYNCED: [&str; 33] = [
     "queueMax", "queueDl",
 ];
 
+/// The presets of the equalizer (see 'Sound' in app.js, which holds their curves): off, clearer speech, less bass, more bass, headphones,
+/// small speakers, and the own curve of eqBands
+pub const EQ_PRESETS: [&str; 7] = ["off", "voice", "lessBass", "moreBass", "headphones", "small", "custom"];
+
 /// Default values of all settings.
 ///   accent = color scheme: until the user picks one (accentChosen) the default 'petrol' (the colors of the app icon) applies
 ///   autoDeleteDl = delete a downloaded episode after it has been played to the end; autoDeleteDays = ... this many days after playing
@@ -94,6 +98,8 @@ pub const SYNCED: [&str; 33] = [
 /// - trModel / trLang / trAuto: transcripts made on this device (see whisper.rs, desktop only): the Whisper model ('' = none downloaded
 ///   yet, 'tiny', 'base', 'small'), the language of the speech ('auto' = recognised by Whisper, 'show' = the language of the podcast, or a
 ///   language code), and whether new downloads of episodes without a transcript are transcribed by themselves (off by default); per device
+/// - eq / eqBands: the equalizer (since 3.5.1, see EQ_PRESETS; 'off' by default) and the own curve (5 bands at 100 Hz, 300 Hz, 1 kHz,
+///   3 kHz and 8 kHz in dB, -12 to +12, used with 'custom'); per device (the right sound depends on the speakers or headphones)
 /// - tray / closeToTray: the icon in the system tray / menu bar (see update_tray in platform.rs, desktop only; on by default) and whether
 ///   closing the window keeps the program running there (Windows/Linux; off by default); per device
 pub fn defaults() -> Map<String, Value> {
@@ -106,7 +112,7 @@ pub fn defaults() -> Map<String, Value> {
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
         "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false,
-        "autoBackup": false, "keys": {}, "tray": true, "closeToTray": false, "altPref": "feed", "trModel": "", "trLang": "auto", "trAuto": false,
+        "autoBackup": false, "keys": {}, "eq": "off", "eqBands": [0, 0, 0, 0, 0], "tray": true, "closeToTray": false, "altPref": "feed", "trModel": "", "trLang": "auto", "trAuto": false,
         "fontScale": 100, "a11yFocus": false, "a11yContrast": false, "a11yIcons": false, "a11yMotion": false, "toastLong": false
     });
     v.as_object().unwrap().clone()
@@ -223,6 +229,14 @@ impl Settings {
         }
         if let Some(v) = int_of("dlParallel").filter(|v| (1..=5).contains(v)) {
             set("dlParallel", json!(v));
+        }
+        // Equalizer (since 3.5.1): the preset and the own curve - 5 bands in whole dB from -12 to +12 (other values are clamped)
+        if let Some(v) = str_of("eq").filter(|v| EQ_PRESETS.contains(v)) {
+            set("eq", json!(v));
+        }
+        if let Some(b) = p.get("eqBands").and_then(Value::as_array).filter(|b| b.len() == 5 && b.iter().all(Value::is_number)) {
+            let b: Vec<i64> = b.iter().map(|x| x.as_f64().unwrap_or(0.0).round().clamp(-12.0, 12.0) as i64).collect();
+            set("eqBands", json!(b));
         }
         if let Some(v) = str_of("altPref").filter(|v| crate::alternates::PREFS.contains(v)) {
             set("altPref", json!(v));

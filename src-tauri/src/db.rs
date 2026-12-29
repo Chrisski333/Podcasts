@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS shows(
   -- as a JSON array [{ guid, url }] (see podroll.rs)
   pod_guid TEXT NOT NULL DEFAULT '',
   podroll TEXT NOT NULL DEFAULT '[]',
+  -- Place and license of the podcast from the feed (<podcast:location>, <podcast:license>; JSON of feedparse::Place / License, '' = none;
+  -- since 3.5.1)
+  place TEXT NOT NULL DEFAULT '',
+  license TEXT NOT NULL DEFAULT '',
   -- Put new episodes into 'Up next' by themselves: 0 = no, 1 = at the end, 2 = at the top (see updater::auto_queue); aq_ts = its time
   -- stamp of the synchronisation
   auto_queue INTEGER NOT NULL DEFAULT 0,
@@ -155,6 +159,11 @@ CREATE TABLE IF NOT EXISTS episodes(
   enc_len INTEGER NOT NULL DEFAULT 0,
   -- Soundbites from the feed (<podcast:soundbite>, JSON [{ start, dur, title }] in seconds, see feedparse::Soundbite; since 3.5.0)
   soundbites TEXT NOT NULL DEFAULT '[]',
+  -- Place and license of the episode (<podcast:location>, <podcast:license>; JSON of feedparse::Place / License, '' = none) and the places
+  -- to discuss it (<podcast:socialInteract>, JSON [feedparse::Social]); since 3.5.1
+  place TEXT NOT NULL DEFAULT '',
+  license TEXT NOT NULL DEFAULT '',
+  social TEXT NOT NULL DEFAULT '[]',
   UNIQUE(show_id, guid)
 );
 -- Transcripts made on this device with Whisper (see whisper.rs) for episodes without a transcript in the feed: data = the transcript in
@@ -465,6 +474,16 @@ fn migrate(c: &Connection) -> Result<()> {
     // 3.5.0: soundbites
     if !has("episodes", "soundbites")? {
         c.execute_batch("ALTER TABLE episodes ADD COLUMN soundbites TEXT NOT NULL DEFAULT '[]'")?;
+    }
+    // 3.5.1: place and license of podcasts and episodes, places to discuss episodes (filled when the feeds are read anew, see PARSER_VERSION)
+    if !has("shows", "place")? {
+        c.execute_batch("ALTER TABLE shows ADD COLUMN place TEXT NOT NULL DEFAULT ''; ALTER TABLE shows ADD COLUMN license TEXT NOT NULL DEFAULT ''")?;
+    }
+    if !has("episodes", "place")? {
+        c.execute_batch(
+            "ALTER TABLE episodes ADD COLUMN place TEXT NOT NULL DEFAULT ''; ALTER TABLE episodes ADD COLUMN license TEXT NOT NULL DEFAULT '';
+             ALTER TABLE episodes ADD COLUMN social TEXT NOT NULL DEFAULT '[]'",
+        )?;
     }
     Ok(())
 }

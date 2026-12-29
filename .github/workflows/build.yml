@@ -181,10 +181,11 @@ jobs:
             Check (-not (Test-Path "$env:PUBLIC\Desktop\$name.lnk")) 'no desktop shortcut for all users'
             Check (-not (Test-Path ([Environment]::GetFolderPath('Desktop') + "\$name.lnk"))) 'no desktop shortcut for the user'
           }
-          # (the uninstaller runs in place with _?=, otherwise it copies itself and Start-Process would not wait for it)
+          # (the uninstaller runs in place with _?=, otherwise it copies itself and Start-Process would not wait for it; /DELETEAPPDATA also
+          # removes the remembered install folder - without it the .msi below would install into the folder of the run before)
           function Uninstall($root) {
             $dir = (Get-ItemProperty "${root}:\$key").InstallLocation.Trim('"')
-            Start-Process "$dir\uninstall.exe" -ArgumentList "/S _?=$dir" -Wait
+            Start-Process "$dir\uninstall.exe" -ArgumentList "/S /DELETEAPPDATA _?=$dir" -Wait
             Check (-not (Test-Path "${root}:\$key")) "uninstall entry in $root removed"
             Check (-not (Test-Path "$dir\mediaverse-podcasts.exe")) 'program removed'
             Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
@@ -211,7 +212,9 @@ jobs:
 
           # The .msi (src-tauri/windows/main.wxs): for all users, no desktop shortcut unless INSTALLDESKTOPSHORTCUT=1
           $msi = (Get-ChildItem src-tauri/target -Recurse -Filter '*.msi' | Where-Object { $_.FullName -match '\\release\\bundle\\msi\\' } | Select-Object -First 1).FullName
-          Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$env:RUNNER_TEMP\msi.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\msi.log" -Tail 40 }
+          Check ($p.ExitCode -eq 0) "msiexec exit code $($p.ExitCode)"
           Check (Test-Path "$env:ProgramFiles\$name\mediaverse-podcasts.exe") 'msi installed for all users'
           NoDesktopShortcut
           Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /norestart" -Wait

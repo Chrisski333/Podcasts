@@ -34,6 +34,12 @@ function Plain([object[]]$params) { , @(foreach ($x in $params) { if ($null -ne 
 function Call($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'InvokeMethod', $null, $obj, (Plain $params)) }
 function GetProp($obj, [string]$name, [object[]]$params) { $obj.GetType().InvokeMember($name, 'GetProperty', $null, $obj, (Plain $params)) }
 function SetProp($obj, [string]$name, [object[]]$params) { [void]$obj.GetType().InvokeMember($name, 'SetProperty', $null, $obj, (Plain $params)) }
+# Releases COM objects; a database file stays open (locked for torch.exe and the next OpenDatabase) until its database object and every
+# view and record of it are released
+function Release([object[]]$objs) {
+  foreach ($o in $objs) { if ($null -ne $o) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o.PSObject.BaseObject) } }
+  [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+}
 # (open modes: 0 = read only, 1 = transact)
 function ProductCode([string]$path) {
   $db = Call $installer 'OpenDatabase' @($path, 0)
@@ -42,7 +48,7 @@ function ProductCode([string]$path) {
   $rec = Call $view 'Fetch' @()
   $code = GetProp $rec 'StringData' @(1)
   [void](Call $view 'Close' @())
-  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($db) | Out-Null
+  Release @($rec, $view, $db)
   $code
 }
 
@@ -63,7 +69,7 @@ foreach ($culture in $langs.Keys) {
   [void](Call $view 'Execute' @())
   [void](Call $view 'Close' @())
   [void](Call $db 'Commit' @())
-  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($db) | Out-Null
+  Release @($view, $db)
   # (the language transform base -> this language)
   $mst = [string](Join-Path $work "$culture.mst")
   & $torch.FullName -nologo -t language $out $copy -out $mst
@@ -77,11 +83,12 @@ foreach ($culture in $langs.Keys) {
     SetProp $rec 'StringData' @(1, "$id")
     [void](Call $rec 'SetStream' @(2, $mst))
     [void](Call $view 'Modify' @(3, $rec))   # 3 = msiViewModifyAssign (like WiSubStg.vbs of the Windows SDK)
+    Release @($rec)
     $ids += $id
   }
   [void](Call $view 'Close' @())
   [void](Call $db 'Commit' @())
-  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($db) | Out-Null
+  Release @($view, $db)
   Write-Host "merge-msi: $culture -> $($langs[$culture] -join ', ')"
 }
 # Summary property 7 (Template): "<platform>;<language ids>" - Windows Installer chooses the embedded transform from this list
@@ -89,6 +96,6 @@ $si = GetProp $installer 'SummaryInformation' @($out, 20)
 $platform = (GetProp $si 'Property' @(7)).Split(';')[0]
 SetProp $si 'Property' @(7, "$platform;$($ids -join ',')")
 [void](Call $si 'Persist' @())
-[System.Runtime.InteropServices.Marshal]::ReleaseComObject($si) | Out-Null
+Release @($si)
 foreach ($m in $msis) { Remove-Item $m.FullName -Force; Remove-Item "$($m.FullName).sig" -Force -ErrorAction SilentlyContinue }
 Write-Host "merge-msi: $out ($($ids.Count) language ids)"

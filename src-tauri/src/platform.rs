@@ -475,6 +475,10 @@ fn temp_file(core: &Arc<Core>, name: &str) -> PathBuf {
 /// caller may delete after reading). On Android and iOS no filter is set: the systems only know the types of common file extensions and
 /// would grey out the program's own files.
 pub async fn pick_file(core: &Arc<Core>, filter: (&str, &[&str])) -> Option<PathBuf> {
+    if let Some(dir) = test_dialogs() {
+        // (end-to-end tests: the path written in pick.txt, no dialog)
+        return std::fs::read_to_string(dir.join("pick.txt")).ok().map(|p| PathBuf::from(p.trim()));
+    }
     let b = if cfg!(mobile) { file_dialog(core) } else { file_dialog(core).add_filter(filter.0, filter.1) };
     let p = dialog_result(|tx| b.pick_file(move |p| _ = tx.send(p))).await?;
     match p {
@@ -491,6 +495,16 @@ pub async fn pick_file(core: &Arc<Core>, filter: (&str, &[&str])) -> Option<Path
             }
         }
     }
+}
+
+/// End-to-end tests (tests/e2e) cannot operate the file dialogs of the system: with PODCASTS_TEST_DIALOGS = a folder, pick_file returns
+/// the path written in its file pick.txt and save_bytes writes into that folder, without a dialog. Only read in debug builds, so a
+/// release never skips its dialogs.
+fn test_dialogs() -> Option<PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var_os("PODCASTS_TEST_DIALOGS").map(PathBuf::from).filter(|d| d.is_dir())
 }
 
 /// Is `p` a temporary copy made by pick_file? (The caller deletes it after reading.)
@@ -512,6 +526,10 @@ pub async fn save_bytes(
     data: Vec<u8>,
     ios_dir: Option<&str>,
 ) -> anyhow::Result<Option<String>> {
+    if let Some(d) = test_dialogs() {
+        tokio::fs::write(d.join(name), data).await?;
+        return Ok(Some(name.to_string()));
+    }
     if cfg!(target_os = "ios") {
         let mut d = core.app.path().document_dir()?;
         if let Some(sub) = ios_dir {

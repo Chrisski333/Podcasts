@@ -34,6 +34,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'podcasts-e2e-'));
 // (the sync folder as the program stores it after the choice in the settings: the sub folder 'Mediaverse Podcasts Sync' of the chosen one)
 const syncDir = path.join(tmp, 'sync', 'Mediaverse Podcasts Sync');
 fs.mkdirSync(syncDir, { recursive: true });
+// (file dialogs: the program reads the path to open from pick.txt in this folder and saves files into it - see platform.rs)
+const dialogs = path.join(tmp, 'dialogs');
+fs.mkdirSync(dialogs, { recursive: true });
 
 /* ---------- local test server: feeds, covers, audio ---------- */
 // A short WAV file (2 seconds, 8 kHz, a quiet tone) - playable by every WebView without extra codecs
@@ -47,6 +50,11 @@ function wav(seconds = 2, rate = 8000) {
 const AUDIO = wav();
 const COVER = fs.readFileSync(path.join(root, 'src-tauri', 'icons', '128x128@2x.png'));
 let port = 0;
+// Feed 20: episodes with known lengths (15, 10, 20 and 5 minutes) for the listening time planner and the import from other apps (3.5.2)
+const feed20 = () => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+<title>Plan podcast</title><description>Feed 20 of the test</description>
+${[900, 600, 1200, 300].map((d, k) => `<item><title>Plan ${k + 1}</title><guid>t20-e${k + 1}</guid><pubDate>${new Date(Date.now() - (k + 1) * 864e5).toUTCString()}</pubDate>
+<enclosure url="http://127.0.0.1:${port}/a/20-${k + 1}.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>${d}</itunes:duration></item>`).join('\n')}</channel></rss>`;
 const feed = (n) => `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
 <title>Test podcast ${n}</title><description>Feed ${n} of the test</description><itunes:author>Tester</itunes:author><language>de</language>
@@ -134,6 +142,7 @@ const server = http.createServer((req, res) => {
   if (/^\/(p\d+\.xml|pa\/)/.test(req.url) && req.headers.authorization !== AUTH) { res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }); res.end(); }
   else if ((m = /^\/p(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(pfeed(+m[1])); }
   else if (/^\/pa\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
+  else if (req.url === '/f20.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed20()); }
   else if (req.url === '/f14.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed14()); }
   else if (req.url === '/speech.wav') { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': SPEECH.length }); res.end(SPEECH); }
   else if (req.url === '/f13.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed13()); }
@@ -157,7 +166,7 @@ async function launch(name, settings) {
   fs.mkdirSync(data, { recursive: true });
   // (the update at startup and the notice of new versions stay off: the test needs no internet)
   fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ onStart: false, updateCheck: false, interval: 'never', lang: 'en', ...settings }));
-  const drv = spawn('tauri-driver', [], { env: { ...process.env, PODCASTS_DATA: data }, stdio: ['ignore', 'ignore', 'inherit'] });
+  const drv = spawn('tauri-driver', [], { env: { ...process.env, PODCASTS_DATA: data, PODCASTS_TEST_DIALOGS: dialogs }, stdio: ['ignore', 'ignore', 'inherit'] });
   await new Promise((r) => setTimeout(r, 1500));
   const caps = { browserName: 'wry', 'tauri:options': { application: exe } };
   const d = await new Builder().usingServer('http://127.0.0.1:4444/').withCapabilities(caps).build();
@@ -844,6 +853,108 @@ try {
   if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'share-playlist.png'), await A.d.takeScreenshot(), 'base64');
   await A.d.executeScript('closeOverlay()');
   await call(A.d, 'playlists.delete', imp.id);
+
+  /* 5f13. import from other apps (since 3.5.2, appimport.rs): an AntennaPod database export (its real table layout, shortened) with a
+     podcast subscribed here, a new one and one no longer subscribed there; the history: played, a position, a favourite */
+  step('import from other apps');
+  const { DatabaseSync } = await import('node:sqlite');
+  const apFile = path.join(tmp, 'AntennaPodBackup.db');
+  const apDb = new DatabaseSync(apFile);
+  apDb.exec(`CREATE TABLE Feeds (id INTEGER PRIMARY KEY, title TEXT, custom_title TEXT, download_url TEXT, state INTEGER DEFAULT 0);
+    CREATE TABLE FeedItems (id INTEGER PRIMARY KEY, title TEXT, read INTEGER, feed INTEGER, item_identifier TEXT);
+    CREATE TABLE FeedMedia (id INTEGER PRIMARY KEY, position INTEGER, feeditem INTEGER, download_url TEXT, playback_completion_date INTEGER, last_played_time INTEGER);
+    CREATE TABLE Favorites (id INTEGER PRIMARY KEY, feeditem INTEGER, feed INTEGER);
+    INSERT INTO Feeds VALUES (1, 'Test podcast 2', '', 'http://127.0.0.1:${port}/f2.xml', 0), (2, 'Plan podcast', '', 'http://127.0.0.1:${port}/f20.xml', 0),
+      (3, 'Old', '', 'http://127.0.0.1:${port}/f21.xml', 1);
+    INSERT INTO FeedItems VALUES (20, 'Plan 1', 1, 2, 't20-e1'), (21, 'Plan 2', 0, 2, 't20-e2'), (22, 'Plan 3', 0, 2, 't20-e3');
+    INSERT INTO FeedMedia VALUES (1, 0, 20, 'http://127.0.0.1:${port}/a/20-1.wav', 1700000000000, 1700000000000),
+      (2, 61500, 21, 'http://127.0.0.1:${port}/a/20-2.wav', 0, 1700000500000), (3, 0, 22, 'http://127.0.0.1:${port}/a/20-3.wav', 0, 0);
+    INSERT INTO Favorites VALUES (1, 22, 2);`);
+  apDb.close();
+  fs.writeFileSync(path.join(dialogs, 'pick.txt'), apFile);
+  await A.d.executeScript('openAppImport()');
+  await A.d.wait(async () => A.d.executeScript(`return !!document.querySelector('.ai-sheet .btns .btn:not(.sec)')`), 5000);
+  await A.d.executeScript(`document.querySelector('.ai-sheet .btns .btn:not(.sec)').click()`);
+  await A.d.wait(async () => A.d.executeScript(`return !!document.querySelector('.ai-found')`), 10000);
+  assert.deepEqual(await A.d.executeScript(`return [document.querySelector('.ai-found').textContent, ...[...document.querySelectorAll('.ai-sheet li')].map((l) => l.textContent).slice(0, 1),
+    document.querySelector('.ai-sheet .set-check').textContent, document.querySelector('.ai-sheet .set-check input').checked]`),
+    ['Found: backup of AntennaPod', '2 subscriptions', 'Subscribe to 1 podcast that is missing here', true]);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'appimport.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript(`document.querySelector('.ai-go').click()`);
+  await A.d.wait(async () => A.d.executeScript(`return !!document.querySelector('.ai-result')`), 20000);
+  assert.deepEqual(await A.d.executeScript(`return [...document.querySelectorAll('.ai-result li')].map((l) => l.textContent)`),
+    ['1 podcast subscribed', '1 episode marked as played', '1 position taken over', '1 favorite saved']);
+  await A.d.executeScript('closeOverlay()');
+  const planShow = (await call(A.d, 'shows.list')).find((x) => x.title === 'Plan podcast');
+  assert.ok(planShow, 'the new podcast is subscribed');
+  const planEps = await call(A.d, 'eps.range', { kind: 'show', showId: planShow.id }, 0, 10);
+  const pe = (n) => planEps.find((x) => x.title === 'Plan ' + n);
+  assert.deepEqual([pe(1).played, Math.round(pe(2).position * 10) / 10, pe(3).saved, pe(4).played, pe(4).position],
+    [1, 61.5, 1, 0, 0], JSON.stringify(planEps.map((x) => [x.title, x.played, x.position, x.saved])));
+  // (a file that is no export of a podcast app)
+  fs.writeFileSync(path.join(dialogs, 'pick.txt'), path.join(root, 'package.json'));
+  assert.deepEqual(await call(A.d, 'appImport.read'), { error: 'unknown' });
+  await call(A.d, 'appImport.cancel');
+  fs.rmSync(path.join(dialogs, 'pick.txt'));
+
+  /* 5f14. listening time planner and 'ends at' (since 3.5.2, planner.rs): begun episodes first, then by the chosen order, only what fits */
+  step('listening time planner');
+  await call(A.d, 'groups.set', planShow.id, ['Plan']);
+  // 30 minutes, shortest first: Plan 2 (begun, rest 538.5 s), Plan 4 (5 min) - 839 s rounded; Plan 3 (20 min) does not fit any more; Plan 1 is played
+  const plan30 = await call(A.d, 'queue.plan', 30, 1, 'Plan', 'short', 0);
+  assert.deepEqual([plan30.eps.map((x) => x.title), plan30.secs], [['Plan 2', 'Plan 4'], 839]);
+  // 45 minutes, newest first; at double speed 30 minutes hold all three (oldest first: Plan 4 is the oldest)
+  assert.deepEqual((await call(A.d, 'queue.plan', 45, 1, 'Plan', 'new', 0)).eps.map((x) => x.title), ['Plan 2', 'Plan 3', 'Plan 4']);
+  assert.deepEqual((await call(A.d, 'queue.plan', 30, 2, 'Plan', 'old', 0)).eps.map((x) => x.title), ['Plan 2', 'Plan 4', 'Plan 3']);
+  assert.deepEqual((await call(A.d, 'queue.plan', 30, 1, 'Nothing', 'new', 0)).eps, []);
+  const qBefore = await call(A.d, 'queue.ids');
+  await A.d.executeAsyncScript(`const done = arguments[0]; go({ name: 'nowplaying' }); setTimeout(done, 800);`);
+  await A.d.executeScript(`document.querySelector('.q-plan').click()`);
+  await A.d.wait(async () => A.d.executeScript(`return document.querySelectorAll('.plan-i').length > 0 || /No matching/.test(document.querySelector('.plan-sum')?.textContent || '')`), 5000);
+  await A.d.executeAsyncScript(`const done = arguments[0]; const s = document.querySelectorAll('.plan-opts select');
+    s[1].value = 'Plan'; s[1].dispatchEvent(new Event('change')); s[0].value = '30'; s[0].dispatchEvent(new Event('change'));
+    s[2].value = 'short'; s[2].dispatchEvent(new Event('change')); setTimeout(done, 800);`);
+  assert.deepEqual(await A.d.executeScript(`return [document.querySelector('.plan-sum').textContent, [...document.querySelectorAll('.plan-i b')].map((b) => b.textContent)]`),
+    ['2 episodes · 14 min', ['Plan 2', 'Plan 4']]);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'planner.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript(`[...document.querySelectorAll('.plan-sheet .btns .btn')].find((b) => !b.classList.contains('sec')).click()`);
+  let qAfter = [];
+  for (let k = 0; k < 20 && qAfter.length < qBefore.length + 2; k++) { await sleep(150); qAfter = await call(A.d, 'queue.ids'); }
+  assert.deepEqual(qAfter.slice(-2), [pe(2).id, pe(4).id]);
+  const rem = await call(A.d, 'queue.remaining', 0);
+  assert.ok(rem.secs >= 838.5, JSON.stringify(rem));
+  let endText = '';
+  for (let k = 0; k < 20 && !/ends at/.test(endText); k++) { await sleep(200); endText = await A.d.executeScript(`return document.querySelector('.q-end')?.textContent || ''`); }
+  assert.match(endText, /^\d+ (h|min).* left · ends at /, endText);
+  await call(A.d, 'queue.clear');
+  for (const id of qBefore) await call(A.d, 'queue.add', id, false);
+  assert.deepEqual(await call(A.d, 'queue.ids'), qBefore);
+
+  /* 5f15. own clips (since 3.5.2, clips.rs): a part of a WAV episode becomes a WAV file (MP3 cutting: see the unit tests); the window */
+  step('own clips');
+  const clipName = 'Test podcast 2 - Episode 2.1 (0-00).wav';
+  assert.deepEqual(await call(A.d, 'clips.export', e2(1).id, 0.5, 1.5), { name: clipName });
+  const clipWav = fs.readFileSync(path.join(dialogs, clipName));
+  assert.equal(clipWav.toString('latin1', 0, 4) + clipWav.toString('latin1', 8, 12), 'RIFFWAVE');
+  assert.equal(clipWav.readUInt32LE(24), 8000, 'sample rate');
+  assert.ok(Math.abs(clipWav.readUInt32LE(40) / 2 / 8000 - 1) < 0.1, 'about 1 second: ' + clipWav.readUInt32LE(40));
+  assert.deepEqual(await call(A.d, 'clips.export', e2(1).id, 1.5, 0.5), { error: 'range' });
+  assert.deepEqual(await call(A.d, 'clips.export', e2(1).id, 0, 700), { error: 'range' });
+  fs.rmSync(path.join(dialogs, clipName));
+  const clipEp = await call(A.d, 'eps.get', e2(1).id);
+  await A.d.executeScript(`openClip(${JSON.stringify(clipEp)})`);
+  await A.d.executeScript(`const [a, b] = document.querySelectorAll('.clip-t'); a.value = '0:01'; b.value = '0:00'; b.dispatchEvent(new Event('input'))`);
+  assert.equal(await A.d.executeScript(`return document.querySelector('.clip-info').textContent`), 'The end must come after the start.');
+  await A.d.executeScript(`const [a, b] = document.querySelectorAll('.clip-t'); a.value = '0'; b.value = '1,5'; b.dispatchEvent(new Event('input'))`);
+  assert.deepEqual(await A.d.executeScript(`return [document.querySelector('.clip-info').textContent, document.querySelector('.clip-sheet .btns .btn:not(.sec)').disabled]`), ['Length: 0:01', false]);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'clip.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript(`document.querySelector('.clip-sheet .btns .btn:not(.sec)').click()`);
+  for (let k = 0; k < 30 && !fs.existsSync(path.join(dialogs, clipName)); k++) await sleep(200);
+  assert.ok(fs.existsSync(path.join(dialogs, clipName)), 'saved from the window');
+  assert.equal(await A.d.executeScript(`return !!document.querySelector('.clip-sheet')`), false, 'window closed');
+  fs.rmSync(path.join(dialogs, clipName));
+  // (the podcast of the import goes again: device B of the sync test expects two subscriptions)
+  await call(A.d, 'shows.unsubscribe', planShow.id);
 
   /* 5g. accessibility (a11y.js): automatic check of every view, the settings, a menu and a window with axe-core; then real key presses */
   step('accessibility: automatic check (axe-core)');

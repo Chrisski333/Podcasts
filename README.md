@@ -125,7 +125,7 @@ npm run e2e                     # end-to-end test of the real program (Linux: ne
 The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
 playback through the local media server, queue, playlists, smart playlists, ratings and favorites, adding new episodes to Up Next by
-themselves, groups, notes, versions of an episode, soundbites, the mini player, the tray setting, importing a podcast list, the equalizer, place and license, comments (from a local Mastodon-style server), transcripts made on the device (with E2E_WHISPER_MODEL = path of
+themselves, groups, notes, versions of an episode, soundbites, the mini player, the tray setting, importing a podcast list, the equalizer, place and license, comments (from a local Mastodon-style server), own clips, the import from AntennaPod, 'ends at' and the listening time planner, transcripts made on the device (with E2E_WHISPER_MODEL = path of
 ggml-tiny.bin), the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
@@ -230,6 +230,21 @@ program, so a change in `ui/` needs a new build.
   "Import playlist…" in "Playlists" makes a new playlist of a podcast list: podcasts not known yet are loaded without subscribing them
   (at most 50 per list; the clean-up keeps them while their episodes are in a playlist), the episodes are found by their guid, and
   missing ones are reported.
+- **Own clips** (since 3.5.2; `src-tauri/src/clips.rs`, command `clips:export`): "Create clip…" in an episode's menu and in "Now
+  Playing" opens a window to mark a part (start and end as times or the current position, at most 10 minutes), listen to it and save it
+  as an audio file. MP3 episodes are cut without new encoding: the MPEG frames of the part are copied (a leading Xing/Info frame is left
+  out) behind a small ID3v2 tag with title and podcast; a file on the server is only loaded up to the end of the part. Other formats
+  are decoded with Symphonia and saved as 16-bit WAV (desktop only).
+- **Import from other apps** (since 3.5.2; `src-tauri/src/appimport.rs`): "Import from another app…" in the sidebar reads the database
+  export of AntennaPod (Settings → Import/Export → Database export), of Pocket Casts (Android: "Export database", also zipped) or the
+  library of Apple Podcasts on the Mac (`MTLibrary.sqlite`, which macOS can read directly). The app is recognised by its tables;
+  missing columns are read as empty. Subscriptions with a feed address can be subscribed (Pocket Casts keeps none: its OPML export is
+  imported first, its episodes are found by audio address or title); episodes are matched by guid, audio address or title, and their
+  played state, position, last playback and favourite (as "Saved") are taken over where they are further along than here.
+- **Ends at and listening time planner** (since 3.5.2; `src-tauri/src/planner.rs`, commands `queue:remaining` and `queue:plan`): the head
+  of "Up Next" shows the time left and when the queue (and the rest of the episode playing) ends at the current speed. "Plan listening
+  time…" fills a time span with unplayed episodes of the subscriptions (optionally of one group; started ones first, then newest, oldest
+  or shortest first; no trailers) that fit at that speed, to add to or replace "Up Next".
 - **Equalizer** (since 3.5.1; settings `eq` - a preset, `off` by default - and `eqBands`, both per device): Settings → Podcasts →
   Playback offers the presets "Clearer speech", "Less bass", "More bass", "Headphones" and "Small speakers" and five sliders (low shelf
   100 Hz, peaks at 300 Hz, 1 kHz and 3 kHz, high shelf 8 kHz; -12 to +12 dB each) - moving one makes the curve the own one ("Custom").
@@ -533,6 +548,9 @@ src-tauri/src/
   alternates.rs       other versions of the media file: which file is played and downloaded
   playlistshare.rs    sharing playlists: podcast lists (Podcasting 2.0) and M3U8 out, podcast lists in
   comments.rs         comments on episodes (<podcast:socialInteract>, Mastodon API for ActivityPub posts)
+  clips.rs            own clips: lossless MP3 frame cutting, other formats decoded to WAV
+  appimport.rs        import of subscriptions and listening history from AntennaPod, Pocket Casts and Apple Podcasts
+  planner.rs          listening time planner (fills a time span with unplayed episodes)
   whisper.rs          transcripts made on this device: models, queue, decoding, speech recognition
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)

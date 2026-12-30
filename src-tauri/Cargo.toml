@@ -1,6 +1,6 @@
 [package]
 name = "mediaverse-podcasts"
-version = "3.5.1"
+version = "3.5.2"
 description = "AUTEVICO Mediaverse Podcasts - podcast player, part of the AUTEVICO Mediaverse"
 authors = ["AUTEVICO"]
 license = "GPL-3.0-only"
@@ -50,6 +50,8 @@ tokio = { version = "1.54.2", features = ["full"] }
 tokio-util = "0.7.20"
 unicode-normalization = "0.1.26"
 url = "2.5.9"
+# Reading a zipped database export of another podcast app (see appimport.rs)
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 
 # Only on the desktop: the key store of the system, keeping the computer awake, one program instance
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

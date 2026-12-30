@@ -436,6 +436,18 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             })
             .await?
         }
+        // Import from other podcast apps (see appimport.rs, since 3.5.2): read = file dialog and summary, run (subscribe?) = import,
+        // cancel = forget the file read
+        "appimport:read" => crate::appimport::read(core).await?,
+        // An own clip of an episode saved as a file (see clips.rs, since 3.5.2): id, start, end in seconds
+        "clips:export" => crate::clips::export(core, id, arg_f(a, 1), arg_f(a, 2)).await?,
+        "appimport:readApple" => crate::appimport::read_apple_library(core).await?,
+        "appimport:hasApple" => json!(crate::appimport::apple_library().is_some()),
+        "appimport:run" => crate::appimport::run(core, arg_b(a, 0)).await?,
+        "appimport:cancel" => {
+            crate::appimport::cancel();
+            Value::Null
+        }
         "shows:get" => rd(core, move |c| {
             row(c, "SELECT s.*, (SELECT COUNT(*) FROM episodes WHERE show_id=s.id) AS ep_count, (SELECT user FROM feed_auth WHERE show_id=s.id) AS auth_user
                     FROM shows s WHERE id=?", [id])
@@ -971,6 +983,30 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         }
 
         /* ---------- Queue ('Up next') ---------- */
+        // What is left to hear in 'Up next' (since 3.5.2, for 'ends at'): { secs = the remaining time of its episodes (length minus
+        // position; the episode playing - arg 0 - is left out, the UI knows its rest), unknown = episodes without a known length }
+        "queue:remaining" => {
+            let playing = arg_i(a, 0);
+            rd(core, move |c| {
+                let (secs, unknown): (f64, i64) = c.query_row(
+                    "SELECT COALESCE(SUM(CASE WHEN e.duration > 0 THEN MAX(e.duration - e.position, 0) ELSE 0 END), 0),
+                            COALESCE(SUM(e.duration <= 0), 0)
+                     FROM queue q JOIN episodes e ON e.id = q.episode_id WHERE e.id <> ?",
+                    [playing],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                Ok(json!({ "secs": secs, "unknown": unknown }))
+            })
+            .await?
+        }
+        // Listening time planner (since 3.5.2): unplayed episodes of the subscriptions that fill a time span. Args: minutes, speed, group
+        // ('' = all subscriptions), order ('new' = newest first, 'old' = oldest first, 'short' = shortest first). Episodes already begun
+        // come first; trailers, episodes in 'Up next', the episode playing (arg 4) and episodes without a known length are left out. An
+        // episode is taken if its rest (at that speed) still fits; the result: { eps: [{ id, title, show_title, image_url, rest }], secs }.
+        "queue:plan" => {
+            let (mins, speed, group, order, playing) = (arg_f(a, 0), arg_f(a, 1).clamp(0.5, 4.0), arg_s(a, 2).to_string(), arg_s(a, 3).to_string(), arg_i(a, 4));
+            rd(core, move |c| crate::planner::plan(c, mins, speed, &group, &order, playing)).await?
+        }
         "queue:ids" => json!(rd(core, |c| col::<i64, _>(c, "SELECT episode_id FROM queue ORDER BY ord", [])).await?),
         // Adds an episode (front or back); the order is stored in 'ord' (front = smallest value minus 1)
         "queue:add" => {

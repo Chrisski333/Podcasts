@@ -907,3 +907,28 @@ html.mac.mini #player { padding-top: 28px; }
 .cm-n { color: var(--fg2); font-size: 13px; }
 .cm-act { display: flex; flex-wrap: wrap; gap: 8px; }
 .cm-cw summary { cursor: pointer; color: var(--fg2); }
+
+/* Import from other podcast apps (since 3.5.2) */
+.ai-sheet { max-width: 560px; }
+.ai-how li { margin: 6px 0; }
+.ai-err { color: var(--danger, #c0392b); margin: 8px 0; }
+.ai-result li { margin: 4px 0; }
+
+/* Own clips (since 3.5.2) */
+.clip-sheet { max-width: 460px; }
+.clip-ep { color: var(--fg2); margin: -6px 0 14px; }
+.clip-grid { display: grid; grid-template-columns: auto 120px auto; gap: 10px 12px; align-items: center; justify-content: start; }
+.clip-t { font-variant-numeric: tabular-nums; }
+.clip-info { margin: 12px 0 6px; font-size: 14px; }
+.clip-info.bad { color: var(--danger, #c0392b); }
+
+/* 'Ends at' and the listening time planner (since 3.5.2) */
+.q-end { color: var(--fg2); font-size: 13px; margin: 6px 0 4px; min-height: 1em; }
+.plan-sheet { max-width: 560px; }
+.plan-opts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.plan-sum { font-weight: 600; margin: 4px 0 8px; }
+.plan-list { max-height: 46vh; overflow: auto; }
+.plan-i { display: flex; align-items: center; gap: 12px; padding: 6px; }
+.plan-i .cover { width: 40px; height: 40px; flex: none; border-radius: 6px; }
+.plan-i .place-t { flex: 1; }
+.plan-d { color: var(--fg2); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }

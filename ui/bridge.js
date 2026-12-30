@@ -34,6 +34,10 @@
     streamUrl: (id) => env.media + 's/' + id,
     // Address of a live stream (<podcast:liveItem>) through the local media server (private feeds, sound processing; see media.rs)
     liveUrl: (id) => env.media + 'l/' + id,
+    // own clips of an episode saved as audio files (since 3.5.2, see clips.rs)
+    clips: { export: inv('clips:export') },
+    // import from other podcast apps (since 3.5.2, see appimport.rs)
+    appImport: { read: inv('appimport:read'), readApple: inv('appimport:readApple'), hasApple: inv('appimport:hasApple'), run: inv('appimport:run'), cancel: inv('appimport:cancel') },
     shows: {
       list: inv('shows:list'), get: inv('shows:get'), preview: inv('shows:preview'), subscribe: inv('shows:subscribe'),
       subscribeId: inv('shows:subscribeId'), unsubscribe: inv('shows:unsubscribe'), setAuto: inv('shows:setAuto'), setAutoQueue: inv('shows:setAutoQueue'),
@@ -70,6 +74,8 @@
     queue: {
       ids: inv('queue:ids'), add: inv('queue:add'), remove: inv('queue:remove'), clear: inv('queue:clear'), pop: inv('queue:pop'),
       move: inv('queue:move'), source: inv('queue:source'), saveAs: inv('queue:saveAs'),
+      // what is left to hear, and the listening time planner (since 3.5.2)
+      remaining: inv('queue:remaining'), plan: inv('queue:plan'),
     },
     // groups of the podcasts (since 3.4.1, see groups.rs)
     // Transcripts made on this device with Whisper (desktop only, see whisper.rs)

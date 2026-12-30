@@ -105,6 +105,7 @@ const ICONS = {
   // (own note of an episode)
   note: `<path ${S} d="M6 3.5h9l3.5 3.5v13.5H6z M14.5 3.5V7.5h4 M9 12h6.5 M9 15.5h4.5"/>`,
   star: `<path ${S} d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>`,
+  scissors: `<circle ${S} cx="6" cy="6" r="2.5"/><circle ${S} cx="6" cy="18" r="2.5"/><path ${S} d="M8 7.5 20 17M8 16.5 20 7"/>`,
   comment: `<path ${S} d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>`,
   place: `<path ${S} d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle ${S} cx="12" cy="10" r="2.2"/>`,
   license: `<circle ${S} cx="12" cy="12" r="9"/><path ${S} d="M14.8 9.6a3.4 3.4 0 1 0 0 4.8"/>`,
@@ -1330,6 +1331,7 @@ function epMenu(e, x, y, extra, play) {
     '-',
     { label: t('m.toShow'), icon: 'shows', run: () => go({ name: 'show', id: e.show_id }) },
     { label: t('share.title'), icon: 'share', run: () => shareEpisode(e.id, state.ep && state.ep.id === e.id ? media.currentTime : 0) },
+    { label: t('clip.menu'), icon: 'scissors', run: () => openClip(e) },
     { label: t('m.details'), run: () => openEpisode(e.id) },
   ]);
 }
@@ -1930,7 +1932,9 @@ const VIEWS = {
           h('div', { class: 'au' }, h('span', { class: 'lnk', onclick: () => go({ name: 'show', id: e.show_id }) }, e.show_title)),
           starWidget(e),
           h('div', { class: 'btns' }, playBtn,
-            h('button', { class: 'btn sec', onclick: (ev) => { const r = ev.currentTarget.getBoundingClientRect(); playlistPicker(e, r.left, r.bottom + 4, true); } }, ic('playlist', 16), t('d.toPlaylist'))),
+            h('button', { class: 'btn sec', onclick: (ev) => { const r = ev.currentTarget.getBoundingClientRect(); playlistPicker(e, r.left, r.bottom + 4, true); } }, ic('playlist', 16), t('d.toPlaylist')),
+            // own clip of the episode (since 3.5.2)
+            h('button', { class: 'btn sec np-clip', onclick: () => openClip(e) }, ic('scissors', 16), t('clip.short'))),
           x && x.people.length ? peopleRow(x.people) : null)),
         noteBox(e),
         ...(e.description ? [desc, more] : []));
@@ -1965,9 +1969,26 @@ const VIEWS = {
       upHead.replaceChildren(
         h('div', { class: 'page-h', style: 'margin-top:26px' }, h('h2', { class: 'sec', style: 'margin:0' }, t('nav.queue')),
           src ? h('span', { class: 'sub' }, t('np.fromPlaylist'), ' ', h('span', { class: 'lnk', onclick: () => go({ name: 'playlist', id: src.id }) }, '„' + src.name + '“')) : null,
-          h('span', { class: 'grow' }), saveBtn,
-          ids.length ? h('button', { class: 'btn sec sm', onclick: () => api.queue.clear() }, t('q.clear')) : null));
+          h('span', { class: 'grow' }),
+          h('button', { class: 'btn sec sm q-plan', onclick: openPlanner }, ic('clock', 14), t('plan.button')), saveBtn,
+          ids.length ? h('button', { class: 'btn sec sm', onclick: () => api.queue.clear() }, t('q.clear')) : null),
+        endsAt);
+      paintEnd();
     };
+    // 'ends at' (since 3.5.2): when 'Up next' (and the rest of the episode playing) will be heard at the current speed; again every 30
+    // seconds and when the speed changes
+    const endsAt = h('div', { class: 'q-end', 'aria-live': 'off' });
+    const paintEnd = async () => {
+      const playing = state.ep && !state.ep.live ? state.ep.id : 0;
+      const r = await api.queue.remaining(playing).catch(() => null);
+      if (!r) return;
+      const cur = playing ? Math.max(0, (isFinite(media.duration) && media.duration > 0 ? media.duration : (state.ep.duration || 0)) - media.currentTime) : 0;
+      const secs = (cur + r.secs) / (media.playbackRate || 1);
+      endsAt.textContent = secs >= 60 ? endsAtText(secs, r.unknown) : '';
+    };
+    const endTimer = setInterval(() => { if (!endsAt.isConnected) { clearInterval(endTimer); media.removeEventListener('ratechange', onRate); return; } paintEnd(); }, 30000);
+    const onRate = () => paintEnd();
+    media.addEventListener('ratechange', onRate);
     upHost.append(upHead,
         episodeList({ kind: 'queue', q, fields }, { empty: q ? noHits(q) : h('div', { class: 'empty sm' }, t('np.upEmpty')),
           // (moving by drag and drop only without a search text - the positions of a filtered list are not the ones of the queue)
@@ -3286,6 +3307,114 @@ function soundbiteList(bites, id) {
       h('span', { class: 'ch-time' }, fmtStamp(b.start) + ' · ' + t('sb.len', { n: Math.round(b.dur) }))),
     h('button', { class: 'icon-btn', title: t('sb.share'), 'aria-label': t('sb.share'), html: icon('share', 14), onclick: () => shareEpisode(id, b.start) }))));
 }
+/* ---- 'Ends at' and the listening time planner (since 3.5.2, see planner.rs) ---- */
+// '2 h 5 min left · ends at 21:45' (tomorrow: with the weekday); unknown = episodes without a known length (not counted)
+function endsAtText(secs, unknown) {
+  const end = new Date(Date.now() + secs * 1000), now = new Date();
+  const time = end.toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
+  const day = end.toDateString() === now.toDateString() ? time : end.toLocaleDateString(LOC, { weekday: 'short' }) + ' ' + time;
+  return t('end.left', { d: fmtMin(secs) }) + ' · ' + t('end.at', { t: day }) + (unknown ? ' · ' + t('end.unknown', { n: unknown }) : '');
+}
+// The window 'Plan listening time': a time span, the playback speed (the current one), a group of podcasts and an order; the episodes
+// that fill it are shown at once and can be added to 'Up next' (at the end) or replace it.
+let planPrefs = { mins: 45, group: '', order: 'new' };
+async function openPlanner() {
+  closeOverlay();
+  const groups = await api.groups.list().catch(() => []);
+  const speed = media.playbackRate || 1;
+  const sel = (value, options, onchange, label) => h('select', { class: 'sel', 'aria-label': label, onchange: (ev) => onchange(ev.target.value) },
+    options.map(([v, l]) => h('option', { value: v, ...(String(v) === String(value) ? { selected: '' } : {}) }, l)));
+  const list = h('div', { class: 'plan-list' }), sum = h('div', { class: 'plan-sum', role: 'status' });
+  let plan = { eps: [] };
+  const addBtn = h('button', { class: 'btn', onclick: () => apply(false) }, ic('queue', 16), t('plan.add'));
+  const replBtn = h('button', { class: 'btn sec', onclick: () => apply(true) }, t('plan.replace'));
+  const paint = async () => {
+    plan = await api.queue.plan(planPrefs.mins, speed, planPrefs.group, planPrefs.order, state.ep && !state.ep.live ? state.ep.id : 0);
+    sum.textContent = plan.eps.length ? t('plan.sum', { n: plan.eps.length, d: fmtMin(plan.secs), m: planPrefs.mins }) : t('plan.none');
+    list.replaceChildren(...plan.eps.map((e) => h('div', { class: 'plan-i' }, cover(e.image_url), h('span', { class: 'place-t' }, h('b', null, e.title), h('small', null, e.show_title)),
+      h('span', { class: 'plan-d' }, fmtMin(e.rest)))));
+    addBtn.disabled = replBtn.disabled = !plan.eps.length;
+  };
+  const apply = async (replace) => {
+    if (replace) await api.queue.clear();
+    for (const e of plan.eps) { await api.queue.add(e.id, false); state.queueIds.add(e.id); }
+    toast(t('plan.added', { n: plan.eps.length }));
+    closeOverlay();
+  };
+  const mins = [15, 20, 30, 45, 60, 90, 120, 180];
+  const sheet = h('div', { class: 'sheet plan-sheet', role: 'dialog', 'aria-label': t('plan.title') },
+    h('button', { class: 'icon-btn x', title: t('set.close'), onclick: closeOverlay, html: icon('close', 18) }),
+    h('h2', null, t('plan.title')), h('div', { class: 'set-hint flat' }, t('plan.hint', { s: speed.toLocaleString(LOC) + '×' })),
+    h('div', { class: 'plan-opts' },
+      sel(planPrefs.mins, mins.map((m) => [m, fmtMin(m * 60)]), (v) => { planPrefs.mins = +v; paint(); }, t('plan.time')),
+      sel(planPrefs.group, [['', t('plan.allShows')], ...groups.map((g) => [g.name, g.name])], (v) => { planPrefs.group = v; paint(); }, t('plan.group')),
+      sel(planPrefs.order, [['new', t('plan.new')], ['old', t('plan.old')], ['short', t('plan.short')]], (v) => { planPrefs.order = v; paint(); }, t('plan.order'))),
+    sum, list,
+    h('div', { class: 'btns end' }, replBtn, addBtn));
+  overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
+  if (!mins.includes(planPrefs.mins)) planPrefs.mins = 45;
+  await paint();
+}
+
+/* ---- Own clips (since 3.5.2, see clips.rs) ---- */
+// A window to mark a part of an episode - start and end as times ('1:23', '1:02:03' or seconds), each can be set to the current position
+// of the player - listen to it (as a soundbite: the playback stops at its end) and save it as an audio file. MP3 episodes are cut without
+// loss; other formats become WAV files (desktop only). At most 10 minutes.
+const CLIP_MAX = 600;
+// '1:02:03' / '12:34' / '75' -> seconds (NaN for anything else)
+function parseStamp(s) {
+  const p = String(s).trim().replace(',', '.').split(':');
+  if (!p.length || p.length > 3 || p.some((x) => !/^\d+(\.\d+)?$/.test(x))) return NaN;
+  return p.reduce((a, x) => a * 60 + Number(x), 0);
+}
+function openClip(e) {
+  closeOverlay();
+  const here = () => (state.ep && state.ep.id === e.id ? media.currentTime : null);
+  const s0 = Math.floor(here() ?? 0);
+  const field = (v, label) => h('input', { class: 'inp clip-t', value: fmtStamp(v), inputmode: 'numeric', 'aria-label': label, oninput: check });
+  const startIn = field(s0, t('clip.start')), endIn = field(s0 + 30, t('clip.end'));
+  const info = h('div', { class: 'clip-info', role: 'status' });
+  const listen = h('button', { class: 'btn sec', onclick: () => { const r = check(); if (r) playClip(e.id, { start: r[0], dur: r[1] - r[0] }); } }, ic('play', 16), t('clip.listen'));
+  const save = h('button', { class: 'btn', onclick: async () => {
+    const r = check();
+    if (!r) return;
+    save.disabled = true; info.textContent = t('clip.making');
+    let res;
+    try { res = await api.clips.export(e.id, r[0], r[1]); } catch { res = { error: 'format' }; }
+    save.disabled = false; check();
+    if (!res) return; // dialog cancelled
+    if (res.error) { info.textContent = t('clip.err.' + res.error); info.classList.add('bad'); return; }
+    toast(t('clip.saved', { n: res.name }));
+    closeOverlay();
+  } }, ic('download', 16), t('clip.save'));
+  // checks both times; returns [start, end] or null (and says why)
+  function check() {
+    const a = parseStamp(startIn.value), b = parseStamp(endIn.value);
+    let err = '';
+    if (isNaN(a) || isNaN(b)) err = t('clip.badTime');
+    else if (b <= a) err = t('clip.order');
+    else if (b - a > CLIP_MAX) err = t('clip.tooLong', { n: CLIP_MAX / 60 });
+    else if (e.duration && a >= e.duration) err = t('clip.after');
+    info.classList.toggle('bad', !!err);
+    info.textContent = err || t('clip.len', { t: fmtStamp(b - a) });
+    listen.disabled = save.disabled = !!err;
+    return err ? null : [a, b];
+  }
+  const nowBtn = (inp) => h('button', { class: 'btn sec sm', onclick: () => { const p = here(); if (p == null) { toast(t('clip.notPlaying')); return; } inp.value = fmtStamp(p); check(); } }, t('clip.now'));
+  const sheet = h('div', { class: 'sheet clip-sheet', role: 'dialog', 'aria-label': t('clip.title') },
+    h('button', { class: 'icon-btn x', title: t('set.close'), onclick: closeOverlay, html: icon('close', 18) }),
+    h('h2', null, t('clip.title')), h('div', { class: 'clip-ep' }, e.title),
+    h('div', { class: 'clip-grid' },
+      h('span', null, t('clip.start')), startIn, nowBtn(startIn),
+      h('span', null, t('clip.end')), endIn, nowBtn(endIn)),
+    info,
+    h('div', { class: 'set-hint flat' }, t(MOBILE ? 'clip.hintMobile' : 'clip.hint')),
+    h('div', { class: 'btns end' }, listen, save));
+  overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) closeOverlay(); } }, sheet));
+  check();
+  startIn.focus();
+}
+
 async function playClip(id, b) {
   await playAt(id, b.start);
   if (state.ep && state.ep.id === id) state.clip = { id, start: b.start, end: b.start + b.dur };
@@ -3747,6 +3876,64 @@ function showSelection(r) {
   });
 }
 $('#btn-import').onclick = startImport;
+
+/* ---- Import from other podcast apps (since 3.5.2, see appimport.rs) ---- */
+// A window that explains where the export of each app is, then (after choosing the file) shows what was found: the app, its subscriptions
+// (with the choice to subscribe those not here yet) and the episodes with something heard. The import itself subscribes (with progress)
+// and applies the history; the result is shown at the end.
+const AI_APPS = { antennapod: 'AntennaPod', pocketcasts: 'Pocket Casts', apple: 'Apple Podcasts' };
+async function openAppImport() {
+  closeOverlay();
+  const body = h('div', { class: 'ai-body' });
+  const sheet = h('div', { class: 'sheet ai-sheet', role: 'dialog', 'aria-label': t('ai.title') },
+    h('button', { class: 'icon-btn x', title: t('set.close'), onclick: () => { api.appImport.cancel(); closeOverlay(); }, html: icon('close', 18) }),
+    h('h2', null, t('ai.title')), body);
+  overlay.append(h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target.classList.contains('sheet-back')) { api.appImport.cancel(); closeOverlay(); } } }, sheet));
+  const hasApple = !MOBILE && (await api.appImport.hasApple().catch(() => false));
+  const start = (msg) => {
+    body.replaceChildren(
+      h('p', null, t('ai.intro')),
+      h('ul', { class: 'ai-how' }, h('li', null, h('b', null, 'AntennaPod: '), t('ai.howAp')), h('li', null, h('b', null, 'Pocket Casts: '), t('ai.howPc')),
+        h('li', null, h('b', null, 'Apple Podcasts: '), t('ai.howApple'))),
+      msg ? h('div', { class: 'ai-err', role: 'alert' }, msg) : null,
+      h('div', { class: 'btns end' },
+        hasApple ? h('button', { class: 'btn sec', onclick: () => pick(true) }, t('ai.apple')) : null,
+        h('button', { class: 'btn', onclick: () => pick(false) }, t('ai.choose'))));
+  };
+  const pick = async (apple) => {
+    const r = await (apple ? api.appImport.readApple() : api.appImport.read()).catch(() => ({ error: 'read' }));
+    if (!r || !sheet.isConnected) return;
+    if (r.error) { start(t(r.error === 'unknown' ? 'ai.unknown' : 'ai.readError')); return; }
+    const sub = h('input', { type: 'checkbox', ...(r.newShows ? { checked: '' } : { disabled: '' }) });
+    body.replaceChildren(
+      h('p', { class: 'ai-found' }, t('ai.found', { app: AI_APPS[r.app] || r.app })),
+      h('ul', null, h('li', null, t('ai.shows', { n: r.shows })), h('li', null, t('ai.eps', { n: r.eps }))),
+      r.noUrls ? h('div', { class: 'set-hint flat' }, t('ai.pcHint')) : h('label', { class: 'set-check' }, sub, t('ai.subscribe', { n: r.newShows })),
+      h('div', { class: 'set-hint flat' }, t('ai.rules')),
+      h('div', { class: 'btns end' }, h('button', { class: 'btn sec', onclick: () => { api.appImport.cancel(); start(); } }, t('ai.other')),
+        h('button', { class: 'btn ai-go', onclick: () => runImport(!r.noUrls && sub.checked) }, t('ai.go'))));
+  };
+  const runImport = async (subscribe) => {
+    const text = h('div', { class: 'ro', role: 'status' }, t('ai.working'));
+    const bar = h('i', { style: 'width:0%' });
+    body.replaceChildren(text, h('div', { class: 'tb', style: 'margin:12px 0' }, bar));
+    const off = api.on('appimport:progress', (d) => { text.textContent = t('ai.subscribing', d); bar.style.width = (d.done / d.total) * 100 + '%'; });
+    let r;
+    try { r = await api.appImport.run(subscribe); } catch { r = null; } finally { off(); }
+    if (!sheet.isConnected) return;
+    if (!r) { start(t('ai.readError')); return; }
+    body.replaceChildren(
+      h('p', { class: 'ai-done', role: 'status' }, t('ai.done')),
+      h('ul', { class: 'ai-result' }, [
+        r.subscribed || r.failed ? t('ai.rSub', { n: r.subscribed }) + (r.failed ? ' · ' + t('ai.rFail', { n: r.failed }) : '') : null,
+        t('ai.rPlayed', { n: r.played }), t('ai.rPos', { n: r.positions }), t('ai.rFav', { n: r.favs }),
+        r.missing ? t('ai.rMissing', { n: r.missing }) : null].filter(Boolean).map((x) => h('li', null, x))),
+      h('div', { class: 'btns end' }, h('button', { class: 'btn', onclick: closeOverlay }, t('ai.close'))));
+    await loadShows(); updateBadges(); rerender();
+  };
+  start();
+}
+$('#btn-appimport').onclick = openAppImport;
 /* ================= Search ================= */
 // The search field only searches; what it searches depends on the current view:
 //   Discover            the whole Apple podcast directory (charts are replaced by the search results)

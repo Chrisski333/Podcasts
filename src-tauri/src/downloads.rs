@@ -323,6 +323,17 @@ pub fn cancel(core: &Arc<Core>, id: i64) {
 
 /// Deletes the downloaded file and resets the download state of the episode
 pub async fn remove(core: &Arc<Core>, id: i64) {
+    // (the files of local podcasts belong to the user: never deleted, they stay 'downloaded' - see local.rs)
+    let local = core
+        .db
+        .read(move |c| one::<i64, _>(c, "SELECT 1 FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.id=? AND s.feed_url LIKE 'local:%'", [id]))
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    if local {
+        return;
+    }
     let path = core.db.read(move |c| one::<String, _>(c, "SELECT dl_path FROM episodes WHERE id=?", [id])).await.ok().flatten();
     if let Some(p) = path {
         let p = PathBuf::from(p);
@@ -366,7 +377,7 @@ pub async fn auto_delete_after_play(core: &Arc<Core>, id: i64) {
 //   - per podcast only the newest N downloads are kept (dlKeepN, or the podcast's own number shows.dl_keep_n)
 //   - storage limit (dlMaxGB): above it the played downloads are deleted, the longest played first; if that is not enough, automatic
 //     downloads wait until there is space again (downloads started by hand always run)
-// Never deleted by the rules: downloads marked 'keep' (dl_keep), the episode that is loaded in the player, and - for the number per
+// Never deleted by the rules: the files of local podcasts (local.rs, not counted either), downloads marked 'keep' (dl_keep), the episode that is loaded in the player, and - for the number per
 // podcast and the storage limit - saved episodes and the ones in 'Up next'.
 
 /// Applies the rules 1.5 seconds after the last call
@@ -396,7 +407,8 @@ pub async fn apply_rules(core: &Arc<Core>) {
             if auto_del && days > 0 {
                 for id in db::col::<i64, _>(
                     c,
-                    "SELECT id FROM episodes WHERE dl_state='done' AND played=1 AND dl_keep=0 AND played_ts > 0 AND played_ts < ?",
+                    "SELECT e.id FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.dl_state='done' AND e.played=1 AND e.dl_keep=0 AND e.played_ts > 0
+                     AND e.played_ts < ? AND s.feed_url NOT LIKE 'local:%'",
                     [now - days * 86_400_000],
                 )? {
                     if id != current {
@@ -407,7 +419,7 @@ pub async fn apply_rules(core: &Arc<Core>) {
             let rs = rows(
                 c,
                 "SELECT e.id, e.show_id, e.saved, e.dl_keep, e.dl_size, e.played, e.played_ts, COALESCE(s.dl_keep_n, ?) AS n FROM episodes e
-                 JOIN shows s ON s.id = e.show_id WHERE e.dl_state='done' ORDER BY e.show_id, e.pub_date DESC, e.id DESC",
+                 JOIN shows s ON s.id = e.show_id WHERE e.dl_state='done' AND s.feed_url NOT LIKE 'local:%' ORDER BY e.show_id, e.pub_date DESC, e.id DESC",
                 [keep_n],
             )?;
             let kept = |r: &serde_json::Value| {

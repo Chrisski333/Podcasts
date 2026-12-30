@@ -440,6 +440,26 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         // cancel = forget the file read
         "appimport:read" => crate::appimport::read(core).await?,
         // An own clip of an episode saved as a file (see clips.rs, since 3.5.2): id, start, end in seconds
+        // Local audio files and audio books (see local.rs, since 3.5.3): choose a folder -> { added: [show ids], none } or null
+        "local:addFolder" => crate::local::add_folder(core).await?,
+        // The next file of a local podcast (an audio book) after episode `id`, or null
+        "local:next" => json!(
+            rd(core, move |c| one::<i64, _>(
+                c,
+                "SELECT n.id FROM episodes e JOIN shows s ON s.id = e.show_id JOIN episodes n ON n.show_id = e.show_id AND n.episode_no > e.episode_no
+                 WHERE e.id=? AND s.feed_url LIKE 'local:%' ORDER BY n.episode_no LIMIT 1",
+                [id]
+            ))
+            .await?
+        ),
+        // Opens the folder of a local podcast in the file manager
+        "local:open" => {
+            let url = rd(core, move |c| one::<String, _>(c, "SELECT feed_url FROM shows WHERE id=?", [id])).await?.unwrap_or_default();
+            if let Some(dir) = crate::local::folder_of(&url).filter(|d| d.is_dir()) {
+                crate::platform::open_path(core, &dir.to_string_lossy());
+            }
+            Value::Null
+        }
         "clips:export" => crate::clips::export(core, id, arg_f(a, 1), arg_f(a, 2)).await?,
         "appimport:readApple" => crate::appimport::read_apple_library(core).await?,
         "appimport:hasApple" => json!(crate::appimport::apple_library().is_some()),
@@ -716,8 +736,9 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         // Chapters, transcripts and people of an episode: what exists, without loading anything (the people of the episode, otherwise the
         // ones of its show)
         "eps:extras" => {
+            let core_toc = core.set().b("autoToc");
             rd(core, move |c| {
-                let Some(e) = row(c, "SELECT id, show_id, audio_url, mime, is_video, chapters_url, chapters_inline, transcripts, soundbites, social FROM episodes WHERE id=?", [id])? else {
+                let Some(e) = row(c, "SELECT id, show_id, audio_url, mime, is_video, chapters_url, chapters_inline, transcripts, soundbites, social, dl_path FROM episodes WHERE id=?", [id])? else {
                     return Ok(Value::Null);
                 };
                 let tr: Vec<Value> = serde_json::from_str(s(&e, "transcripts")).unwrap_or_default();
@@ -728,7 +749,10 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                 }
                 Ok(json!({
                     "chapters": !s(&e, "chapters_inline").is_empty() || !s(&e, "chapters_url").is_empty(),
-                    "maybeChapters": i(&e, "is_video") == 0 && crate::extras::is_mp3(s(&e, "mime"), s(&e, "audio_url")),
+                    // (chapters may come from the file, or - since 3.5.3 - be made from the transcript, see toc.rs)
+                    "maybeChapters": (i(&e, "is_video") == 0 && crate::extras::is_mp3(s(&e, "mime"), s(&e, "audio_url")))
+                        || crate::local::is_mp4_file(s(&e, "dl_path"))
+                        || ((!tr.is_empty() || local) && core_toc),
                     "transcript": !tr.is_empty() || local, "localTr": local, "people": people,
                     // (since 3.5.0: the soundbites of the feed, [{ start, dur, title }])
                     "soundbites": serde_json::from_str::<Value>(s(&e, "soundbites")).unwrap_or_else(|_| json!([])),

@@ -125,7 +125,8 @@ npm run e2e                     # end-to-end test of the real program (Linux: ne
 The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-driver` (`cargo install tauri-driver`; on
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
 playback through the local media server, queue, playlists, smart playlists, ratings and favorites, adding new episodes to Up Next by
-themselves, groups, notes, versions of an episode, soundbites, the mini player, the tray setting, importing a podcast list, the equalizer, place and license, comments (from a local Mastodon-style server), own clips, the import from AntennaPod, 'ends at' and the listening time planner, transcripts made on the device (with E2E_WHISPER_MODEL = path of
+themselves, groups, notes, versions of an episode, soundbites, the mini player, the tray setting, importing a podcast list, the equalizer, place and license, comments (from a local Mastodon-style server), own clips, the import from AntennaPod, 'ends at' and the listening time planner, local audio
+files and audio books, the table of contents from a transcript, transcripts made on the device (with E2E_WHISPER_MODEL = path of
 ggml-tiny.bin), the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
@@ -245,6 +246,20 @@ program, so a change in `ui/` needs a new build.
   of "Up Next" shows the time left and when the queue (and the rest of the episode playing) ends at the current speed. "Plan listening
   time…" fills a time span with unplayed episodes of the subscriptions (optionally of one group; started ones first, then newest, oldest
   or shortest first; no trailers) that fit at that speed, to add to or replace "Up Next".
+- **Local audio files and audio books** (since 3.5.3, desktop; `src-tauri/src/local.rs`, command `local:addFolder`): "Add local audio
+  files…" in the sidebar makes a folder a podcast (feed address `local:<folder>`). A folder with audio files of its own is one podcast;
+  otherwise each sub folder with audio files is one (an audio book each), and sub folders named like "CD 1", "Disc 2", "Teil 3" stay
+  together. MP3, M4A/M4B, AAC, Ogg/Opus, FLAC and WAV are read (up to 3000 files, 6 levels deep) in natural order ("2" before "10");
+  title, album, artist, length and cover come from the tags (Symphonia; MP4 length from `mvhd`) or a picture in the folder
+  (cover/folder/front.jpg). The files count as downloaded - played from their place, never deleted; they play one after the other,
+  chapters of MP3 (ID3 CHAP) and MP4/M4B files (QuickTime chapter track or Nero `chpl`) are shown. "Read folder again" (the refresh of the podcast) takes in new, changed and
+  removed files. Local podcasts are not synchronised, not exported to OPML, not in "Latest Episodes", not downloaded or deleted by rules.
+- **Table of contents from transcripts** (since 3.5.3; `src-tauri/src/toc.rs`, setting `autoToc`, on by default): an episode without
+  chapters but with a timed transcript (from the feed or made on the device) gets sections, served as its chapters and marked `gen`
+  (the side panel says "Made automatically from the transcript"). TextTiling: blocks of 30 s, words in nearly half of all blocks or
+  more left out (so no stop word lists - every language), cosine of the 2 minutes before and after every gap, the deepest valleys of
+  the similarity become borders (at most one per 4 minutes, at least 2.5 minutes apart); the title of a section is its up to three
+  most characteristic words. Episodes under 8 minutes or 600 words get none.
 - **Equalizer** (since 3.5.1; settings `eq` - a preset, `off` by default - and `eqBands`, both per device): Settings → Podcasts →
   Playback offers the presets "Clearer speech", "Less bass", "More bass", "Headphones" and "Small speakers" and five sliders (low shelf
   100 Hz, peaks at 300 Hz, 1 kHz and 3 kHz, high shelf 8 kHz; -12 to +12 dB each) - moving one makes the curve the own one ("Custom").
@@ -551,6 +566,8 @@ src-tauri/src/
   clips.rs            own clips: lossless MP3 frame cutting, other formats decoded to WAV
   appimport.rs        import of subscriptions and listening history from AntennaPod, Pocket Casts and Apple Podcasts
   planner.rs          listening time planner (fills a time span with unplayed episodes)
+  local.rs            local audio files and audio books: folders as podcasts, tags, covers, MP4 chapters
+  toc.rs              table of contents from transcripts (TextTiling, keyword titles)
   whisper.rs          transcripts made on this device: models, queue, decoding, speech recognition
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)

@@ -322,7 +322,7 @@ pub async fn run(core: &Arc<Core>, filter: &Value, urls: &Value) -> Value {
 /// The subscribed shows that match the export filter, sorted by title: (title, feed address, groups)
 pub async fn exportable(core: &Arc<Core>, filter: &Value) -> Result<Vec<(String, String, Vec<String>)>> {
     let f = normalize_filter(filter);
-    let list = core.db.read(|c| rows(c, "SELECT title, feed_url, language, cats, groups FROM shows WHERE subscribed=1 ORDER BY title COLLATE NOCASE", [])).await?;
+    let list = core.db.read(|c| rows(c, "SELECT title, feed_url, language, cats, groups FROM shows WHERE subscribed=1 AND feed_url NOT LIKE 'local:%' ORDER BY title COLLATE NOCASE", [])).await?;
     Ok(list
         .iter()
         .filter(|r| passes_filter(s(r, "language"), &cats_of(s(r, "cats")), &f))

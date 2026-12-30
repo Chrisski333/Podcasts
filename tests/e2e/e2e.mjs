@@ -55,6 +55,17 @@ const feed20 = () => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" x
 <title>Plan podcast</title><description>Feed 20 of the test</description>
 ${[900, 600, 1200, 300].map((d, k) => `<item><title>Plan ${k + 1}</title><guid>t20-e${k + 1}</guid><pubDate>${new Date(Date.now() - (k + 1) * 864e5).toUTCString()}</pubDate>
 <enclosure url="http://127.0.0.1:${port}/a/20-${k + 1}.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>${d}</itunes:duration></item>`).join('\n')}</channel></rss>`;
+// Feed 22: one episode of 15 minutes without chapters but with a JSON transcript of three topics, for the table of contents (3.5.3)
+const TOC_TOPICS = [['Garden', 'tomatoes', 'seeds', 'compost', 'watering'], ['Bitcoin', 'inflation', 'banks', 'interest', 'markets'],
+  ['Football', 'goalkeeper', 'penalty', 'league', 'stadium']];
+const TOC_JSON = JSON.stringify({ version: '1.0.0', segments: TOC_TOPICS.flatMap((t, k) => Array.from({ length: 60 }, (_, i) => ({
+  startTime: (k * 60 + i) * 5, endTime: (k * 60 + i) * 5 + 5, speaker: 'Host',
+  body: `and then we said that ${t[i % 5]} is really about ${t[(i * 3 + 1) % 5]} and also ${i % 7 ? 'something' : TOC_TOPICS[(k + 1) % 3][i % 5]} you know` }))) });
+const feed22 = () => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
+<title>Toc podcast</title><description>Feed 22 of the test</description>
+<item><title>Toc 1</title><guid>t22-e1</guid><pubDate>${new Date(Date.now() - 864e5).toUTCString()}</pubDate>
+<enclosure url="http://127.0.0.1:${port}/a/22-1.wav" type="audio/wav" length="${AUDIO.length}"/><itunes:duration>900</itunes:duration>
+<podcast:transcript url="http://127.0.0.1:${port}/t/22.json" type="application/json"/></item></channel></rss>`;
 const feed = (n) => `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
 <title>Test podcast ${n}</title><description>Feed ${n} of the test</description><itunes:author>Tester</itunes:author><language>de</language>
@@ -142,6 +153,8 @@ const server = http.createServer((req, res) => {
   if (/^\/(p\d+\.xml|pa\/)/.test(req.url) && req.headers.authorization !== AUTH) { res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' }); res.end(); }
   else if ((m = /^\/p(\d+)\.xml$/.exec(req.url))) { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(pfeed(+m[1])); }
   else if (/^\/pa\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
+  else if (req.url === '/f22.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed22()); }
+  else if (req.url === '/t/22.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(TOC_JSON); }
   else if (req.url === '/f20.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed20()); }
   else if (req.url === '/f14.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed14()); }
   else if (req.url === '/speech.wav') { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': SPEECH.length }); res.end(SPEECH); }
@@ -929,6 +942,71 @@ try {
   await call(A.d, 'queue.clear');
   for (const id of qBefore) await call(A.d, 'queue.add', id, false);
   assert.deepEqual(await call(A.d, 'queue.ids'), qBefore);
+
+  /* 5f16. local audio files and audio books (since 3.5.3, local.rs): a folder with two books - one with its files in natural order
+     and a cover, one in the disc folders 'CD 1' / 'CD 2' - becomes two podcasts; files count as downloaded, never deleted */
+  step('local audio files');
+  const lib = path.join(tmp, 'Audiobooks');
+  fs.mkdirSync(path.join(lib, 'Book A'), { recursive: true });
+  fs.mkdirSync(path.join(lib, 'Book B', 'CD 1'), { recursive: true }); fs.mkdirSync(path.join(lib, 'Book B', 'CD 2'));
+  fs.writeFileSync(path.join(lib, 'Book A', '10 Ten.wav'), AUDIO); fs.writeFileSync(path.join(lib, 'Book A', '2 Two.wav'), AUDIO);
+  fs.writeFileSync(path.join(lib, 'Book A', 'cover.png'), COVER); fs.writeFileSync(path.join(lib, 'Book A', 'notes.txt'), 'not audio');
+  fs.writeFileSync(path.join(lib, 'Book B', 'CD 1', 'Part.wav'), AUDIO); fs.writeFileSync(path.join(lib, 'Book B', 'CD 2', 'Part.wav'), AUDIO);
+  fs.writeFileSync(path.join(dialogs, 'pick.txt'), lib);
+  await A.d.executeScript(`document.getElementById('btn-local').click()`);
+  let books = [];
+  for (let k = 0; k < 40 && books.length < 2; k++) { await sleep(200); books = (await call(A.d, 'shows.list')).filter((x) => /^local:/.test(x.feed_url)); }
+  assert.deepEqual(books.map((x) => x.title).sort(), ['Book A', 'Book B']);
+  const bookA = books.find((x) => x.title === 'Book A'), bookB = books.find((x) => x.title === 'Book B');
+  assert.match(bookA.image_url, /^local-art:/, 'cover from cover.png');
+  const epsA = await call(A.d, 'eps.range', { kind: 'show', showId: bookA.id }, 0, 10);
+  assert.deepEqual(epsA.map((x) => [x.title, x.dl_state]), [['2 Two', 'done'], ['10 Ten', 'done']]);
+  assert.deepEqual((await call(A.d, 'eps.range', { kind: 'show', showId: bookB.id }, 0, 10)).map((x) => x.title), ['Part', 'Part']);
+  assert.equal(await call(A.d, 'local.next', epsA[0].id), epsA[1].id, 'the next file of the book');
+  assert.equal(await call(A.d, 'local.next', epsA[1].id), null);
+  const latestTitles = (await call(A.d, 'eps.range', { kind: 'latest' }, 0, 500)).map((x) => x.title);
+  assert.ok(!latestTitles.includes('2 Two'), 'local files are not in Latest Episodes');
+  // the file plays through the local media server like a download; deleting the 'download' keeps the file
+  const localRes = await fetch(await A.d.executeScript(`return api.mediaUrl(${epsA[0].id})`));
+  assert.deepEqual([localRes.status, (await localRes.arrayBuffer()).byteLength], [200, AUDIO.length]);
+  await call(A.d, 'dl.remove', epsA[0].id);
+  assert.ok(fs.existsSync(path.join(lib, 'Book A', '2 Two.wav')));
+  assert.equal((await call(A.d, 'eps.get', epsA[0].id)).dl_state, 'done');
+  // the show page: folder line, 'Read folder again', 'Remove'; no automatic downloads
+  await A.d.executeAsyncScript(`const done = arguments[0]; go({ name: 'show', id: ${bookA.id} }); setTimeout(done, 800);`);
+  assert.equal(await A.d.executeScript(`return document.querySelector('.local-path')?.textContent`), 'Local folder · ' + path.join(lib, 'Book A'));
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'local-book.png'), await A.d.takeScreenshot(), 'base64');
+  // reading the folder again: a new file in its place, a removed one gone
+  fs.writeFileSync(path.join(lib, 'Book A', '3 Three.wav'), AUDIO); fs.rmSync(path.join(lib, 'Book A', '10 Ten.wav'));
+  await call(A.d, 'shows.refresh', bookA.id);
+  assert.deepEqual((await call(A.d, 'eps.range', { kind: 'show', showId: bookA.id }, 0, 10)).map((x) => x.title), ['2 Two', '3 Three']);
+  // a folder without audio files
+  fs.mkdirSync(path.join(tmp, 'Empty')); fs.writeFileSync(path.join(dialogs, 'pick.txt'), path.join(tmp, 'Empty'));
+  assert.deepEqual(await call(A.d, 'local.addFolder'), { added: [], none: true });
+  fs.rmSync(path.join(dialogs, 'pick.txt'));
+  await call(A.d, 'shows.unsubscribe', bookA.id); await call(A.d, 'shows.unsubscribe', bookB.id);
+  assert.ok(fs.existsSync(path.join(lib, 'Book A', '2 Two.wav')), 'removing the podcast keeps the files');
+  await A.d.executeScript('go({ name: "shows" })');
+
+  /* 5f17. table of contents from a transcript (since 3.5.3, toc.rs): an episode without chapters, with a transcript of three topics */
+  step('table of contents');
+  const r22 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f22.xml`);
+  const tocEp = (await call(A.d, 'eps.range', { kind: 'show', showId: r22.showId }, 0, 5))[0];
+  assert.equal((await call(A.d, 'eps.extras', tocEp.id)).maybeChapters, true);
+  const toc = await call(A.d, 'eps.chapters', tocEp.id);
+  assert.equal(toc.length, 3, JSON.stringify(toc));
+  assert.ok(toc.every((c) => c.gen) && toc[0].start === 0 && Math.abs(toc[1].start - 300) <= 60 && Math.abs(toc[2].start - 600) <= 60, JSON.stringify(toc));
+  TOC_TOPICS.forEach((t, k) => assert.ok(t.filter((w) => toc[k].title.includes(w)).length >= 2, toc[k].title));
+  await A.d.executeAsyncScript(`const done = arguments[0]; openPanel('chapters', ${tocEp.id}); setTimeout(done, 800);`);
+  assert.deepEqual(await A.d.executeScript(`return [document.querySelector('.toc-hint')?.textContent, document.querySelectorAll('.ch-list .ch-i').length]`),
+    ['Made automatically from the transcript', 3]);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'toc.png'), await A.d.takeScreenshot(), 'base64');
+  await A.d.executeScript('closePanel()');
+  // switched off: no chapters
+  await call(A.d, 'settings.set', { autoToc: false });
+  assert.deepEqual(await call(A.d, 'eps.chapters', tocEp.id), []);
+  await call(A.d, 'settings.set', { autoToc: true });
+  await call(A.d, 'shows.unsubscribe', r22.showId);
 
   /* 5f15. own clips (since 3.5.2, clips.rs): a part of a WAV episode becomes a WAV file (MP3 cutting: see the unit tests); the window */
   step('own clips');

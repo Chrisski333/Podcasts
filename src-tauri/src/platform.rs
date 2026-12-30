@@ -497,8 +497,8 @@ pub async fn pick_file(core: &Arc<Core>, filter: (&str, &[&str])) -> Option<Path
     }
 }
 
-/// End-to-end tests (tests/e2e) cannot operate the file dialogs of the system: with PODCASTS_TEST_DIALOGS = a folder, pick_file returns
-/// the path written in its file pick.txt and save_bytes writes into that folder, without a dialog. Only read in debug builds, so a
+/// End-to-end tests (tests/e2e) cannot operate the file dialogs of the system: with PODCASTS_TEST_DIALOGS = a folder, pick_file and
+/// pick_folder return the path written in its file pick.txt and save_bytes writes into that folder, without a dialog. Only read in debug builds, so a
 /// release never skips its dialogs.
 fn test_dialogs() -> Option<PathBuf> {
     if !cfg!(debug_assertions) {
@@ -574,6 +574,10 @@ pub async fn pick_folder(_core: &Arc<Core>, _title: &str, _start: Option<PathBuf
 /// Lets the user choose a folder (new folders can be created in the dialog)
 #[cfg(desktop)]
 pub async fn pick_folder(core: &Arc<Core>, title: &str, start: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(dir) = test_dialogs() {
+        // (end-to-end tests: the path written in pick.txt)
+        return std::fs::read_to_string(dir.join("pick.txt")).ok().map(|p| PathBuf::from(p.trim()));
+    }
     let mut b = file_dialog(core).set_can_create_directories(true);
     if !title.is_empty() {
         b = b.set_title(title);

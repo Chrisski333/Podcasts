@@ -932,3 +932,11 @@ html.mac.mini #player { padding-top: 28px; }
 .plan-i .cover { width: 40px; height: 40px; flex: none; border-radius: 6px; }
 .plan-i .place-t { flex: 1; }
 .plan-d { color: var(--fg2); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Local podcasts (since 3.5.3): the folder below the title of the show page */
+.local-path { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; color: var(--fg2); font-size: 12.5px; min-width: 0; }
+.local-path span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-path svg { flex: none; }
+/* Table of contents made from the transcript (since 3.5.3): the note above the list */
+.toc-hint { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; padding: 0 10px; color: var(--fg2); font-size: 12px; }
+.toc-hint svg { flex: none; }

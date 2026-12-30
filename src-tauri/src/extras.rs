@@ -7,6 +7,8 @@
 //!      only meant for the display of pictures and are left out)
 //!   3. the chapter marks (CHAP frames) of the ID3 tag at the start of an MP3 file - many podcast tools (Podlove, Auphonic, Hindenburg, ...)
 //!      write them; read from the downloaded file or the first bytes of the file on the server
+//!   4. (since 3.5.3) the chapter list of an MP4 file on this device (M4B audio books, downloads; see local.rs)
+//!   5. (since 3.5.3) none of these: a table of contents made from the timed transcript (toc.rs), its entries marked { gen: true }
 //!
 //! Transcript { timed, repaired, lang, segments: [{ start, end, speaker, text }] } (start/end in seconds; timed = false: only text
 //! without times), from the transcript files of <podcast:transcript>, by preference JSON, WebVTT, SRT, HTML, plain text. Reading the files
@@ -333,10 +335,33 @@ pub async fn chapters(core: &Arc<Core>, id: i64) -> Vec<Value> {
     {
         return v.as_array().cloned().unwrap_or_default();
     }
+    // MP4 files on this device (audio books, downloads): their chapter list (see local.rs)
+    let path = crate::db::s(&e, "dl_path").to_string();
+    if crate::db::s(&e, "dl_state") == "done" && crate::local::is_mp4_file(&path) {
+        let list = tokio::task::spawn_blocking(move || crate::local::mp4_chapters(std::path::Path::new(&path))).await.unwrap_or_default();
+        let c = fix_chapters(list.into_iter().map(|(start, title)| json!({ "start": start, "title": title, "url": null, "img": null })).collect());
+        if !c.is_empty() {
+            return c;
+        }
+    }
     if is_mp3(crate::db::s(&e, "mime"), crate::db::s(&e, "audio_url")) && crate::db::i(&e, "is_video") == 0 {
         let key = format!("id3:{}", crate::db::s(&e, "audio_url"));
-        if let Ok(v) = cached(core, &key, || async { Ok(json!(id3_chapters(core, &e).await?)) }).await {
+        if let Ok(v) = cached(core, &key, || async { Ok(json!(id3_chapters(core, &e).await?)) }).await
+            && v.as_array().is_some_and(|a| !a.is_empty())
+        {
             return v.as_array().cloned().unwrap_or_default();
+        }
+    }
+    // No chapters: a table of contents made from the timed transcript (see toc.rs, since 3.5.3; setting 'autoToc'), marked 'gen'
+    if core.set().b("autoToc") {
+        let tr = transcript(core, id).await;
+        if tr["timed"].as_bool() == Some(true) {
+            let segs: Vec<(f64, String)> = tr["segments"]
+                .as_array()
+                .map(|a| a.iter().map(|s| (s["start"].as_f64().unwrap_or(0.0), s["text"].as_str().unwrap_or("").to_string())).collect())
+                .unwrap_or_default();
+            let toc = tokio::task::spawn_blocking(move || crate::toc::build(&segs)).await.unwrap_or_default();
+            return toc.into_iter().map(|(start, title)| json!({ "start": start, "title": title, "url": null, "img": null, "gen": true })).collect();
         }
     }
     vec![]

@@ -642,11 +642,11 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
     let shows = rows(
         c,
         "SELECT id, feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts, auto_queue, aq_ts, groups, groups_ts FROM shows
-         WHERE sub_ts > 0 OR auto_ts > 0 OR notify_ts > 0 OR aq_ts > 0 OR groups_ts > 0
+         WHERE feed_url NOT LIKE 'local:%' AND (sub_ts > 0 OR auto_ts > 0 OR notify_ts > 0 OR aq_ts > 0 OR groups_ts > 0
            OR id IN (SELECT show_id FROM episodes WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0 OR rating_ts > 0 OR note_ts > 0)
            OR id IN (SELECT e.show_id FROM queue q JOIN episodes e ON e.id = q.episode_id)
            OR id IN (SELECT e.show_id FROM playlist_items i JOIN episodes e ON e.id = i.episode_id)
-           OR id IN (SELECT e.show_id FROM bookmarks b JOIN episodes e ON e.id = b.episode_id) ORDER BY id",
+           OR id IN (SELECT e.show_id FROM bookmarks b JOIN episodes e ON e.id = b.episode_id)) ORDER BY id",
         [],
     )?;
     let idx: HashMap<i64, usize> = shows.iter().enumerate().map(|(k, x)| (i(x, "id"), k)).collect();

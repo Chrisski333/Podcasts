@@ -106,6 +106,7 @@ const ICONS = {
   note: `<path ${S} d="M6 3.5h9l3.5 3.5v13.5H6z M14.5 3.5V7.5h4 M9 12h6.5 M9 15.5h4.5"/>`,
   star: `<path ${S} d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>`,
   scissors: `<circle ${S} cx="6" cy="6" r="2.5"/><circle ${S} cx="6" cy="18" r="2.5"/><path ${S} d="M8 7.5 20 17M8 16.5 20 7"/>`,
+  folder: `<path ${S} d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/>`,
   comment: `<path ${S} d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>`,
   place: `<path ${S} d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle ${S} cx="12" cy="10" r="2.2"/>`,
   license: `<circle ${S} cx="12" cy="12" r="9"/><path ${S} d="M14.8 9.6a3.4 3.4 0 1 0 0 4.8"/>`,
@@ -433,7 +434,11 @@ async function loadShows() {
   state.shows = await api.shows.list();
   state.showById = new Map(state.shows.map((s) => [s.id, s]));
   state.subscribedUrls = new Set(state.shows.map((s) => s.feed_url));
+  // (local podcasts: folders on this computer, see local.rs - their files are never downloaded, deleted or shared)
+  state.localShows = new Set(state.shows.filter((s) => isLocalUrl(s.feed_url)).map((s) => s.id));
 }
+const isLocalUrl = (u) => typeof u === 'string' && u.startsWith('local:');
+const isLocalEp = (e) => !!(e && state.localShows && state.localShows.has(e.show_id)) || isLocalUrl(e && e.audio_url);
 // Reloads the ids of the episodes in the queue
 const queueRefresh = async () => { state.queueIds = new Set(await api.queue.ids()); };
 
@@ -1325,12 +1330,12 @@ function epMenu(e, x, y, extra, play) {
       if (x && x.transcript) { toast(t(x.localTr ? 'ltr.hasLocal' : 'ltr.hasFeed')); return; }
       startLocalTr(e);
     } }] : []),
-    ...(e.dl_state ? [{ label: e.dl_keep ? t('m.unkeep') : t('m.keep'), icon: 'pin', run: async () => { await api.eps.setKeep(e.id, !e.dl_keep); patchEpisode(e.id, { dl_keep: e.dl_keep ? 0 : 1 }); } }] : []),
+    ...(e.dl_state && !isLocalEp(e) ? [{ label: e.dl_keep ? t('m.unkeep') : t('m.keep'), icon: 'pin', run: async () => { await api.eps.setKeep(e.id, !e.dl_keep); patchEpisode(e.id, { dl_keep: e.dl_keep ? 0 : 1 }); } }] : []),
     { label: e.played ? t('m.markUnplayed') : t('m.markPlayed'), icon: 'check', run: async () => { await api.eps.setPlayed(e.id, !e.played); patchEpisode(e.id, { played: e.played ? 0 : 1, position: 0 }); } },
-    e.dl_state === 'done' ? { label: t('m.delDl'), icon: 'trash', run: () => api.dl.remove(e.id) } : { label: t('m.dl'), icon: 'download', run: () => api.dl.start(e.id) },
+    ...(isLocalEp(e) ? [] : [e.dl_state === 'done' ? { label: t('m.delDl'), icon: 'trash', run: () => api.dl.remove(e.id) } : { label: t('m.dl'), icon: 'download', run: () => api.dl.start(e.id) }]),
     '-',
     { label: t('m.toShow'), icon: 'shows', run: () => go({ name: 'show', id: e.show_id }) },
-    { label: t('share.title'), icon: 'share', run: () => shareEpisode(e.id, state.ep && state.ep.id === e.id ? media.currentTime : 0) },
+    ...(isLocalEp(e) ? [] : [{ label: t('share.title'), icon: 'share', run: () => shareEpisode(e.id, state.ep && state.ep.id === e.id ? media.currentTime : 0) }]),
     { label: t('clip.menu'), icon: 'scissors', run: () => openClip(e) },
     { label: t('m.details'), run: () => openEpisode(e.id) },
   ]);
@@ -1352,7 +1357,7 @@ async function openEpisode(id) {
           h('button', { class: 'btn', onclick: () => { closeOverlay(); playEpisode(e.id); } }, ic('play', 16), t('ep.play')),
           h('button', { class: 'btn sec', onclick: () => { queueAdd(e.id, false); } }, ic('queue', 16), t('d.later')),
           h('button', { class: 'btn sec', onclick: (ev) => { const r = ev.currentTarget.getBoundingClientRect(); playlistPicker(e, r.left, r.bottom + 4, true); } }, ic('playlist', 16), t('d.toPlaylist')),
-          h('button', { class: 'btn sec', onclick: () => api.dl.start(e.id) }, ic('download', 16), t('d.dl'))))),
+          isLocalEp(e) ? null : h('button', { class: 'btn sec', onclick: () => api.dl.start(e.id) }, ic('download', 16), t('d.dl'))))),
     noteBox(e),
     altRow(e),
     // (place and license of the episode, else those of the podcast are not repeated here)
@@ -2110,7 +2115,9 @@ const VIEWS = {
       // Trailer: the newest trailer of the show as its own row above the episodes (not while searching or inside a season)
       if (trailer && !q && season === null) trailerHost.append(h('h2', { class: 'sec' }, t('show.trailer')), h('div', { class: 'list' }, episodeRow(trailer, 0, { showName: false })));
     });
-    const subBtn = h('button', { class: 'btn' + (subscribed ? ' sec' : '') }, subscribed ? t('show.subscribed') : t('show.subscribe'));
+    // (a local podcast - a folder on this computer, see local.rs: 'Remove' instead of 'Subscribed', 'Read folder again', 'Open folder')
+    const local = isLocalUrl(s.feed_url);
+    const subBtn = h('button', { class: 'btn' + (subscribed ? ' sec' : '') }, subscribed ? t(local ? 'local.remove' : 'show.subscribed') : t(local ? 'local.readd' : 'show.subscribe'));
     subBtn.onclick = async () => {
       if (subscribed) { if (await unsubscribe(s.id, s.title)) go({ name: 'show', id: s.id }, { replace: true }); return; }
       else {
@@ -2126,10 +2133,12 @@ const VIEWS = {
     const page = h('div', { class: 'page' },
       state.history.length ? h('button', { class: 'back', onclick: back }, ic('chevron', 16), t('show.back')) : null,
       h('div', { class: 'show-head' }, cover(s.image_url),
-        h('div', { style: 'flex:1;min-width:0' }, h('h1', null, s.title), showByline(s), desc, more,
+        h('div', { style: 'flex:1;min-width:0' }, h('h1', null, s.title), showByline(s),
+          local ? h('div', { class: 'local-path', title: s.feed_url.slice(6) }, ic('folder', 14), h('span', null, t('local.badge') + ' · ' + s.feed_url.slice(6))) : null, desc, more,
           h('div', { class: 'btns' }, subBtn,
-            h('button', { class: 'btn sec', onclick: async () => { toast(t('show.refreshing')); try { await api.shows.refresh(s.id); toast(t('show.refreshed')); } catch (e) { toast(t('show.error', { e: errText(e) })); } } }, ic('refresh', 16), t('show.refresh')),
-            subscribed ? auto : null,
+            h('button', { class: 'btn sec', onclick: async () => { toast(t('show.refreshing')); try { await api.shows.refresh(s.id); toast(t('show.refreshed')); } catch (e) { toast(t('show.error', { e: errText(e) })); } } }, ic('refresh', 16), t(local ? 'local.rescan' : 'show.refresh')),
+            local ? h('button', { class: 'btn sec', onclick: () => api.local.open(s.id) }, ic('folder', 16), t('local.open')) : null,
+            subscribed && !local ? auto : null,
             subscribed ? h('button', { class: 'btn sec', onclick: async () => { await api.shows.markAllPlayed(s.id); } }, t('show.markAll')) : null))),
       peopleHost, fundingRow(s), metaRow(s), liveHost, trailerHost, rollHost,
       h('div', { class: 'page-h', style: 'margin-top:8px' }, h('h2', { class: 'sec', style: 'margin:0' }, t('show.eps', { n: s.ep_count })), q ? h('span', { class: 'sub' }, searchSub(q)) : null),
@@ -2547,7 +2556,9 @@ media.addEventListener('ended', async () => {
   patchEpisode(state.ep.id, { played: 1, position: 0 });
   autoDeleteIfPlayed();
   if (state.sleep === 'end') { setSleep(null); return; }
-  const next = await api.queue.pop();
+  let next = await api.queue.pop();
+  // (nothing in 'Up next': in a local podcast - an audio book - the next file follows, see local.rs)
+  if (!next && isLocalEp(state.ep)) next = await api.local.next(state.ep.id).catch(() => null);
   if (next) {
     state.queueIds.delete(next); state.ep = null;
     await playEpisode(next);
@@ -3247,12 +3258,14 @@ async function renderPanel() {
 }
 // List of chapters of an episode (side panel and the view 'Now playing'): a click plays from there; the current one is marked
 // (markChapters - every list of the playing episode)
+// (a table of contents made from the transcript - entries with gen, see toc.rs - says so above the list)
 function chapterList(chs, id) {
-  return h('div', { class: 'ch-list', 'data-ep': id }, chs.map((c, i) => h('div', { class: 'ch-i', 'data-i': i, onclick: () => playAt(id, c.start) },
+  const list = h('div', { class: 'ch-list', 'data-ep': id }, chs.map((c, i) => h('div', { class: 'ch-i', 'data-i': i, onclick: () => playAt(id, c.start) },
     c.img ? h('span', { class: 'ch-img' }, coverImg(c.img)) : null,
     h('span', { class: 'ch-t' }, c.title || t('ch.n', { n: i + 1 })),
     c.url ? h('button', { class: 'icon-btn', title: t('ch.link'), html: icon('link', 14), onclick: (ev) => { ev.stopPropagation(); api.openExternal(c.url); } }) : null,
     h('span', { class: 'ch-time' }, fmtStamp(c.start)))));
+  return chs.length && chs[0].gen ? h('div', null, h('div', { class: 'toc-hint' }, ic('transcript', 14), h('span', null, t('toc.hint'))), list) : list;
 }
 /* ---- Soundbites (since 3.5.0) ---- */
 // Short parts of an episode that the podcast picked (<podcast:soundbite>, see feedparse.rs): a list with title (or 'Soundbite at 1:13'),
@@ -3325,11 +3338,15 @@ async function openPlanner() {
   const sel = (value, options, onchange, label) => h('select', { class: 'sel', 'aria-label': label, onchange: (ev) => onchange(ev.target.value) },
     options.map(([v, l]) => h('option', { value: v, ...(String(v) === String(value) ? { selected: '' } : {}) }, l)));
   const list = h('div', { class: 'plan-list' }), sum = h('div', { class: 'plan-sum', role: 'status' });
-  let plan = { eps: [] };
+  let plan = { eps: [] }, asked = 0;
   const addBtn = h('button', { class: 'btn', onclick: () => apply(false) }, ic('queue', 16), t('plan.add'));
   const replBtn = h('button', { class: 'btn sec', onclick: () => apply(true) }, t('plan.replace'));
+  // (options changed quickly one after the other: only the answer to the last question is shown - an older one may come later)
   const paint = async () => {
-    plan = await api.queue.plan(planPrefs.mins, speed, planPrefs.group, planPrefs.order, state.ep && !state.ep.live ? state.ep.id : 0);
+    const n = ++asked;
+    const p = await api.queue.plan(planPrefs.mins, speed, planPrefs.group, planPrefs.order, state.ep && !state.ep.live ? state.ep.id : 0);
+    if (n !== asked) return;
+    plan = p;
     sum.textContent = plan.eps.length ? t('plan.sum', { n: plan.eps.length, d: fmtMin(plan.secs), m: planPrefs.mins }) : t('plan.none');
     list.replaceChildren(...plan.eps.map((e) => h('div', { class: 'plan-i' }, cover(e.image_url), h('span', { class: 'place-t' }, h('b', null, e.title), h('small', null, e.show_title)),
       h('span', { class: 'plan-d' }, fmtMin(e.rest)))));
@@ -3934,6 +3951,17 @@ async function openAppImport() {
   start();
 }
 $('#btn-appimport').onclick = openAppImport;
+/* ---- Local audio files and audio books (since 3.5.3, see local.rs): desktop only ---- */
+// Choose a folder: it becomes a podcast (or one per book in it); then its page (one) or the show overview (several)
+async function addLocalFolder() {
+  const r = await api.local.addFolder().catch((e) => { toast(errText(e)); return null; });
+  if (!r) return;
+  if (r.none) { toast(t('local.none')); return; }
+  await loadShows(); updateBadges();
+  toast(t('local.added', { n: r.added.length }));
+  go(r.added.length === 1 ? { name: 'show', id: r.added[0] } : { name: 'shows' });
+}
+if (MOBILE) $('#btn-local').remove(); else $('#btn-local').onclick = addLocalFolder;
 /* ================= Search ================= */
 // The search field only searches; what it searches depends on the current view:
 //   Discover            the whole Apple podcast directory (charts are replaced by the search results)
@@ -4102,7 +4130,7 @@ async function openShowInfo(id) {
     h('button', { class: 'icon-btn x', title: t('set.close'), onclick: closeOverlay, html: icon('close', 18) }),
     h('div', { class: 'top' }, cover(i.image_url), h('div', { class: 'grow' }, fld(t('info.name'), name), fld(t('info.publisher'), pub))),
     fld(t('info.desc'), desc), fld(t('info.copyright'), copy),
-    ro(t('info.url'), i.feed_url),
+    ro(isLocalUrl(i.feed_url) ? t('local.badge') : t('info.url'), isLocalUrl(i.feed_url) ? i.feed_url.slice(6) : i.feed_url),
     ro(t('info.eps'), t('info.epsCount', { n: i.ep_count }) + ', ' + t('info.epsUnplayed', { n: i.unplayed })),
     fld(t('info.cats'), cats), fld(t('info.lang'), lang),
     h('div', { class: 'two' }, ro(t('info.updated'), fmtFull(i.latest)), ro(t('info.subscribed'), fmtFull(i.added_at))),
@@ -4634,6 +4662,13 @@ async function openSettings() {
       // Transcripts for the search (see trindex.rs)
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.trIndex !== false ? { checked: '' } : {}), onchange: (ev) => saveSetting({ trIndex: ev.target.checked }) }), t('set.trIndex')),
       h('div', { class: 'set-hint' }, t('set.trIndexHint')),
+      // (since 3.5.3: a table of contents from the transcript for episodes without chapters, see toc.rs)
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.autoToc !== false ? { checked: '' } : {}), onchange: async (ev) => {
+        await saveSetting({ autoToc: ev.target.checked });
+        for (const c of xcache.values()) { delete c.chapters; delete c.extras; }
+        refreshExtras();
+      } }), t('set.autoToc')),
+      h('div', { class: 'set-hint' }, t('set.autoTocHint')),
       updateSection()),
     // Tab 'Transcripts' (desktop): transcripts made on this device with Whisper
     ...(MOBILE ? [] : [panel('tr', await trSection())]),

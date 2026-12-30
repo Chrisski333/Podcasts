@@ -28,6 +28,8 @@ pub mod cast;
 pub mod cleaner;
 pub mod appimport;
 pub mod clips;
+pub mod local;
+pub mod toc;
 pub mod commands;
 pub mod comments;
 pub mod core;

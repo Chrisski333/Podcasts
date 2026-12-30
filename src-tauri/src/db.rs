@@ -776,6 +776,8 @@ fn scope(sc: &Value) -> Scope {
         "show" => {
             wh.push("e.show_id = ?".into());
             params.push(SqlValue::Integer(i(sc, "showId")));
+            // (a local podcast in the order of its files, see local.rs)
+            order = "(CASE WHEN s.feed_url LIKE 'local:%' THEN e.episode_no ELSE 0 END), e.pub_date DESC, e.id DESC".into();
             // one season (sc.season): in the order of the episode numbers, from the first episode on
             if let Some(n) = sc.get("season").and_then(Value::as_i64) {
                 wh.push("e.season = ?".into());
@@ -785,6 +787,8 @@ fn scope(sc: &Value) -> Scope {
         }
         "latest" => {
             wh.push("s.subscribed = 1".into());
+            // (the files of local podcasts are no new episodes)
+            wh.push("s.feed_url NOT LIKE 'local:%'".into());
             let since = i(sc, "since");
             if since > 0 {
                 wh.push("e.pub_date >= ?".into());

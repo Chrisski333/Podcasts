@@ -2,7 +2,8 @@
 //!
 //! Covers: the custom protocol podcasts-art (podcasts-art://localhost/?u=<image address>; on Windows and Android the WebView reaches it as
 //! http://podcasts-art.localhost/?u=...). Every cover is downloaded once, reduced to at most 480 pixels width, stored as JPEG in the cover
-//! cache of the data folder and then served from there - so even a very large number of podcasts stays smooth and saves memory.
+//! cache of the data folder and then served from there - so even a very large number of podcasts stays smooth and saves memory. Covers
+//! of local podcasts ('local-art:...' addresses) are put into the cache by local.rs and only ever served from there.
 //!
 //! Downloaded episodes: a small HTTP server on the loopback interface (127.0.0.1, a random port, reachable only from this computer) with a
 //! random secret in every address: http://127.0.0.1:<port>/<secret>/<episode id>. It answers Range requests (partial content), which the
@@ -74,7 +75,7 @@ fn image_type(b: &[u8]) -> &'static str {
 
 /// Reduces an image to at most ART_MAX_W pixels width and encodes it as JPEG (quality 82; transparent areas become white). Returns None if
 /// the image is small enough already or cannot be decoded - then the original is stored.
-fn resize(orig: &[u8]) -> Option<Vec<u8>> {
+pub fn resize(orig: &[u8]) -> Option<Vec<u8>> {
     let img = image::load_from_memory(orig).ok()?;
     if img.width() <= ART_MAX_W {
         return None;
@@ -149,8 +150,15 @@ async fn ensure_art(core: &Arc<Core>, url: &str) -> Result<PathBuf> {
 pub async fn art_response(core: &Arc<Core>, uri: &str) -> tauri::http::Response<Vec<u8>> {
     let err = |code: u16| tauri::http::Response::builder().status(code).body(Vec::new()).unwrap();
     let u = url::Url::parse(uri).ok().and_then(|x| x.query_pairs().find(|(k, _)| k == "u").map(|(_, v)| v.into_owned()));
-    let Some(u) = u.filter(|u| crate::feeds::is_web(u)) else { return err(400) };
-    match ensure_art(core, &u).await {
+    let Some(u) = u.filter(|u| crate::feeds::is_web(u) || u.starts_with("local-art:")) else { return err(400) };
+    // (covers of local podcasts are put into the cache by local.rs and never loaded from anywhere)
+    let found = if u.starts_with("local-art:") {
+        let f = core.art_dir.join(format!("{}.jpg", sha1_hex(&u)));
+        if f.exists() { Ok(f) } else { Err(anyhow::anyhow!("not found")) }
+    } else {
+        ensure_art(core, &u).await
+    };
+    match found {
         Ok(file) => match tokio::fs::read(&file).await {
             Ok(data) => tauri::http::Response::builder()
                 .status(200)

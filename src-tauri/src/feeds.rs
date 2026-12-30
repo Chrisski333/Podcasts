@@ -465,6 +465,10 @@ pub async fn refresh_show(core: &Arc<Core>, id: i64, force: bool) -> Result<(Vec
 
 async fn refresh_inner(core: &Arc<Core>, id: i64, s: &Value, force: bool) -> Result<(Vec<i64>, bool)> {
     let old_url = db::s(s, "feed_url").to_string();
+    // (a local folder is read again instead, see local.rs)
+    if crate::local::is_local(&old_url) {
+        return crate::local::refresh(core, &old_url).await;
+    }
     let cond = if force { None } else { Some((s.get("etag").and_then(Value::as_str).map(String::from), s.get("last_modified").and_then(Value::as_str).map(String::from))) };
     let meta = fetch_feed(core, &old_url, cond).await?;
     let mut feed_url = old_url.clone();
@@ -518,6 +522,11 @@ async fn refresh_inner(core: &Arc<Core>, id: i64, s: &Value, force: bool) -> Res
 /// Discards the manual changes of a show: reloads the feed and takes over its values (if that fails, nothing is changed)
 pub async fn reset_info(core: &Arc<Core>, id: i64) -> Result<bool> {
     let Some(url) = core.db.read(move |c| one::<String, _>(c, "SELECT feed_url FROM shows WHERE id=?", [id])).await? else { return Ok(false) };
+    if crate::local::is_local(&url) {
+        core.db.write(move |c| exec(c, "UPDATE shows SET user_edits=NULL WHERE id=?", [id]).map(|_| ())).await?;
+        crate::local::refresh(core, &url).await?;
+        return Ok(true);
+    }
     let meta = fetch_feed(core, &url, None).await?;
     let ReadResult::Feed(f) = read_text(meta.text.clone(), None).await? else { return Ok(false) };
     core.db

@@ -37,6 +37,8 @@
     // own clips of an episode saved as audio files (since 3.5.2, see clips.rs)
     clips: { export: inv('clips:export') },
     // import from other podcast apps (since 3.5.2, see appimport.rs)
+    // local audio files and audio books (since 3.5.3, desktop)
+    local: { addFolder: inv('local:addFolder'), next: inv('local:next'), open: inv('local:open') },
     appImport: { read: inv('appimport:read'), readApple: inv('appimport:readApple'), hasApple: inv('appimport:hasApple'), run: inv('appimport:run'), cancel: inv('appimport:cancel') },
     shows: {
       list: inv('shows:list'), get: inv('shows:get'), preview: inv('shows:preview'), subscribe: inv('shows:subscribe'),

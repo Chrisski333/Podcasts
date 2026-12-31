@@ -1,6 +1,6 @@
 [package]
 name = "mediaverse-podcasts"
-version = "3.5.4"
+version = "3.5.5"
 description = "AUTEVICO Mediaverse Podcasts - podcast player, part of the AUTEVICO Mediaverse"
 authors = ["AUTEVICO"]
 license = "GPL-3.0-only"

@@ -29,9 +29,9 @@
 //! File format (JSON, gzip): { format: 1, app, version, device: { id, name, platform }, written,
 //!   shows: [[feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts, auto_queue, aq_ts, groups, groups_ts]],
 //!   eps:   [[show index, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide, rating, rating_ts,
-//!            note, note_ts]],
-//!   (auto_queue/aq_ts and rating/rating_ts since 3.4.0, groups (array of names)/groups_ts and note/note_ts since 3.4.1; older versions
-//!   ignore them, and their files lack them: read as 0 / empty)
+//!            note, note_ts, my_chapters, my_ch_ts]],
+//!   (auto_queue/aq_ts and rating/rating_ts since 3.4.0, groups (array of names)/groups_ts and note/note_ts since 3.4.1, my_chapters (own
+//!   chapters as JSON text, see mychapters.rs)/my_ch_ts since 3.5.5; older versions ignore them, and their files lack them: read as 0 / empty)
 //!   queue: { ts, items: [[show index, guid]] },
 //!   playlists: [[uid, name, ts, [[show index, guid]], rules]], plGone: [[uid, ts]] (rules: of a smart playlist, since 3.3.3, else null),
 //!   marks: [[uid, show index, guid, at, note, ts, deleted]] (bookmarks, since 3.1.0; older versions ignore them),
@@ -643,7 +643,7 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
         c,
         "SELECT id, feed_url, title, author, subscribed, sub_ts, auto_download, auto_ts, notify, notify_ts, auto_queue, aq_ts, groups, groups_ts FROM shows
          WHERE feed_url NOT LIKE 'local:%' AND (sub_ts > 0 OR auto_ts > 0 OR notify_ts > 0 OR aq_ts > 0 OR groups_ts > 0
-           OR id IN (SELECT show_id FROM episodes WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0 OR rating_ts > 0 OR note_ts > 0)
+           OR id IN (SELECT show_id FROM episodes WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0 OR rating_ts > 0 OR note_ts > 0 OR my_ch_ts > 0)
            OR id IN (SELECT e.show_id FROM queue q JOIN episodes e ON e.id = q.episode_id)
            OR id IN (SELECT e.show_id FROM playlist_items i JOIN episodes e ON e.id = i.episode_id)
            OR id IN (SELECT e.show_id FROM bookmarks b JOIN episodes e ON e.id = b.episode_id)) ORDER BY id",
@@ -653,15 +653,16 @@ pub fn snapshot(c: &Connection) -> Result<Value> {
     let ix = |r: &Value| idx.get(&i(r, "show_id")).copied();
     let eps: Vec<Value> = rows(
         c,
-        "SELECT show_id, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide, rating, rating_ts, note, note_ts FROM episodes
-         WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0 OR rating_ts > 0 OR note_ts > 0",
+        "SELECT show_id, guid, position, pos_ts, last_played, played, played_ts, saved, saved_at, saved_ts, cont_hide, rating, rating_ts, note, note_ts,
+                my_chapters, my_ch_ts FROM episodes
+         WHERE pos_ts > 0 OR played_ts > 0 OR saved_ts > 0 OR cont_hide > 0 OR rating_ts > 0 OR note_ts > 0 OR my_ch_ts > 0",
         [],
     )?
     .iter()
     .filter_map(|e| {
         Some(json!([ix(e)?, s(e, "guid"), e["position"].as_f64().unwrap_or(0.0).round() as i64, i(e, "pos_ts"), i(e, "last_played"), i(e, "played"),
             i(e, "played_ts"), i(e, "saved"), i(e, "saved_at"), i(e, "saved_ts"), i(e, "cont_hide"), i(e, "rating"), i(e, "rating_ts"),
-            s(e, "note"), i(e, "note_ts")]))
+            s(e, "note"), i(e, "note_ts"), s(e, "my_chapters"), i(e, "my_ch_ts")]))
     })
     .collect();
     let items: Vec<Value> =
@@ -795,10 +796,15 @@ const SET_SAVED: &str = "UPDATE episodes SET saved=?, saved_at=?, saved_ts=? WHE
 const SET_CONT_HIDE: &str = "UPDATE episodes SET cont_hide=? WHERE id=? AND cont_hide < ?";
 const SET_RATING: &str = "UPDATE episodes SET rating=?, rating_ts=? WHERE id=? AND rating_ts < ?";
 const SET_NOTE: &str = "UPDATE episodes SET note=?, note_ts=? WHERE id=? AND note_ts < ?";
+const SET_MY_CH: &str = "UPDATE episodes SET my_chapters=?, my_ch_ts=? WHERE id=? AND my_ch_ts < ?";
 
-/// Local episode (id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide, rating_ts, note_ts) of a show by guid
+/// Local episode (id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide, rating_ts, note_ts, my_ch_ts) of a show by guid
 fn get_ep(c: &Connection, show: i64, guid: &str) -> Result<Option<Value>> {
-    crate::db::row(c, "SELECT id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide, rating_ts, note_ts FROM episodes WHERE show_id=? AND guid=?", params![show, guid])
+    crate::db::row(
+        c,
+        "SELECT id, position, pos_ts, played, played_ts, saved, saved_ts, cont_hide, rating_ts, note_ts, my_ch_ts FROM episodes WHERE show_id=? AND guid=?",
+        params![show, guid],
+    )
 }
 
 /// Takes over the newer values of all files. So that the program never waits long for the database, the comparison of the episodes happens
@@ -820,7 +826,7 @@ async fn merge(core: &Arc<Core>, docs: Arc<Vec<Value>>, aliases: Arc<HashMap<Str
                 for e in doc["eps"].as_array().into_iter().flatten() {
                     let Some(Some(sid)) = doc_ids[di].get(n(&e[0]) as usize) else { continue };
                     let Some(l) = get_ep(c, *sid, &guid_of(&e[1]))? else {
-                        if n(&e[3]).max(n(&e[6])).max(n(&e[9])).max(n(&e[10])).max(n(&e[12])).max(n(&e[14])) > 0 {
+                        if n(&e[3]).max(n(&e[6])).max(n(&e[9])).max(n(&e[10])).max(n(&e[12])).max(n(&e[14])).max(n(&e[16])) > 0 {
                             missing.insert(*sid);
                         }
                         continue;
@@ -858,6 +864,11 @@ async fn merge(core: &Arc<Core>, docs: Arc<Vec<Value>>, aliases: Arc<HashMap<Str
                     if n(&e[14]) > i(&l, "note_ts") {
                         let note = crate::db::clean_note(e[13].as_str().unwrap_or(""));
                         ops.push((SET_NOTE, vec![V::Text(note), V::Integer(n(&e[14])), V::Integer(id), V::Integer(n(&e[14]))], id, false));
+                    }
+                    // (own chapters since 3.5.5 - cleaned again, a file may come from anywhere)
+                    if n(&e[16]) > i(&l, "my_ch_ts") {
+                        let list = crate::mychapters::to_text(&crate::mychapters::clean(&serde_json::from_str::<Value>(e[15].as_str().unwrap_or("")).unwrap_or(Value::Null)));
+                        ops.push((SET_MY_CH, vec![V::Text(list), V::Integer(n(&e[16])), V::Integer(id), V::Integer(n(&e[16]))], id, false));
                     }
                 }
             }

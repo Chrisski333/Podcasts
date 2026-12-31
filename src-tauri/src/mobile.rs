@@ -51,6 +51,10 @@ static QUEUE: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<(String, Va
 
 /// Runs a command of the Kotlin plugin; errors are only logged (the player keeps working without the native part)
 #[cfg(target_os = "android")]
+pub(crate) fn run_plugin(core: &Arc<Core>, cmd: &str, payload: Value) {
+    run(core, cmd, payload)
+}
+#[cfg(target_os = "android")]
 fn run(core: &Arc<Core>, cmd: &str, payload: Value) {
     let tx = QUEUE.get_or_init(|| {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, Value)>();
@@ -77,6 +81,10 @@ pub fn start(core: &Arc<Core>) {
         let c = core.clone();
         let ch = tauri::ipc::Channel::<Value>::new(move |body| {
             if let Ok(v) = body.deserialize::<Value>() {
+                // (a quick action of the app icon is also kept until the UI picks it up, see shortcuts.rs)
+                if v["action"] == "shortcut" {
+                    crate::shortcuts::arrived(&v);
+                }
                 c.emit("media:remote", v);
             }
             Ok(())
@@ -89,11 +97,36 @@ pub fn start(core: &Arc<Core>) {
     #[cfg(target_os = "ios")]
     {
         crate::carplay::start(core);
+        crate::shortcuts::install();
         let c = core.clone();
         tauri::async_runtime::spawn(async move { library(&c).await });
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = core;
+}
+
+/// Notification of a due reminder with a 'Play' button (since 3.5.5, see AppExtras.kt): { id, title, body, play, channel }. Returns
+/// false where there is none (desktop, iOS) - the UI then shows a plain notification.
+pub fn remind(core: &Arc<Core>, v: Value) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        run(core, "remind", v);
+        true
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (core, v);
+        false
+    }
+}
+
+/// Picture in picture (since 3.5.5, Android): the window of the program becomes a small window in front of other apps (see
+/// MediaPlugin.pip); { w, h } is the aspect ratio of the video. Elsewhere the UI uses the picture in picture of the WebView.
+pub fn pip(core: &Arc<Core>, v: Value) {
+    #[cfg(target_os = "android")]
+    run(core, "pip", v);
+    #[cfg(not(target_os = "android"))]
+    let _ = (core, v);
 }
 
 /// Multicast reception on (search for Chromecast devices) or off again (it costs battery). On the desktop nothing is needed.

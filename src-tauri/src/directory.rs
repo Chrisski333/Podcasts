@@ -233,6 +233,44 @@ fn pi_feeds(j: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Episodes with a person in all podcasts (since 3.5.5): the search of Podcast Index by person (the persons of Podcasting 2.0 and names in
+/// the texts of the episodes), newest first, at most 60, as [{ title, date (ms), duration, image, feedUrl, feedTitle, guid, subscribed }].
+/// Only on a click on the page of the person - the name goes to Podcast Index, nothing else.
+pub async fn by_person(core: &Arc<Core>, name: &str) -> Result<Vec<Value>> {
+    let name = name.trim();
+    if name.chars().count() < 3 {
+        return Ok(vec![]);
+    }
+    let j = pi_get(core, "/search/byperson", &[("q", name.to_string()), ("max", "60".into())]).await?;
+    let subs: std::collections::HashSet<String> = core
+        .db
+        .read(|c| {
+            let mut st = c.prepare("SELECT feed_url FROM shows WHERE subscribed=1")?;
+            let v = st.query_map([], |r| r.get::<_, String>(0))?.filter_map(|x| x.ok()).map(|u| crate::feeds::norm_url(&u)).collect();
+            Ok(v)
+        })
+        .await
+        .unwrap_or_default();
+    let mut out: Vec<Value> = j["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|it| crate::feeds::is_web(it["feedUrl"].as_str().unwrap_or("")))
+        .map(|it| {
+            let feed = it["feedUrl"].as_str().unwrap_or("");
+            let image = [&it["image"], &it["feedImage"]].iter().find_map(|x| x.as_str().filter(|s| !s.is_empty())).map(String::from);
+            json!({
+                "title": it["title"].as_str().unwrap_or("").trim(), "date": it["datePublished"].as_i64().unwrap_or(0) * 1000,
+                "duration": it["duration"].as_i64().unwrap_or(0), "image": image, "feedUrl": feed,
+                "feedTitle": it["feedTitle"].as_str().unwrap_or("").trim(), "guid": it["guid"], "subscribed": subs.contains(&crate::feeds::norm_url(feed)),
+            })
+        })
+        .collect();
+    out.sort_by_key(|v| std::cmp::Reverse(v["date"].as_i64().unwrap_or(0)));
+    out.dedup_by(|a, b| a["feedUrl"] == b["feedUrl"] && a["title"] == b["title"]);
+    Ok(out)
+}
+
 /// Search in Podcast Index (podcast names and publishers; it cannot search descriptions or episode titles)
 async fn pi_search(core: &Arc<Core>, term: &str) -> Result<Vec<Value>> {
     Ok(pi_feeds(&pi_get(core, "/search/byterm", &[("q", term.to_string()), ("max", "200".into())]).await?))

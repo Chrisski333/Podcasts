@@ -5,7 +5,7 @@
 //
 // It
 // - copies the Kotlin sources and resources into app/src/main,
-// - adds to the manifest: the permissions for the foreground service (media playback), wake/Wi-Fi locks and multicast (Chromecast
+// - adds to the manifest (since 3.5.5 also picture in picture for the main activity): the permissions for the foreground service (media playback), wake/Wi-Fi locks and multicast (Chromecast
 //   search); the playback service (media browser for Android Auto), the receiver of the widget and of the notification buttons, and the
 //   Android Auto declaration,
 // - adds the AndroidX media library (media session, media style notification, media browser) to the app's build.gradle.kts.
@@ -58,6 +58,10 @@ if (!mf.includes('.PlaybackService')) {
   const i = mf.lastIndexOf('</application>');
   if (i < 0) { console.error('no </application> in the manifest'); process.exit(1); }
   mf = mf.slice(0, i) + components.trimStart() + mf.slice(i + '</application>'.length);
+}
+// (since 3.5.5) picture in picture for video podcasts: the main activity may become a small window (see MediaPlugin.pip)
+if (!mf.includes('supportsPictureInPicture')) {
+  mf = mf.replace(/<activity(?![^>]*supportsPictureInPicture)/, '<activity android:supportsPictureInPicture="true"');
 }
 fs.writeFileSync(mfPath, mf);
 console.log('manifest updated');

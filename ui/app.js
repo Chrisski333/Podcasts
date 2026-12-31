@@ -83,6 +83,8 @@ const ICONS = {
   search: `<circle ${S} cx="11" cy="11" r="6.5"/><path ${S} d="M16 16l4.5 4.5"/>`,
   moon: `<path ${S} d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>`,
   video: `<rect ${S} x="3" y="6" width="13" height="12" rx="2"/><path ${S} d="M16 10.5l5-3v9l-5-3"/>`,
+  // picture in picture (since 3.5.5): a screen with a small filled window in its corner
+  pip: `<rect ${S} x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor"/>`,
   expand: `<path ${S} d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>`,
   shrink: `<path ${S} d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/>`,
   full: `<path ${S} d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>`,
@@ -418,6 +420,8 @@ const state = {
   shows: [], showById: new Map(), subscribedUrls: new Set(),
   route: null, history: [],
   ep: null, queueIds: new Set(),
+  // reminders 'Listen later': episode id -> time in ms (since 3.5.5, see loadReminders)
+  reminders: new Map(),
   dl: new Map(), // id -> {state, received, total}
   lists: [],
   refreshers: [], // episode lists that update themselves after data changes (see episodeList)
@@ -640,6 +644,9 @@ function episodeRow(e, i, opts = {}) {
   const kind = e.ep_type === 'trailer' || e.ep_type === 'bonus' ? h('span', { class: 'ep-kind' }, t('ep.' + e.ep_type)) : null;
   // (own rating: small stars after the meta line; screen readers get it as text in the summary of the row)
   const noteMark = e.has_note ? h('span', { class: 'ep-note', title: t('note.has'), 'aria-hidden': 'true', html: icon('note', 13) }) : null;
+  // (a reminder 'Listen later', since 3.5.5: a small clock with the time as its tooltip)
+  const remAt = state.reminders.get(e.id);
+  const remMark = remAt ? h('span', { class: 'ep-note', title: t('rem.at', { d: fmtDateTime(remAt) }), 'aria-hidden': 'true', html: icon('clock', 13) }) : null;
   const stars = e.rating > 0 ? h('span', { class: 'ep-stars', title: t('rate.n', { n: e.rating }), 'aria-hidden': 'true' }, '★'.repeat(e.rating)) : null;
   // (screen readers: the row is a group whose name sums it up - title, podcast, date, length and state; read when the focus enters it)
   const sum = [e.title, e.show_title, meta, e.duration ? fmtMin(e.duration) : null, now ? t('a11y.nowPlaying') : null, e.rating > 0 ? t('rate.label') + ': ' + t('rate.n', { n: e.rating }) : null, e.has_note ? t('note.has') : null, e.played ? t('ep.played') : prog ? pl : null, e.dl_state === 'done' ? t('ep.dlDone') : null].filter(Boolean).join(', ');
@@ -647,7 +654,7 @@ function episodeRow(e, i, opts = {}) {
     h('div', { style: 'position:relative;flex:none;cursor:pointer', 'aria-label': t('a11y.playEp', { t: e.title }), onclick: () => play(e) },
       cover(e.image_url || e.show_image), h('div', { class: 'pl', html: icon(now && !media.paused ? 'pause' : 'play', 30) })),
     h('div', { class: 'body' },
-      h('div', { class: 'm' }, e.is_video ? '▣ ' : '', meta, kind, stars, noteMark),
+      h('div', { class: 'm' }, e.is_video ? '▣ ' : '', meta, kind, stars, noteMark, remMark),
       h('div', { class: 'tt', onclick: () => openEpisode(e.id) }, e.title),
       e.tr_hit ? trHit(e) : fitSnippet(h('div', { class: 'sn' }), e.snippet || ''),
       h('div', { class: 'ft' },
@@ -1324,6 +1331,9 @@ function epMenu(e, x, y, extra, play) {
     { label: e.rating > 0 ? t('rate.label') + ': ' + t('rate.n', { n: e.rating }) : t('rate.menu'), icon: 'star', run: () => ratePicker(e, x, y) },
     { label: e.has_note ? t('note.edit') : t('note.add'), icon: 'note', run: () => editNote(e) },
     { label: t('notes.exportEp'), icon: 'note', run: () => exportNotes('ep', e.id) },
+    // (reminder 'Listen later', since 3.5.5: choose a time - or remove the one set)
+    state.reminders.has(e.id) ? { label: t('rem.clear', { d: fmtDateTime(state.reminders.get(e.id)) }), icon: 'clock', run: () => clearReminder(e.id) }
+      : { label: t('rem.menu'), icon: 'clock', run: () => remindPicker(e, x, y) },
     // (desktop: a transcript made on this device, for an episode whose feed has none - see whisper.rs)
     ...(trSupported() ? [{ label: trLocal.jobs.has(e.id) ? t('ltr.cancel') : t('ltr.menu'), icon: 'transcript', run: async () => {
       if (trLocal.jobs.has(e.id)) { api.tr.cancel(e.id); return; }
@@ -1791,6 +1801,7 @@ const VIEWS = {
   // the header names the period. Like all episode lists: with a search text only the matching episodes of the view, see searchOf.
   async latest(route) {
     const { q, fields } = searchOf(route);
+    donate('latest');
     const range = t('set.lat.' + (SET.latestRange || '7d'));
     main.append(h('div', { class: 'page' }, pageHead(t('nav.latest'), [range, searchSub(q)].filter(Boolean).join(' · ')),
       episodeList({ kind: 'latest', q, fields }, { empty: q ? noHits(q) : h('div', { class: 'empty' }, h('h3', null, t('latest.none')), t('latest.noneSub')) })));
@@ -1841,7 +1852,7 @@ const VIEWS = {
   // Saved episodes
   async saved(route) {
     const { q, fields } = searchOf(route);
-    main.append(h('div', { class: 'page' }, pageHead(t('nav.saved'), searchSub(q)), episodeList({ kind: 'saved', q, fields }, { empty: q ? noHits(q) : h('div', { class: 'empty' }, ic('bookmark', 40), h('h3', null, t('saved.none')), t('saved.sub')) })));
+    main.append(h('div', { class: 'page' }, pageHead(t('nav.saved'), searchSub(q)), q ? null : remindersSection(), episodeList({ kind: 'saved', q, fields }, { empty: q ? noHits(q) : h('div', { class: 'empty' }, ic('bookmark', 40), h('h3', null, t('saved.none')), t('saved.sub')) })));
   },
   // Favorites (since 3.4.0): the rated episodes, best first (among the same rating the most recently rated first). Filters: podcast (only
   // the ones with rated episodes) and minimum rating, remembered in the browser storage.
@@ -1918,6 +1929,7 @@ const VIEWS = {
   // transcript) and below it 'Up next' - the queue, either the playlist it was started from (named) or episodes the user chose; it can be
   // saved as a playlist, cleared and its entries moved or removed. The search field searches 'Up next'. Without an episode only 'Up next'.
   async nowplaying(route) {
+    donate('queue');
     const { q, fields } = searchOf(route);
     const page = h('div', { class: 'page' }, pageHead(t('nav.nowplaying'), searchSub(q)));
     main.append(page);
@@ -2144,7 +2156,7 @@ const VIEWS = {
             local ? h('button', { class: 'btn sec', onclick: () => api.local.open(s.id) }, ic('folder', 16), t('local.open')) : null,
             subscribed && !local ? auto : null,
             subscribed ? h('button', { class: 'btn sec', onclick: async () => { await api.shows.markAllPlayed(s.id); } }, t('show.markAll')) : null))),
-      peopleHost, fundingRow(s), metaRow(s), liveHost, trailerHost, rollHost,
+      peopleHost, fundingRow(s), metaRow(s), rhythmRow(s), liveHost, trailerHost, rollHost,
       h('div', { class: 'page-h', style: 'margin-top:8px' }, h('h2', { class: 'sec', style: 'margin:0' }, t('show.eps', { n: s.ep_count })), q ? h('span', { class: 'sub' }, searchSub(q)) : null),
       seasonHost, listHost);
     main.append(page);
@@ -2169,6 +2181,24 @@ const VIEWS = {
     if (p.episodes) {
       page.append(h('div', { class: 'page-h', style: 'margin-top:22px' }, h('h2', { class: 'sec', style: 'margin:0' }, t('person.eps', { n: p.episodes })), q ? h('span', { class: 'sub' }, searchSub(q)) : null),
         episodeList({ kind: 'person', person: p.key, q, fields }, { empty: q ? noHits(q) : undefined }));
+    }
+    // Appearances in other podcasts (since 3.5.5; Podcast Index searches all podcasts it knows for the name). Only on a click: the name
+    // then goes to Podcast Index. A hit opens its podcast (as a preview if it is not subscribed).
+    if (SET.piAvailable && !q) {
+      const host = h('div', { class: 'elsewhere' });
+      const btn = h('button', { class: 'btn sec sm', onclick: async () => {
+        btn.disabled = true; host.replaceChildren(h('div', { class: 'sub' }, t('person.searching')));
+        let list = [];
+        try { list = await api.people.elsewhere(p.name); } catch (e) { host.replaceChildren(h('div', { class: 'sub' }, t('person.elseErr', { e: errText(e) }))); btn.disabled = false; return; }
+        btn.remove();
+        host.replaceChildren(...(list.length ? list.map((r) => h('div', { class: 'row', role: 'button', tabindex: '0', onclick: () => openElsewhere(r), onkeydown: (ev) => { if (ev.key === 'Enter') openElsewhere(r); } },
+          h('div', { class: 'cv' }, r.image ? coverImg(r.image) : null),
+          h('div', { class: 'grow' }, h('div', { class: 'tt' }, r.title),
+            h('div', { class: 'm' }, [r.feedTitle, r.date ? fmtDate(r.date) : '', r.duration ? fmtMin(r.duration) : '', r.subscribed ? t('person.subscribed') : ''].filter(Boolean).join(' · ')))))
+          : [h('div', { class: 'sub' }, t('person.elseNone'))]));
+      } }, ic('search', 14), t('person.elseFind'));
+      page.append(h('div', { class: 'page-h', style: 'margin-top:22px' }, h('h2', { class: 'sec', style: 'margin:0' }, t('person.elsewhere')), btn),
+        h('div', { class: 'sub', style: 'margin:-4px 0 10px' }, t('person.elseHint')), host);
     }
   },
 
@@ -2362,6 +2392,32 @@ for (const d of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) {
 }
 $('#stage-size').onclick = () => setStageMode(state.stageMode === 'big' ? 'mini' : 'big');
 $('#stage-close').onclick = () => setStageMode('off');
+/* ---- Picture in picture (since 3.5.5) ---- */
+// The video of a video podcast in a small window of the system that stays in front of other programs. Where the WebView offers it:
+// Chromium (Windows) the standard API, WebKit (macOS, iOS) its presentation mode. On Android the whole window of the program becomes the
+// small window (MediaPlugin.kt): the UI then shows only the video (class 'pip-mode' while the window is that small). Linux (WebKitGTK)
+// has none - the button is hidden.
+const pipKind = document.pictureInPictureEnabled && media.requestPictureInPicture ? 'std'
+  : typeof media.webkitSetPresentationMode === 'function' && (!media.webkitSupportsPresentationMode || media.webkitSupportsPresentationMode('picture-in-picture')) ? 'webkit'
+    : api.platform === 'android' ? 'android' : '';
+const pipBtn = $('#stage-pip');
+if (!pipKind) pipBtn.remove(); else setIcon('#stage-pip', 'pip', 16);
+const pipActive = () => (pipKind === 'std' ? !!document.pictureInPictureElement : pipKind === 'webkit' ? media.webkitPresentationMode === 'picture-in-picture' : document.body.classList.contains('pip-mode'));
+async function togglePip() {
+  if (!state.ep || !state.ep.is_video) return;
+  try {
+    if (pipKind === 'std') { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await media.requestPictureInPicture(); }
+    else if (pipKind === 'webkit') media.webkitSetPresentationMode(pipActive() ? 'inline' : 'picture-in-picture');
+    else if (pipKind === 'android') {
+      document.body.classList.add('pip-mode');
+      await api.pip({ w: media.videoWidth || 16, h: media.videoHeight || 9 });
+      // (back to the normal window: the class goes when the window is large again)
+      const off = () => { if (innerWidth > 520 && innerHeight > 520) { document.body.classList.remove('pip-mode'); removeEventListener('resize', off); } };
+      setTimeout(() => addEventListener('resize', off), 1500);
+    }
+  } catch (e) { toast(t('pip.error', { e: errText(e) })); }
+}
+if (pipKind) pipBtn.onclick = togglePip;
 $('#stage-full').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else el.stage.requestFullscreen(); };
 el.video.onclick = () => setStageMode(state.stageMode === 'off' ? 'big' : 'off');
 media.addEventListener('dblclick', () => $('#stage-full').click());
@@ -2569,7 +2625,8 @@ media.addEventListener('ended', async () => {
   saveProgress(true, true);
   patchEpisode(state.ep.id, { played: 1, position: 0 });
   autoDeleteIfPlayed();
-  if (state.sleep === 'end') { setSleep(null); return; }
+  // (a timer at the end of the episode - or at the end of chapters that end with the episode - stops here)
+  if (state.sleep === 'end' || isChapterSleep()) { if (isChapterSleep()) toast(t('sleep.fired')); setSleep(null); return; }
   let next = await api.queue.pop();
   // (nothing in 'Up next': in a local podcast - an audio book - the next file follows, see local.rs)
   if (!next && isLocalEp(state.ep)) next = await api.local.next(state.ep.id).catch(() => null);
@@ -2605,20 +2662,38 @@ function setSpeed(s) { state.speed = s; media.playbackRate = s; el.speed.textCon
 // After a source has loaded the browser resets the speed - apply it again here
 media.addEventListener('loadedmetadata', () => { media.playbackRate = state.speed; });
 
-// Sleep timer: pauses after n minutes or at the end of the episode ('end').
+// Sleep timer: pauses after n minutes, at the end of the episode ('end') or - since 3.5.5 - at the end of the current chapter or after
+// 2 or 3 chapters ('ch1' .. 'ch3'; only offered when the playing episode has chapters). A chapter timer is a place in the episode
+// (sleepCh: the start of the chapter after the last one to hear, Infinity = the end of the episode), checked on every time update; it
+// belongs to its episode (sleepChEp) and ends without a word when another episode is loaded. Jumping around inside the episode does not
+// move the place.
 // With the setting 'sleepFade' (off by default) the volume sinks slowly during the last SLEEP_FADE seconds of a timer in minutes, and a bar
 // offers to extend it by SLEEP_EXTEND minutes; a key, the bar's button, the menu of the timer and - on Android with the setting
 // 'sleepShake' - shaking the phone extend it too (the volume comes back at once). The volume itself (the slider) is never changed: the fade
 // works on the volume of the media element (with the slider as its maximum).
 const SLEEP_FADE = 60, SLEEP_EXTEND = 5;
-let sleepTimer = null, sleepEnd = 0, fadeTick = null, fadeBar = null;
+let sleepTimer = null, sleepEnd = 0, fadeTick = null, fadeBar = null, sleepCh = Infinity, sleepChEp = 0;
+const isChapterSleep = () => typeof state.sleep === 'string' && state.sleep.startsWith('ch');
 // Set/clear (null) the timer and confirm (quiet = without a message)
 function setSleep(v, quiet) {
   clearTimeout(sleepTimer); stopFade(); state.sleep = v; el.sleep.classList.toggle('on', !!v);
   if (typeof v === 'number') armSleep(v * 60000);
-  if (v && !quiet) toast(v === 'end' ? t('sleep.setEnd') : t('sleep.setMin', { n: v }));
+  let n = 0;
+  if (typeof v === 'string' && v.startsWith('ch')) {
+    // (n chapters including the current one: up to the start of the chapter n places further on; none there - the end of the episode)
+    n = +v.slice(2) || 1;
+    const list = state.chapters, next = list[chapterAt(list, media.currentTime) + n];
+    sleepCh = next ? next.start : Infinity; sleepChEp = state.ep ? state.ep.id : 0;
+  }
+  if (v && !quiet) toast(v === 'end' ? t('sleep.setEnd') : n === 1 ? t('sleep.setChapter') : n ? t('sleep.setChapters', { n }) : t('sleep.setMin', { n: v }));
   shakeWatch();
 }
+// The chapter timer: reached its place (a little before, the time updates come about four times a second) - pause
+media.addEventListener('timeupdate', () => {
+  if (!isChapterSleep() || !Number.isFinite(sleepCh)) return;
+  if (!state.ep || state.ep.id !== sleepChEp) { setSleep(null, true); return; }
+  if (media.currentTime >= sleepCh - 0.3) sleepFire();
+});
 // Starts the timer for ms milliseconds (with the fade: it fires SLEEP_FADE seconds earlier and fades until the end)
 function armSleep(ms) {
   clearTimeout(sleepTimer);
@@ -2677,9 +2752,15 @@ function shakeWatch() {
 el.sleep.onclick = () => {
   const r = el.sleep.getBoundingClientRect();
   const running = typeof state.sleep === 'number';
-  popup(r.left - 80, r.top - (running ? 310 : 250), [
+  // (chapters of the playing episode: the end of this chapter, and after 2 / 3 chapters while there are that many left)
+  const list = state.ep && !state.ep.live ? state.chapters : [], at = chapterAt(list, media.currentTime);
+  const chItems = list.length ? [1, 2, 3].filter((n) => n === 1 || at + n <= list.length)
+    .map((n) => ({ label: (n === 1 ? t('sleep.chapter') : t('sleep.chapters', { n })) + (state.sleep === 'ch' + n ? '  ✓' : ''), run: () => setSleep('ch' + n) })) : [];
+  const items = [
     ...(running ? [{ label: t('sleep.left', { n: Math.max(1, Math.ceil((sleepEnd - Date.now()) / 60000)) }) + ' · ' + t('sleep.extend', { n: SLEEP_EXTEND }), icon: 'plus', run: sleepExtend }, '-'] : []),
-    { label: t('sleep.off'), run: () => setSleep(null) }, ...[5, 15, 30, 45, 60].map((m) => ({ label: t('sleep.min', { n: m }), run: () => setSleep(m) })), { label: t('sleep.end'), run: () => setSleep('end') }]);
+    { label: t('sleep.off'), run: () => setSleep(null) }, ...[5, 15, 30, 45, 60].map((m) => ({ label: t('sleep.min', { n: m }), run: () => setSleep(m) })),
+    { label: t('sleep.end') + (state.sleep === 'end' ? '  ✓' : ''), run: () => setSleep('end') }, ...(chItems.length ? ['-', ...chItems] : [])];
+  popup(r.left - 80, r.top - (running ? 310 : 250) - chItems.length * 36 - (chItems.length ? 10 : 0), items);
 };
 // The 'Up next' button opens the queue
 el.queue.onclick = () => go({ name: 'nowplaying' });
@@ -2850,6 +2931,8 @@ const KEY_ACTIONS = [
   ['nowPlaying', '', () => { closeOverlay(); go({ name: 'nowplaying' }); }],
   ['mini', '', () => menuCommand('mini')],
   ['quote', '', () => quoteNow()],
+  // (since 3.5.5) a chapter of one's own at the current place (see addOwnChapter)
+  ['chapAdd', '', () => { if (state.ep) addOwnChapter(state.ep.id); }],
   ['played', '', async () => { const e = state.ep; if (!e || e.live) return; await api.eps.setPlayed(e.id, true); patchEpisode(e.id, { played: 1, position: 0 }); toast(t('keys.playedDone')); }],
 ];
 // Jumps to the previous (d = -1) or next (d = 1) chapter of the playing episode
@@ -2971,7 +3054,8 @@ api.on('data:changed', (kinds) => {
 async function applyChanges() {
   const k = changeKinds; changeKinds = new Set();
   const any = (...a) => k.has('all') || a.some((x) => k.has(x));
-  await Promise.all([any('shows', 'feeds', 'sync') ? loadShows() : null, any('shows', 'feeds', 'sync') ? loadPrivateShows() : null, queueRefresh()]); updateBadges();
+  await Promise.all([any('shows', 'feeds', 'sync') ? loadShows() : null, any('shows', 'feeds', 'sync') ? loadPrivateShows() : null, queueRefresh(),
+    any('eps', 'sync') ? loadReminders() : null]); updateBadges();
   if (any('bookmarks', 'sync')) refreshEpMarks();
   const r = state.route && state.route.name;
   if (r === 'home') {
@@ -3059,6 +3143,162 @@ function placeUrl(p) {
   if (p.lat != null && p.lon != null) return `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=12/${p.lat}/${p.lon}`;
   return '';
 }
+/* ---- Reminders 'Listen later' (since 3.5.5, see reminders.rs) ---- */
+// state.reminders: episode id -> time (ms) of its reminder, read again after changes of the episodes. When one is due the core sends
+// 'reminder:due': a notification (Android: with a 'Play' button) and a bar in the window with 'Play', 'Later' (in an hour) and close.
+async function loadReminders() {
+  try { state.reminders = new Map((await api.remind.list()).map((r) => [r.id, r.at])); } catch { /* not available */ }
+}
+// The times offered in the menu: in an hour; this evening at 7 p.m. (until 5 p.m.); tomorrow morning at 8; Saturday at 9 (not on Fridays
+// after 5 p.m. or at the weekend - then 'tomorrow' is nearly that); and a time of the user's own
+function remindTimes(now = new Date()) {
+  const at = (days, hr) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hr).getTime();
+  const out = [['rem.hour', now.getTime() + 3600e3]];
+  if (now.getHours() < 17) out.push(['rem.evening', at(0, 19)]);
+  out.push(['rem.morning', at(1, 8)]);
+  const toSat = (6 - now.getDay() + 7) % 7;
+  if (toSat >= 2) out.push(['rem.weekend', at(toSat, 9)]);
+  return out;
+}
+function remindPicker(e, x, y) {
+  const fmt = (ms) => new Date(ms).toLocaleString(LOC, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  popup(x, y, [...remindTimes().map(([k, ms]) => ({ label: t(k) + ' · ' + fmt(ms), icon: 'clock', run: () => setReminder(e.id, ms) })),
+    '-', { label: t('rem.custom'), icon: 'edit', run: () => remindCustom(e) }]);
+}
+// A time of the user's own: a small dialog with date and time (default: tomorrow at the same time)
+function remindCustom(e) {
+  closeOverlay();
+  const pad = (n) => String(n).padStart(2, '0');
+  const d = new Date(Date.now() + 864e5);
+  const inp = h('input', { class: 'inp', type: 'datetime-local', value: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}` });
+  const ok = async () => {
+    const ms = new Date(inp.value).getTime();
+    if (!Number.isFinite(ms) || ms <= Date.now()) { toast(t('rem.past')); return; }
+    closeOverlay(); await setReminder(e.id, ms);
+  };
+  const back = h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target === back) closeOverlay(); } },
+    h('div', { class: 'sheet confirm', role: 'dialog' }, h('h2', null, t('rem.customTitle')), h('div', { class: 'sub', style: 'margin-bottom:10px' }, e.title), inp,
+      h('div', { class: 'btns end' }, h('button', { class: 'btn sec', onclick: closeOverlay }, t('info.cancel')), h('button', { class: 'btn', onclick: ok }, t('rem.setOk')))));
+  overlay.append(back);
+  inp.focus();
+}
+async function setReminder(id, at) {
+  try { await api.remind.set(id, at); } catch (err) { toast(errText(err)); return; }
+  state.reminders.set(id, at); patchEpisode(id, {});
+  toast(t('rem.set', { d: fmtDateTime(at) }));
+}
+async function clearReminder(id) {
+  await api.remind.clear(id).catch(() => {});
+  state.reminders.delete(id); patchEpisode(id, {});
+  toast(t('rem.cleared'));
+}
+// Due reminders: one bar each (at most three) above the player bar, and the notification of the system
+const remBars = h('div', { id: 'rem-bars', role: 'status' });
+document.body.append(remBars);
+api.on('reminder:due', async (list) => {
+  for (const r of list) {
+    state.reminders.delete(r.id);
+    const shown = await api.remind.notify({ id: r.id, title: t('rem.notify'), body: `${r.show_title} – ${r.title}`, play: t('m.play'), channel: t('rem.channel') }).catch(() => false);
+    if (!shown) notify(t('rem.notify'), `${r.show_title} – ${r.title}`, () => playEpisode(r.id));
+    const bar = h('div', { class: 'rem-bar' }, ic('clock', 16),
+      h('div', { class: 'grow' }, h('div', { class: 'rt' }, r.title), h('div', { class: 'rs' }, r.show_title)),
+      h('button', { class: 'btn sm', onclick: () => { bar.remove(); playEpisode(r.id); } }, ic('play', 14), t('m.play')),
+      h('button', { class: 'btn sec sm', title: t('rem.hour'), onclick: () => { bar.remove(); setReminder(r.id, Date.now() + 3600e3); } }, t('rem.later')),
+      h('button', { class: 'icon-btn', title: t('set.close'), onclick: () => bar.remove(), html: icon('close', 14) }));
+    remBars.append(bar);
+    while (remBars.children.length > 3) remBars.firstChild.remove();
+  }
+  refreshLists();
+});
+// The list of the reminders at the top of 'Saved' (not while searching): time, episode, remove
+function remindersSection() {
+  const host = h('div');
+  api.remind.list().then((list) => {
+    if (!list.length || !host.isConnected) return;
+    host.append(h('h2', { class: 'sec' }, t('rem.title')), h('div', { class: 'rem-list' }, list.map((r) => h('div', { class: 'rem-row' },
+      h('span', { class: 'when' }, fmtDateTime(r.at)),
+      h('button', { class: 'linklike grow', onclick: () => openEpisode(r.id) }, r.title, h('span', { class: 'rs' }, ' · ' + r.show_title)),
+      h('button', { class: 'icon-btn', title: t('m.play'), 'aria-label': t('m.play'), onclick: () => playEpisode(r.id), html: icon('play', 14) }),
+      h('button', { class: 'icon-btn', title: t('rem.remove'), 'aria-label': t('rem.remove'), onclick: async () => { await clearReminder(r.id); rerender(); }, html: icon('close', 14) })))));
+  });
+  return host;
+}
+
+// A hit of 'Appearances in other podcasts': its podcast (subscribed or as a preview), with the episode found in the search field
+async function openElsewhere(r) {
+  toast(t('disc.loadShow'));
+  try { const id = await api.shows.preview(r.feedUrl); go({ name: 'show', id, q: r.title }); } catch (e) { toast(t('disc.feedErr', { e: errText(e) })); }
+}
+
+/* ---- Quick actions of the app icon and Siri (since 3.5.5, Android/iOS, see shortcuts.rs) ---- */
+// 'Continue listening' plays the last episode on (else the first started one), 'Latest episodes' and 'Up Next' open those views
+async function runShortcut(kind) {
+  if (kind === 'latest') go({ name: 'latest' });
+  else if (kind === 'queue') go({ name: 'nowplaying' });
+  else if (kind === 'continue') {
+    if (state.ep) { if (media.paused) togglePlay(); go({ name: 'nowplaying' }); return; }
+    const secs = await api.home.sections({}).catch(() => []);
+    const c = secs.find((s) => s.key === 'continue');
+    if (c && c.items.length) await playEpisode(c.items[0].id); else go({ name: 'home' });
+  }
+}
+// The labels in the language of the UI (after every change of the language)
+function updateShortcuts() {
+  if (!MOBILE) return;
+  api.shortcuts({ items: [{ kind: 'continue', label: t('v.continue') }, { kind: 'latest', label: t('nav.latest') }, { kind: 'queue', label: t('nav.queue') }] }).catch(() => {});
+}
+// iOS: the places the user uses are offered to Siri (see Shortcuts.swift) - at most once a minute per place
+const donated = {};
+function donate(kind) {
+  if (api.platform !== 'ios' || Date.now() - (donated[kind] || 0) < 60e3) return;
+  donated[kind] = Date.now();
+  api.donate(kind).catch(() => {});
+}
+
+/* ---- Release rhythm (since 3.5.5, see rhythm.rs) ---- */
+// A line on the podcast page: how often it comes out (only if its episodes really follow a rhythm - otherwise 'irregular', and nothing at
+// all with too few episodes) and when the next episode is expected; a resting podcast says since when, with the length of its earlier
+// breaks between seasons (facts, no forecast). Not for local podcasts.
+const wdName = (d) => new Date(2024, 0, 1 + d).toLocaleDateString(LOC, { weekday: 'long' }); // (1 January 2024 was a Monday)
+const listFmt = (arr) => { try { return new Intl.ListFormat(LOC, { type: 'conjunction' }).format(arr); } catch { return arr.join(', '); } };
+const hourText = (hr) => new Date(2024, 0, 1, hr).toLocaleTimeString(LOC, { hour: 'numeric', minute: '2-digit' });
+// 'Today' / 'Tomorrow' / 'Wednesday, 1 April' (with the time if the podcast has a usual hour)
+function rhythmWhen(ms, withTime) {
+  const d = new Date(ms), now = new Date();
+  const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+  const day = Math.abs(days) <= 1 ? cap(rtf.format(days, 'day')) : d.toLocaleDateString(LOC, { weekday: 'long', day: 'numeric', month: 'long' });
+  return withTime ? t('rh.at', { d: day, t: d.toLocaleTimeString(LOC, { hour: 'numeric', minute: '2-digit' }) }) : day;
+}
+// Length of a break: in weeks up to two months, else in months
+const breakText = (days) => (days < 60 ? t('rh.weeks', { n: Math.max(1, Math.round(days / 7)) }) : t('rh.months', { n: Math.round(days / 30.44) }));
+// The text of a rhythm (see rhythm::Rhythm), '' if there is nothing to say
+function rhythmText(r) {
+  if (!r || !r.kind || r.kind === 'unknown') return '';
+  if (r.kind === 'irregular') return [t('rh.irregular'), r.last ? t('rh.last', { d: rhythmWhen(r.last, false) }) : ''].filter(Boolean).join(' · ');
+  const days = listFmt((r.days || []).map(wdName));
+  const kind = { daily: t('rh.daily'), weekdays: t('rh.weekdays'), weekly: t('rh.weekly', { d: days }), biweekly: t('rh.biweekly', { d: days }),
+    monthly: r.dom ? t('rh.monthlyDay', { n: r.dom }) : t('rh.monthly') }[r.kind] || '';
+  const parts = [kind];
+  if (r.hour != null && r.state !== 'pause') parts.push(t('rh.hour', { t: hourText(r.hour) }));
+  if ((r.breaks || []).length && r.state !== 'pause') parts.push(t('rh.seasons'));
+  const withTime = r.hour != null;
+  if (r.state === 'pause') {
+    parts.push(t('rh.pause', { d: rhythmWhen(r.last, false) }));
+    if ((r.breaks || []).length) parts.push(t('rh.breaks', { l: listFmt(r.breaks.map(breakText)) }));
+  } else if (r.state === 'due') parts.push(t('rh.due', { d: rhythmWhen(r.next, withTime) }));
+  else if (r.state === 'new_season' && r.next) parts.push(t('rh.newSeason', { d: rhythmWhen(r.next, withTime) }));
+  else if (r.next) parts.push(t('rh.next', { d: rhythmWhen(r.next, withTime) }));
+  return parts.filter(Boolean).join(' · ');
+}
+function rhythmRow(s) {
+  const host = h('div', { class: 'rhythm', title: t('rh.hint') });
+  if (isLocalUrl(s.feed_url)) return host;
+  api.shows.rhythm(s.id).then((r) => {
+    const text = rhythmText(r);
+    if (text && host.isConnected) host.replaceChildren(ic('clock', 14), h('span', null, text));
+  }).catch(() => {});
+  return host;
+}
 function metaRow(x) {
   const place = parseJ(x.place), lic = parseJ(x.license);
   if (!place && !lic) return null;
@@ -3125,10 +3365,12 @@ async function refreshExtras() {
   const x = await loadExtras(e.id);
   if (state.ep !== e || !x) return;
   el.trans.disabled = !x.transcript;
+  // (since 3.5.5 the chapters button is always usable: without chapters the panel offers to set own ones, see chapterTools)
+  el.chap.disabled = false;
   if (x.chapters || x.maybeChapters) {
     const ch = await loadChapters(e.id);
     if (state.ep !== e) return;
-    state.chapters = ch; el.chap.disabled = !ch.length; paintChapters();
+    state.chapters = ch; paintChapters();
   }
   // an open panel follows the playing episode (unless it shows another episode the user chose)
   if (panel.open && panel.follow) { panel.epId = e.id; renderPanel(); }
@@ -3272,7 +3514,8 @@ async function renderPanel() {
   const bms = await api.bookmarks.ofEp(id).catch(() => []);
   if (!panel.open || panel.epId !== id) return;
   // (the tab 'Bookmarks' is there when the episode has bookmarks or is the one playing - then a bookmark can be set from it)
-  const tabs = [['chapters', 'p.chapters', x.chapters || x.maybeChapters], ['transcript', 'p.transcript', x.transcript],
+  // (chapters: also for the playing episode without any - own ones can be set there, see chapterTools)
+  const tabs = [['chapters', 'p.chapters', x.chapters || x.maybeChapters || (state.ep && state.ep.id === id && !state.ep.live)], ['transcript', 'p.transcript', x.transcript],
     ['bookmarks', 'bm.title', bms.length || (state.ep && state.ep.id === id) || panel.tab === 'bookmarks']].filter((tb) => tb[2]);
   if (!tabs.some((tb) => tb[0] === panel.tab) && tabs.length) panel.tab = tabs[0][0];
   el.chap.classList.toggle('on', panel.tab === 'chapters'); el.trans.classList.toggle('on', panel.tab === 'transcript');
@@ -3290,7 +3533,7 @@ async function renderPanel() {
   } else if (panel.tab === 'chapters') {
     const chs = await loadChapters(id);
     if (!panel.open || panel.epId !== id || panel.tab !== 'chapters') return;
-    body.replaceChildren(chs.length ? chapterList(chs, id) : h('div', { class: 'empty sm' }, t('ch.none')));
+    body.replaceChildren(chs.length ? chapterList(chs, id, true) : h('div', { class: 'empty sm' }, t('ch.none')), chapterTools(chs, id));
     markChapters();
   } else {
     const tr = await loadTranscript(id);
@@ -3302,13 +3545,68 @@ async function renderPanel() {
 // List of chapters of an episode (side panel and the view 'Now playing'): a click plays from there; the current one is marked
 // (markChapters - every list of the playing episode)
 // (a table of contents made from the transcript - entries with gen, see toc.rs - says so above the list)
-function chapterList(chs, id) {
+// (edit = the side panel: own chapters - entries with own, see mychapters.rs - get buttons to rename and delete them)
+function chapterList(chs, id, edit) {
+  const own = edit && chs.length && chs[0].own;
   const list = h('div', { class: 'ch-list', 'data-ep': id }, chs.map((c, i) => h('div', { class: 'ch-i', 'data-i': i, onclick: () => playAt(id, c.start) },
     c.img ? h('span', { class: 'ch-img' }, coverImg(c.img)) : null,
     h('span', { class: 'ch-t' }, c.title || t('ch.n', { n: i + 1 })),
     c.url ? h('button', { class: 'icon-btn', title: t('ch.link'), html: icon('link', 14), onclick: (ev) => { ev.stopPropagation(); api.openExternal(c.url); } }) : null,
+    own ? h('button', { class: 'icon-btn ch-edit', title: t('mych.rename'), 'aria-label': t('mych.rename'), html: icon('edit', 14), onclick: (ev) => { ev.stopPropagation(); renameOwnChapter(id, chs, i); } }) : null,
+    own ? h('button', { class: 'icon-btn ch-del', title: t('mych.remove'), 'aria-label': t('mych.remove'), html: icon('close', 14), onclick: (ev) => { ev.stopPropagation(); saveOwnChapters(id, chs.filter((_, k) => k !== i)); } }) : null,
     h('span', { class: 'ch-time' }, fmtStamp(c.start)))));
-  return chs.length && chs[0].gen ? h('div', null, h('div', { class: 'toc-hint' }, ic('transcript', 14), h('span', null, t('toc.hint'))), list) : list;
+  if (chs.length && chs[0].gen) return h('div', null, h('div', { class: 'toc-hint' }, ic('transcript', 14), h('span', null, t('toc.hint'))), list);
+  if (own) return h('div', null, h('div', { class: 'toc-hint' }, ic('edit', 14), h('span', null, t('mych.hint'))), list);
+  return list;
+}
+
+/* ---- Own chapters (since 3.5.5, see mychapters.rs) ---- */
+// Below the chapters in the side panel: 'Set a chapter here' (the playing episode, at its current place; only where the podcast gives no
+// chapters - none, own ones or a table of contents made from the transcript, whose sections then become the first own chapters) and the
+// export of the shown chapters as a chapter file.
+const ownable = (chs) => !chs.length || !!chs[0].gen || !!chs[0].own;
+function chapterTools(chs, id) {
+  const playing = state.ep && state.ep.id === id && !state.ep.live;
+  const add = playing && ownable(chs) ? h('button', { class: 'btn sec sm', onclick: () => addOwnChapter(id) }, ic('plus', 14), t('mych.add')) : null;
+  const exp = chs.length ? h('button', { class: 'btn sec sm', onclick: () => exportChapters(id) }, ic('download', 14), t('mych.export')) : null;
+  return add || exp ? h('div', { class: 'ch-tools' }, add, exp) : '';
+}
+// Stores the own chapters of an episode (list of { start, title }; [] removes them) and shows them everywhere: cache, player, panel
+async function saveOwnChapters(id, list) {
+  try {
+    const chs = await api.chapters.set(id, list.map((c) => [c.start, c.title || '']));
+    // (no own ones left: the chapters of before - perhaps a table of contents - come back, so they are asked for again)
+    xOf(id).chapters = chs.length ? Promise.resolve(chs) : null; xOf(id).extras = null;
+    const now = chs.length ? chs : await loadChapters(id);
+    if (state.ep && state.ep.id === id) { state.chapters = now; chapIdx = -1; paintChapters(); }
+    if (panel.open && panel.epId === id) renderPanel();
+    return now;
+  } catch (err) { toast(errText(err)); return null; }
+}
+// A new chapter at the current place of the playing episode (named in a dialog; suggested: 'Chapter n')
+async function addOwnChapter(id) {
+  if (!state.ep || state.ep.id !== id || state.ep.live) return;
+  const at = Math.max(0, Math.floor(media.currentTime || 0));
+  const chs = await loadChapters(id);
+  if (!ownable(chs)) { toast(t('mych.feed')); return; }
+  const base = chs.map((c) => ({ start: c.start, title: c.title }));
+  const pos = base.filter((c) => c.start < at).length;
+  const title = await askName(t('mych.addAt', { t: fmtStamp(at) }), t('ch.n', { n: pos + 1 }), t('mych.addOk'));
+  if (title == null) return;
+  // (a chapter less than a second away from another one takes its place)
+  const list = base.filter((c) => Math.abs(c.start - at) >= 1).concat([{ start: at, title }]).sort((a, b) => a.start - b.start);
+  if (await saveOwnChapters(id, list)) toast(t('mych.added', { t: fmtStamp(at) }));
+}
+async function renameOwnChapter(id, chs, i) {
+  const title = await askName(t('mych.rename'), chs[i].title || '', t('pl.save'));
+  if (title == null) return;
+  saveOwnChapters(id, chs.map((c, k) => ({ start: c.start, title: k === i ? title : c.title })));
+}
+async function exportChapters(id) {
+  try {
+    const r = await api.chapters.export(id);
+    if (r && r.name) toast(t('mych.saved', { f: r.name }));
+  } catch (err) { toast(errText(err)); }
 }
 /* ---- Soundbites (since 3.5.0) ---- */
 // Short parts of an episode that the podcast picked (<podcast:soundbite>, see feedparse.rs): a list with title (or 'Soundbite at 1:13'),
@@ -4597,6 +4895,7 @@ function applyLang() {
   updateNowPlaying();
   applyStatsUI(); applyDiscoverUI(); // (applyDiscoverUI also rebuilds the sidebar)
   syncSearchField(); paintSearchOpts();
+  updateShortcuts();
   $('#refresh-state').textContent = '';
 }
 // Stores a change in the core and adopts the confirmed values
@@ -5108,6 +5407,8 @@ if (api.platform === 'android' || api.platform === 'ios') {
     }).catch(() => {});
   };
   for (const type of ['play', 'pause', 'ended', 'loadedmetadata', 'seeked', 'ratechange']) media.addEventListener(type, () => report(true));
+  // (listening on is offered to Siri, see donate)
+  media.addEventListener('play', () => donate('continue'));
   media.addEventListener('timeupdate', () => report(false));
   api.on('data:changed', () => report(true));
   // Buttons of the notification, the lock screen, headsets, the widget and Android Auto
@@ -5124,6 +5425,8 @@ if (api.platform === 'android' || api.platform === 'ios') {
       case 'state': report(true); break;
       // the phone was shaken while the sleep timer runs (see shakeWatch)
       case 'shake': sleepExtend(); break;
+      // a quick action of the app icon or a Siri suggestion while the program runs (since 3.5.5, see shortcuts.rs)
+      case 'shortcut': api.shortcutTake().catch(() => {}); runShortcut(r.kind); break;
     }
   });
   report(true);
@@ -5470,7 +5773,7 @@ setIcon('#btn-settings', 'gear', 20);
   try { SET = { ...SET, ...(await api.settings.get()) }; } catch {}
   applyAccent(); applyLang(); if (typeof applyA11y === 'function') applyA11y();
   UI_MARKS.push(['ui settings', Date.now()]);
-  await Promise.all([loadShows(), queueRefresh(), loadPrivateShows()]);
+  await Promise.all([loadShows(), queueRefresh(), loadPrivateShows(), loadReminders()]);
   soundApply(); // (before the last episode is restored: its source depends on it)
   (await api.dl.active()).forEach((d) => state.dl.set(d.id, d));
   updateBadges();
@@ -5481,6 +5784,8 @@ setIcon('#btn-settings', 'gear', 20);
   setTimeout(() => { loadReview(); setInterval(loadReview, 3600e3); }, 4000);
   // restore the last played episode (paused)
   try { const last = Number(localStorage.getItem('lastEp')); if (last) playEpisode(last, { autostart: false }); } catch {}
+  // (a quick action of the app icon that started the program, see shortcuts.rs)
+  if (MOBILE) api.shortcutTake().then((k) => { if (k) setTimeout(() => runShortcut(k), 300); }).catch(() => {});
   // (after restoring a backup the UI was loaded anew: confirm it)
   try { if (sessionStorage.getItem('bkRestored')) { sessionStorage.removeItem('bkRestored'); toast(t('bk.restored'), 4000); } } catch {}
   api.startupTimes(UI_MARKS).catch(() => {});

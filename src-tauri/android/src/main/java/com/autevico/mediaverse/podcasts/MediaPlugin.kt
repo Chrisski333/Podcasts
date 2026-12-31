@@ -7,12 +7,16 @@
 // - multicast { on }: multicast reception for the Chromecast search (Wi-Fi drops multicast packets without the lock)
 // - shake { on }: watch the acceleration sensor while the sleep timer runs (setting 'sleepShake'); shaking the phone sends the action
 //   'shake' to the UI, which extends the sleep timer
+// - remind { id, title, body, play, channel }: notification of a due reminder with a 'Play' button (since 3.5.5, see AppExtras)
+// - shortcuts { items }: the quick actions of the app icon (since 3.5.5, see AppExtras); a chosen one arrives as the action 'shortcut'
+// - pip { w, h }: picture in picture for video podcasts (since 3.5.5)
 //
 // It also keeps the WebView running while an episode plays and the program is in the background (see keepAlive).
 package com.autevico.mediaverse.podcasts
 
 import android.app.Activity
 import android.app.Application
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.hardware.Sensor
@@ -26,6 +30,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Rational
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
@@ -61,6 +66,54 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
       webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
     }
     keepAlive()
+    // (a quick action of the app icon that started the program - sent as soon as the core listens)
+    AppExtras.takeShortcut(activity.intent)?.let { MediaBridge.pendingShortcut = it }
+  }
+
+  /** The program was already running and a quick action of the app icon brought it to the front */
+  override fun onNewIntent(intent: Intent) {
+    val k = AppExtras.takeShortcut(intent) ?: return
+    if (!MediaBridge.send("shortcut", kind = k)) MediaBridge.pendingShortcut = k
+  }
+
+  @Command
+  fun remind(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val ctx = activity.applicationContext
+    main.post { AppExtras.remind(ctx, args) }
+    invoke.resolve()
+  }
+
+  /**
+   * Picture in picture (since 3.5.5): the activity becomes a small window in front of other apps (Android 8+; the manifest declares
+   * supportsPictureInPicture, see tools/android-extras.mjs). args { w, h }: aspect ratio of the video, kept within the limits of Android
+   * (1:2.39 to 2.39:1). The UI shows only the video while the window is that small.
+   */
+  @Command
+  fun pip(invoke: Invoke) {
+    val args = invoke.getArgs()
+    main.post {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        var w = args.optInt("w", 16).coerceAtLeast(1)
+        var h = args.optInt("h", 9).coerceAtLeast(1)
+        if (w > h * 2.39) w = (h * 2.39).toInt()
+        if (h > w * 2.39) h = (w * 2.39).toInt()
+        try {
+          activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(w, h)).build())
+        } catch (e: Exception) {
+          // (switched off for the app in the system settings, or not supported by the device)
+        }
+      }
+    }
+    invoke.resolve()
+  }
+
+  @Command
+  fun shortcuts(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val ctx = activity.applicationContext
+    main.post { AppExtras.shortcuts(ctx, args) }
+    invoke.resolve()
   }
 
   /**
@@ -93,6 +146,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
   fun listen(invoke: Invoke) {
     val args = invoke.parseArgs(ListenArgs::class.java)
     MediaBridge.channel = args.channel
+    MediaBridge.pendingShortcut?.let { if (MediaBridge.send("shortcut", kind = it)) MediaBridge.pendingShortcut = null }
     invoke.resolve()
   }
 

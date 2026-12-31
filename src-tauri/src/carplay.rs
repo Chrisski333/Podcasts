@@ -3,7 +3,8 @@
 //! - lists: the same three lists as for Android Auto (Up Next, Continue listening, the newest episodes; see mobile::library) go to
 //!   Swift with podcasts_carplay_library
 //! - player state: the state the UI reports (media:state, see mobile::state) goes to Swift with podcasts_carplay_state
-//! - actions: Swift calls on_action with JSON ({ action: 'playId', id } / { action: 'state' }); it is passed to the UI as 'media:remote'
+//! - actions: Swift calls on_action with JSON ({ action: 'playId', id } / { action: 'state' }; since 3.5.5 also { action: 'shortcut',
+//!   kind } of the quick actions and Siri, see shortcuts.rs); it is passed to the UI as 'media:remote'
 //!
 //! Whether CarPlay shows the app at all depends on the signing and the Info.plist (see the top of CarPlay.swift). On other platforms
 //! every function here does nothing.
@@ -34,6 +35,10 @@ extern "C" fn on_action(p: *const std::ffi::c_char) {
     // SAFETY: Swift passes a NUL-terminated string that lives during the call
     let text = unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned();
     if let (Ok(v), Some(core)) = (serde_json::from_str::<Value>(&text), CORE.get()) {
+        // (a quick action of the app icon or a Siri suggestion, see shortcuts.rs)
+        if v["action"] == "shortcut" {
+            crate::shortcuts::arrived(&v);
+        }
         core.emit("media:remote", v);
     }
 }

@@ -30,6 +30,17 @@ public func podcastsCarPlayRegister(_ callback: PodcastsCarPlayCallback?) {
     actionCallback = callback
 }
 
+/// The way back to Rust, also for the quick actions and Siri (see Shortcuts.swift; available on every iOS version)
+enum CarPlayBridge {
+    /// Sends an action to the UI (through Rust, which passes it on as 'media:remote')
+    static func send(_ action: [String: Any]) {
+        guard let cb = actionCallback,
+              let data = try? JSONSerialization.data(withJSONObject: action),
+              let text = String(data: data, encoding: .utf8) else { return }
+        text.withCString { cb($0) }
+    }
+}
+
 @_cdecl("podcasts_carplay_library")
 public func podcastsCarPlayLibrary(_ json: UnsafePointer<CChar>?) {
     guard let json = json else { return }
@@ -88,10 +99,7 @@ final class CarPlayModel {
 
     /// Sends an action to the UI (through Rust)
     func send(_ action: [String: Any]) {
-        guard let cb = actionCallback,
-              let data = try? JSONSerialization.data(withJSONObject: action),
-              let text = String(data: data, encoding: .utf8) else { return }
-        text.withCString { cb($0) }
+        CarPlayBridge.send(action)
     }
 
     /// Loads a cover once (web addresses only) and calls `done` on the main thread

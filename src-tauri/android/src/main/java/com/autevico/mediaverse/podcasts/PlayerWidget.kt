@@ -13,16 +13,21 @@ import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.app.NotificationManagerCompat
 
 class PlayerWidget : AppWidgetProvider() {
   companion object {
     private const val ACTION = "com.autevico.mediaverse.podcasts.MEDIA_ACTION"
     private const val EXTRA = "action"
+    private const val EXTRA_ID = "id"
 
-    /** PendingIntent of a button (action = play, pause, back, forward, next, toggle) */
-    fun action(context: Context, action: String): PendingIntent {
-      val i = Intent(context, PlayerWidget::class.java).setAction(ACTION).putExtra(EXTRA, action)
-      return PendingIntent.getBroadcast(context, action.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    /**
+     * PendingIntent of a button (action = play, pause, back, forward, next, toggle; since 3.5.5 also playId with the id of an episode, for
+     * the 'Play' button of a reminder - see AppExtras)
+     */
+    fun action(context: Context, action: String, id: Long = 0): PendingIntent {
+      val i = Intent(context, PlayerWidget::class.java).setAction(ACTION).putExtra(EXTRA, action).putExtra(EXTRA_ID, id)
+      return PendingIntent.getBroadcast(context, (action + id).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     /** Draws all widgets of the program anew with the current state */
@@ -70,7 +75,9 @@ class PlayerWidget : AppWidgetProvider() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action == ACTION) {
       val a = intent.getStringExtra(EXTRA) ?: return
-      if (!MediaBridge.send(a) && a != "pause") MediaBridge.openApp(context)
+      val id = intent.getLongExtra(EXTRA_ID, 0)
+      if (id > 0) NotificationManagerCompat.from(context).cancel(("remind$id").hashCode()) // (the reminder is done)
+      if (!MediaBridge.send(a, id) && a != "pause") MediaBridge.openApp(context)
       return
     }
     super.onReceive(context, intent)

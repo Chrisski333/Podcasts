@@ -314,11 +314,16 @@ pub fn is_mp3(mime: &str, url: &str) -> bool {
 pub async fn chapters(core: &Arc<Core>, id: i64) -> Vec<Value> {
     let Ok(Some(e)) = core
         .db
-        .read(move |c| row(c, "SELECT id, audio_url, mime, dl_state, dl_path, chapters_url, chapters_inline, is_video FROM episodes WHERE id=?", [id]))
+        .read(move |c| row(c, "SELECT id, audio_url, mime, dl_state, dl_path, chapters_url, chapters_inline, is_video, my_chapters FROM episodes WHERE id=?", [id]))
         .await
     else {
         return vec![];
     };
+    // Own chapters of the user come first (since 3.5.5, see mychapters.rs; marked 'own')
+    let own = crate::mychapters::as_chapters(crate::db::s(&e, "my_chapters"));
+    if !own.is_empty() {
+        return own;
+    }
     let inline = crate::db::s(&e, "chapters_inline");
     if !inline.is_empty()
         && let Ok(list) = serde_json::from_str::<Vec<Value>>(inline)

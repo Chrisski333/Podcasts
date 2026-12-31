@@ -8,6 +8,8 @@
   - NSAppTransportSecurity: many feeds and media files are only available over plain http://, and the WebView plays downloaded
     episodes from the program's own media server at http://127.0.0.1 (see media.rs)
   - NSLocalNetworkUsageDescription / NSBonjourServices: iOS asks once before the program looks for Chromecast devices in the local network
+  - NSUserActivityTypes (since 3.5.5): the places that the program offers as Siri suggestions and in the Shortcuts app (see
+    src-tauri/ios/CarPlay/Sources/PodcastsCarPlay/Shortcuts.swift)
 -->
 <plist version="1.0">
 <dict>
@@ -33,6 +35,12 @@
   <key>NSBonjourServices</key>
   <array>
     <string>_googlecast._tcp</string>
+  </array>
+  <key>NSUserActivityTypes</key>
+  <array>
+    <string>com.autevico.mediaverse.podcasts.continue</string>
+    <string>com.autevico.mediaverse.podcasts.latest</string>
+    <string>com.autevico.mediaverse.podcasts.queue</string>
   </array>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>

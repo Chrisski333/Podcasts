@@ -33,6 +33,10 @@ pub mod toc;
 pub mod notesexport;
 pub mod podping;
 pub mod carplay;
+pub mod mychapters;
+pub mod rhythm;
+pub mod reminders;
+pub mod shortcuts;
 pub mod commands;
 pub mod comments;
 pub mod core;
@@ -271,6 +275,10 @@ pub fn run() {
             later(&core, 15, |c| async move { after_ui(&c) });
             // The automatic update: checked every minute whether its interval has elapsed
             every(&core, 60, |c| async move { updater::auto_refresh_tick(&c).await });
+            // reminders 'Listen later' (since 3.5.5, see reminders.rs) - also those that came due while the program was closed
+            // (debug builds: PODCASTS_REMIND_SECS shortens the check for the end-to-end test)
+            let remind_secs = if cfg!(debug_assertions) { std::env::var("PODCASTS_REMIND_SECS").ok().and_then(|v| v.parse().ok()).filter(|s| *s >= 1) } else { None };
+            every(&core, remind_secs.unwrap_or(60), |c| async move { reminders::tick(&c).await });
             // Notice of a newer version: first check 15 seconds after the start, then every hour (tick() checks at most once a day)
             later(&core, 15, |c| async move { update::tick(&c).await });
             every(&core, 3600, |c| async move { update::tick(&c).await });

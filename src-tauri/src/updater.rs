@@ -30,6 +30,8 @@ pub async fn refresh(core: &Arc<Core>, id: i64, force: bool) -> anyhow::Result<V
     let live_before = live_ids(core, id).await;
     let (ids, auto) = feeds::refresh_show(core, id, force).await?;
     notify_live(core, id, &live_before).await;
+    // (the release rhythm follows every update of the feed, see rhythm.rs)
+    let _ = crate::rhythm::update(core, id).await;
     if auto && !ids.is_empty() {
         crate::downloads::auto_download(core, ids.iter().take(3).copied().collect());
     }
@@ -169,7 +171,8 @@ fn flush_new_episodes(core: &Arc<Core>) {
 /// Updates all subscribed shows (the ones not updated for the longest time first) and reports progress to the UI ('refresh:state').
 /// The time is remembered so that the interval of the automatic update counts correctly. Individual broken feeds do not abort anything.
 /// Permanently unreachable shows (see feeds::is_dead) are skipped at startup and otherwise tried at most once a day (a margin of one hour
-/// keeps a daily update interval from skipping them every second day).
+/// keeps a daily update interval from skipping them every second day). Since 3.5.5 the automatic rounds (not force: not 'Refresh all')
+/// also update resting podcasts at most once a day (see resting) - Podping and the daily update still catch their return.
 pub async fn refresh_all(core: &Arc<Core>, force: bool, startup: bool) {
     let up = &core.updater;
     if up.running.swap(true, Ordering::SeqCst) {
@@ -185,11 +188,14 @@ pub async fn refresh_all(core: &Arc<Core>, force: bool, startup: bool) {
     let now = now_ms();
     let ids: Vec<i64> = core
         .db
-        .read(|c| rows(c, "SELECT id, fail_count, first_fail, last_fail, fail_perm FROM shows WHERE subscribed=1 ORDER BY last_refresh IS NOT NULL, last_refresh", []))
+        .read(|c| {
+            rows(c, "SELECT id, fail_count, first_fail, last_fail, fail_perm, rhythm, last_refresh FROM shows WHERE subscribed=1 ORDER BY last_refresh IS NOT NULL, last_refresh", [])
+        })
         .await
         .unwrap_or_default()
         .into_iter()
         .filter(|r| !feeds::is_dead(r, now) || (!startup && now - db::i(r, "last_fail") >= 23 * 3_600_000))
+        .filter(|r| force || !resting(db::s(r, "rhythm"), now) || now - db::i(r, "last_refresh") >= 23 * 3_600_000)
         .map(|r| db::i(&r, "id"))
         .collect();
     let total = ids.len();
@@ -220,6 +226,47 @@ pub async fn refresh_all(core: &Arc<Core>, force: bool, startup: bool) {
     core.data_changed("feeds");
 }
 
+/// A resting podcast (since 3.5.5, see rhythm.rs): in a pause after its seasons or its rhythm, or without a rhythm and without a new
+/// episode for half a year
+fn resting(rhythm: &str, now: i64) -> bool {
+    let Ok(r) = serde_json::from_str::<crate::rhythm::Rhythm>(rhythm) else { return false };
+    r.state == "pause" || (matches!(r.kind.as_str(), "irregular" | "unknown") && r.last > 0 && now - r.last > 180 * 86_400_000)
+}
+
+/// Updates around the expected release (since 3.5.5, see rhythm.rs; checked every 10 minutes, only while automatic updates are on): a
+/// podcast whose next episode is expected now is updated every hour from half an hour before the usual hour until six hours after it
+/// (without a usual hour: every two hours from 6 a.m. until the evening of that day); while it is due, until the grace time ends.
+pub async fn expected_tick(core: &Arc<Core>) {
+    static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let now = now_ms();
+    if now - LAST.load(Ordering::SeqCst) < 10 * 60_000 || running(core) {
+        return;
+    }
+    LAST.store(now, Ordering::SeqCst);
+    if crate::settings::interval_ms(&core.set().s("interval")).unwrap_or(0) <= 0 {
+        return;
+    }
+    let shows = core.db.read(|c| rows(c, "SELECT id, rhythm, last_refresh FROM shows WHERE subscribed=1 AND rhythm <> ''", [])).await.unwrap_or_default();
+    for sh in shows {
+        let Ok(r) = serde_json::from_str::<crate::rhythm::Rhythm>(db::s(&sh, "rhythm")) else { continue };
+        if !due_now(&r, now) || now - db::i(&sh, "last_refresh") < if r.hour.is_some() { 3_600_000 } else { 2 * 3_600_000 } {
+            continue;
+        }
+        let _ = refresh(core, db::i(&sh, "id"), false).await;
+    }
+}
+
+/// Is the time of an expected release now (see expected_tick)?
+fn due_now(r: &crate::rhythm::Rhythm, now: i64) -> bool {
+    if r.next <= 0 || !matches!(r.state.as_str(), "active" | "due" | "new_season") {
+        return false;
+    }
+    let h = 3_600_000;
+    let (from, to) = if r.hour.is_some() { (r.next - h / 2, r.next + 6 * h) } else { (r.next - 6 * h, r.next + 8 * h) };
+    let grace = ((r.period * 0.5).max(1.0) * 86_400_000.0) as i64;
+    (from..=to).contains(&now) || (r.state == "due" && now <= r.next + grace)
+}
+
 /// Is a full update running?
 pub fn running(core: &Core) -> bool {
     core.updater.running.load(Ordering::SeqCst)
@@ -238,4 +285,5 @@ pub async fn auto_refresh_tick(core: &Arc<Core>) {
     if iv > 0 && now_ms() - last >= iv {
         refresh_all(core, false, false).await;
     }
+    expected_tick(core).await;
 }

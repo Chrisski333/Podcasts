@@ -25,6 +25,9 @@ object MediaBridge {
   /** The running playback service (null if it is not running) */
   @Volatile var service: PlaybackService? = null
 
+  /** A quick action of the app icon that arrived before the core registered its channel (sent by MediaPlugin.listen) */
+  @Volatile var pendingShortcut: String? = null
+
   /** Time (elapsedRealtime) at which 'state' was received: the position runs on from there while playing */
   @Volatile var stateAt: Long = 0
 
@@ -39,13 +42,15 @@ object MediaBridge {
   }
 
   /**
-   * Sends a button press to the UI: action = play, pause, toggle, back, forward, next, seek (pos in seconds), playId (id of an episode).
-   * Returns false if the program does not run (no channel) - the caller then opens the program instead.
+   * Sends a button press to the UI: action = play, pause, toggle, back, forward, next, seek (pos in seconds), playId (id of an episode),
+   * shortcut (since 3.5.5: kind = the quick action of the app icon, see AppExtras). Returns false if the program does not run (no
+   * channel) - the caller then opens the program instead.
    */
-  fun send(action: String, id: Long = 0, pos: Double = -1.0): Boolean {
+  fun send(action: String, id: Long = 0, pos: Double = -1.0, kind: String = ""): Boolean {
     val c = channel ?: return false
     val o = JSObject()
     o.put("action", action)
+    if (kind.isNotEmpty()) o.put("kind", kind)
     if (id > 0) o.put("id", id)
     if (pos >= 0) o.put("pos", pos)
     return try {

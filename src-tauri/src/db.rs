@@ -78,6 +78,9 @@ CREATE TABLE IF NOT EXISTS shows(
   -- since 3.5.1)
   place TEXT NOT NULL DEFAULT '',
   license TEXT NOT NULL DEFAULT '',
+  -- Release rhythm worked out from the dates of the episodes (JSON of rhythm::Rhythm, '' = not worked out yet; since 3.5.5, see
+  -- rhythm.rs): shown on the podcast page and used to update the podcast more often around the expected next episode
+  rhythm TEXT NOT NULL DEFAULT '',
   -- Put new episodes into 'Up next' by themselves: 0 = no, 1 = at the end, 2 = at the top (see updater::auto_queue); aq_ts = its time
   -- stamp of the synchronisation
   auto_queue INTEGER NOT NULL DEFAULT 0,
@@ -164,6 +167,10 @@ CREATE TABLE IF NOT EXISTS episodes(
   place TEXT NOT NULL DEFAULT '',
   license TEXT NOT NULL DEFAULT '',
   social TEXT NOT NULL DEFAULT '[]',
+  -- Own chapters of the user (JSON [[start in seconds, title]], '' = none; since 3.5.5, see mychapters.rs) - they take the place of a table
+  -- of contents made from the transcript; my_ch_ts = time stamp of the synchronisation
+  my_chapters TEXT NOT NULL DEFAULT '',
+  my_ch_ts INTEGER NOT NULL DEFAULT 0,
   UNIQUE(show_id, guid)
 );
 -- Transcripts made on this device with Whisper (see whisper.rs) for episodes without a transcript in the feed: data = the transcript in
@@ -251,6 +258,13 @@ CREATE TABLE IF NOT EXISTS bookmarks(
   deleted INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_bm_ep ON bookmarks(episode_id);
+-- Reminders 'Listen later' (since 3.5.5, see reminders.rs): at the time `at` (ms) a notification offers the episode; one per episode. Kept
+-- per device (synchronised reminders would ring on every device at once).
+CREATE TABLE IF NOT EXISTS reminders(
+  episode_id INTEGER PRIMARY KEY REFERENCES episodes(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
 
 -- Login of private feeds (see auth.rs): user name and the password sealed in the key store of the system (secrets.rs) per podcast.
 -- Not synchronised: every device asks for it itself.
@@ -337,8 +351,9 @@ const NOW_MS: &str = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
 /// Synchronised values and the columns of their time stamps: (table, column, time stamp column). The triggers set the time stamp whenever
 /// a value really changes - wherever the change comes from. A change that sets the time stamp itself (a value taken over from another
 /// device keeps that device's time stamp) is left alone by the triggers. Each trigger also notes the change in sync_meta('dirty').
-const SYNC_FIELDS: [(&str, &str, &str); 10] = [
+const SYNC_FIELDS: [(&str, &str, &str); 11] = [
     ("episodes", "position", "pos_ts"),
+    ("episodes", "my_chapters", "my_ch_ts"),
     ("episodes", "played", "played_ts"),
     ("episodes", "saved", "saved_ts"),
     ("episodes", "rating", "rating_ts"),
@@ -484,6 +499,13 @@ fn migrate(c: &Connection) -> Result<()> {
             "ALTER TABLE episodes ADD COLUMN place TEXT NOT NULL DEFAULT ''; ALTER TABLE episodes ADD COLUMN license TEXT NOT NULL DEFAULT '';
              ALTER TABLE episodes ADD COLUMN social TEXT NOT NULL DEFAULT '[]'",
         )?;
+    }
+    // 3.5.5: own chapters (synchronised) and the release rhythm of the podcasts (the table of the reminders comes with the schema)
+    if !has("episodes", "my_chapters")? {
+        c.execute_batch("ALTER TABLE episodes ADD COLUMN my_chapters TEXT NOT NULL DEFAULT ''; ALTER TABLE episodes ADD COLUMN my_ch_ts INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if !has("shows", "rhythm")? {
+        c.execute_batch("ALTER TABLE shows ADD COLUMN rhythm TEXT NOT NULL DEFAULT ''")?;
     }
     Ok(())
 }

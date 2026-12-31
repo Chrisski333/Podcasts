@@ -131,7 +131,9 @@ Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) agai
 playback through the local media server, queue, playlists, smart playlists, ratings and favorites, adding new episodes to Up Next by
 themselves, groups, notes, versions of an episode, soundbites, the mini player, the tray setting, importing a podcast list, the equalizer, place and license, comments (from a local Mastodon-style server), own clips, the import from AntennaPod, 'ends at' and the listening time planner, local audio
 files and audio books, the table of contents from a transcript, rewinding after a pause, the Markdown export of notes, quotes (text and
-picture), Podping (from a local WebSocket server), the new keyboard shortcut actions, transcripts made on the device (with E2E_WHISPER_MODEL = path of
+picture), Podping (from a local WebSocket server), the new keyboard shortcut actions, the sleep timer by chapters, own chapters (set,
+rename, delete, export, synchronised), the release rhythm of a weekly test feed, reminders 'Listen later' (set, due, removed), the
+picture in picture button, transcripts made on the device (with E2E_WHISPER_MODEL = path of
 ggml-tiny.bin), the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
@@ -286,6 +288,20 @@ program, so a change in `ui/` needs a new build.
   with the subscriptions on the device - the list of subscriptions is never sent. A match refreshes that podcast a few seconds later
   (at most once a minute per podcast), with notifications, downloads and Up Next as after a normal refresh. The settings show whether it
   is connected and the last podcast it refreshed. Podcasts without Podping are still refreshed at the usual interval.
+- **Release rhythm** (since 3.5.5; `src-tauri/src/rhythm.rs`, column `shows.rhythm`, worked out again after every refresh of a
+  podcast): the page of a podcast says how often it comes out and when the next episode is expected ("Weekly (Monday) · usually around
+  6:00 · next episode expected: Monday 6:00"). Only real patterns count - daily, weekdays, weekly on one to three fixed days,
+  every two weeks, monthly (on a day of the month if it keeps to one); each must hold for at least 75-95 % of the recent releases.
+  Anything else says "Comes out irregularly" with the date of the last episode - no rhythm is made up. Trailers, bonus episodes and a
+  second episode on the same day do not count. **Seasons**: the history is split into runs at long breaks (at least three weeks and
+  three times the usual gap) and where the season number changes; only the current run gives the rhythm, so the breaks do not spoil
+  it. After the expected date has passed by more than twice the period (at least two weeks), the podcast is shown as on a break, with
+  the date of the last episode and the lengths of its earlier breaks - no date is guessed. When a new season begins and its first
+  episodes fit the rhythm of the season before, that rhythm is assumed for it ("new season - next episode expected ..."). **Adaptive
+  refresh** (only while automatic refresh is on): around an expected episode the podcast is refreshed every hour (from half an hour
+  before the usual hour until six hours after it; without a usual hour every two hours that day); podcasts on a break, and podcasts
+  without a rhythm and without a new episode for half a year, are refreshed at most once a day by the automatic rounds. "Refresh all"
+  and Podping still refresh everything at once.
 - **Equalizer** (since 3.5.1; settings `eq` - a preset, `off` by default - and `eqBands`, both per device): Settings → Podcasts →
   Playback offers the presets "Clearer speech", "Less bass", "More bass", "Headphones" and "Small speakers" and five sliders (low shelf
   100 Hz, peaks at 300 Hz, 1 kHz and 3 kHz, high shelf 8 kHz; -12 to +12 dB each) - moving one makes the curve the own one ("Custom").
@@ -409,6 +425,29 @@ program, so a change in `ui/` needs a new build.
   iOS (since 3.5.4, `src-tauri/src/carplay.rs` and the Swift package `src-tauri/ios/CarPlay`): CarPlay shows the same three lists as
   tabs (with cover, time left and progress; the playing episode is marked); a tap plays the episode and opens "Now Playing", whose
   buttons work through the Media Session of the player. Needs a build with Apple's CarPlay entitlement (see "Builds on GitHub").
+- **Own chapters** (since 3.5.5; `src-tauri/src/mychapters.rs`, column `episodes.my_chapters`): for episodes without chapters of
+  the publisher - and local audio books - the tab "Chapters" of the playing episode offers "Set chapter here" (a name is suggested; a
+  table of contents made from the transcript is taken over as the start). Own chapters can be renamed and deleted (deleting the last
+  one brings back what was shown before), replace the other chapters wherever chapters are used (list, progress bar, skipping by
+  chapter, sleep timer), are synchronised with the other devices like notes (not for local podcasts) and can be exported - like every
+  chapter list - as a Podcasting 2.0 chapter file (JSON, version 1.2.0; iOS: Files app, folder "Chapters"). Keyboard action "Set a
+  chapter at the current position" (no key by default).
+- **Reminders "Listen later"** (since 3.5.5; `src-tauri/src/reminders.rs`, table `reminders`, per device): the menu of an episode
+  offers "Listen later..." - in an hour, this evening, tomorrow morning, at the weekend or a time of one's own. When it is due (checked
+  every minute; one that came due while the program was closed rings at the next start) a notification appears - on Android with a
+  "Play" button - and a bar in the window with "Play" and "Later" (an hour). Episodes with a reminder show a small clock; all reminders
+  are listed at the top of "Saved".
+- **People in other podcasts** (since 3.5.5; needs the Podcast Index key of the build): the page of a person can search Podcast Index
+  for episodes with that person in all podcasts it knows (its search by person). Only on a click - the name is all that is sent; a hit
+  opens its podcast (as a preview if it is not subscribed) with the episode found.
+- **Picture in picture** (since 3.5.5): the video window of video podcasts has a button that keeps the video in a small window of the
+  system in front of other programs - Windows (Chromium API), macOS, iPhone and iPad (WebKit presentation mode) and Android (the
+  window of the program becomes the small window, `MediaPlugin.pip`; only the video is shown then). Linux (WebKitGTK) has none.
+- **Quick actions and Siri** (since 3.5.5; `src-tauri/src/shortcuts.rs`): on Android (dynamic shortcuts) and iPhone (shortcut items) a
+  long press on the app icon offers "Continue Listening" (plays the last episode on), "Latest Episodes" and "Up Next" in the language of
+  the program. On the iPhone the places the user uses are donated as activities (NSUserActivity, `isEligibleForPrediction`): Siri
+  suggests them, and the Shortcuts app can give them a phrase of one's own. The Swift part adds the needed methods to the app delegate
+  of Tauri at the start; with the CarPlay scene manifest iOS may route them differently (not tested on a device).
 - **Bookmarks and notes** (since 3.1.0, `src-tauri/src/bookmarks.rs`): the flag in the player sets a bookmark at the current position
   (with an optional note; the key B sets one without asking). The view "Bookmarks" lists all of them (newest first, searchable by note,
   episode and podcast), the side panel (tab "Bookmarks") and the episode details those of one episode, and the progress slider marks those
@@ -456,8 +495,8 @@ program, so a change in `ui/` needs a new build.
   the WebView offers one.
 - **Own keyboard shortcuts**: settings, tab "Keyboard" (desktop) - the keys of the player (play/pause, skip back/forward, next episode,
   bookmark, share, faster/slower, louder/quieter, mute, sleep timer, search; since 3.5.4 also previous/next chapter, show or hide
-  chapters and transcript, Now Playing, mini player, mark as played and share the current place as a quote - these have no key until
-  one is assigned) can be changed; click a key and press the new combination
+  chapters and transcript, Now Playing, mini player, mark as played and share the current place as a quote, since 3.5.5 set an own
+  chapter - these have no key until one is assigned) can be changed; click a key and press the new combination
   (with Ctrl/Alt/Shift/Cmd), Backspace removes it. Combinations of the menu and of text editing are reserved; a combination already used
   moves to the new action. Stored per device (setting `keys`).
 - **Accessibility** (`ui/a11y.js`): everything works with the keyboard - Tab reaches every control (clickable rows, tiles and cards act as
@@ -470,7 +509,8 @@ program, so a change in `ui/` needs a new build.
   contrast (WCAG AA), states also as symbols/text, reduced motion, longer messages. Stored per device.
 - **Top bar**: once a view is scrolled, a translucent, blurred bar (light or dark) shows the title of the view; the gear for the settings
   sits in it.
-- **Player**: configurable skip buttons (5-120 s), speed 0.25-2x (capsule button of fixed size, as high as the other player buttons), sleep timer (including "end of episode"), volume, media keys,
+- **Player**: configurable skip buttons (5-120 s), speed 0.25-2x (capsule button of fixed size, as high as the other player buttons), sleep timer (including "end of episode" and, since 3.5.5, "end of chapter", "after 2 chapters" and "after 3 chapters" - counted
+  from the playing chapter; the timer ends quietly if another episode starts), volume, media keys,
   playback position stored per episode, output device selectable (button in the player and settings, tab "Other"; remembered per device,
   used again when it is connected again). Playing on after a pause: a streamed episode is loaded anew from its feed address after a pause of more than 2 minutes
   (tracking redirects often lead to addresses that expire, and servers close idle connections), and every start is watched - if the
@@ -602,6 +642,10 @@ src-tauri/src/
   notesexport.rs      notes and bookmarks as Markdown, saving quote pictures
   podping.rs          Podping: WebSocket stream of feed updates, refreshing the podcasts it names
   carplay.rs          CarPlay (iOS): lists and player state to the Swift part, its actions to the UI
+  mychapters.rs       own chapters: cleaning, saving, Podcasting 2.0 chapter file
+  rhythm.rs           release rhythm: patterns, seasons and breaks, expected next episode
+  reminders.rs        reminders 'Listen later' (checked every minute)
+  shortcuts.rs        quick actions of the app icon and Siri suggestions (Android/iOS)
   whisper.rs          transcripts made on this device: models, queue, decoding, speech recognition
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)
@@ -624,9 +668,9 @@ src-tauri/src/
   cleaner.rs          clean-up at the start
   util.rs             small helpers
 src-tauri/icons/      icon files of every platform (generated by npm run icons)
-src-tauri/android/    native part of the Android version (Kotlin: plugin, playback service, widget; resources)
+src-tauri/android/    native part of the Android version (Kotlin: plugin, playback service, widget, reminders and quick actions; resources)
 src-tauri/Info.ios.plist  additions to the Info.plist of the iOS/iPadOS version
-src-tauri/ios/CarPlay/    Swift package with the CarPlay part of the iOS version (linked by build.rs)
+src-tauri/ios/CarPlay/    Swift package of the iOS version (linked by build.rs): CarPlay, since 3.5.5 also quick actions and Siri
 src-tauri/windows/    Windows setups: installer.nsi (.exe) with lang/ (installer texts Tauri has none for), main.wxs (.msi) with msi/
                       (its texts per language) and merge-msi.ps1 (one .msi with all languages)
 tests/e2e/            end-to-end test

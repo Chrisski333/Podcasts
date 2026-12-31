@@ -882,6 +882,10 @@ html.mac.mini #player { padding-top: 28px; }
 
 /* Place and license (since 3.5.1) */
 .meta-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 10px; }
+/* Release rhythm on the podcast page (since 3.5.5) */
+.rhythm { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0 10px; color: var(--fg2); font-size: 13px; line-height: 1.4; }
+.rhythm:empty { display: none; }
+.rhythm svg { flex: none; margin-top: 2px; }
 .meta-chip { display: inline-flex; align-items: center; gap: 6px; }
 .meta-chip.plain { color: var(--fg2); font-size: 13px; padding: 4px 2px; }
 .place-sheet h2 { display: flex; align-items: center; gap: 6px; }
@@ -941,8 +945,44 @@ html.mac.mini #player { padding-top: 28px; }
 /* Table of contents made from the transcript (since 3.5.3): the note above the list */
 .toc-hint { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; padding: 0 10px; color: var(--fg2); font-size: 12px; }
 .toc-hint svg { flex: none; }
+/* Own chapters (since 3.5.5): the buttons below the list of the side panel; rename/delete appear on hover or focus of a row */
+.ch-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 10px 4px; }
+.ch-tools .btn svg { margin-right: 4px; }
+.ch-i .ch-edit, .ch-i .ch-del { opacity: 0; }
+.ch-i:hover .ch-edit, .ch-i:hover .ch-del, .ch-i:focus-within .ch-edit, .ch-i:focus-within .ch-del { opacity: 1; }
+@media (hover: none) { .ch-i .ch-edit, .ch-i .ch-del { opacity: 1; } }
 /* Quotes from transcripts (since 3.5.4): the button above the list while text is selected, the picture in the share window */
 .tr-qbtn { flex: none; }
 .tr-qbtn[hidden] { display: none; }
 .quote-pic { display: flex; justify-content: center; margin: 4px 0 10px; }
 .quote-pic canvas { width: min(100%, 300px); height: auto; border-radius: 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
+
+/* ---- 3.5.5: reminders 'Listen later', picture in picture, own chapters ---- */
+/* bars of due reminders above the player bar */
+#rem-bars { position: fixed; right: 16px; bottom: calc(var(--player-h, 84px) + 12px); z-index: 60; display: flex; flex-direction: column; gap: 8px; width: min(440px, calc(100vw - 32px)); pointer-events: none; }
+.rem-bar { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 12px; background: var(--bg2); border: 1px solid var(--line); box-shadow: 0 8px 28px rgba(0,0,0,.25); }
+.rem-bar .grow { flex: 1; min-width: 0; }
+.rem-bar .rt { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rem-bar .rs { color: var(--fg2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the list of reminders on 'Saved' */
+.rem-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 18px; }
+.rem-row { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.rem-row .when { flex: none; color: var(--fg2); font-size: 12.5px; min-width: 150px; }
+.rem-row .grow { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rem-row .rs { color: var(--fg2); }
+/* episodes with a person in other podcasts (Podcast Index) */
+.elsewhere { display: flex; flex-direction: column; gap: 2px; }
+.elsewhere .row { display: flex; align-items: center; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.elsewhere .row:hover { background: var(--hover, rgba(127,127,127,.08)); }
+.elsewhere .row .cv { width: 44px; height: 44px; border-radius: 8px; flex: none; overflow: hidden; }
+.elsewhere .row .cv img { width: 100%; height: 100%; object-fit: cover; }
+.elsewhere .row .grow { flex: 1; min-width: 0; }
+.elsewhere .row .tt { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.elsewhere .row .m { color: var(--fg2); font-size: 12px; }
+/* Android picture in picture: the whole window is the small window - only the video is shown */
+body.pip-mode > *:not(#stage) { visibility: hidden; }
+body.pip-mode #stage { visibility: visible; position: fixed !important; inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; z-index: 1000; }
+body.pip-mode #stage .stage-bar, body.pip-mode #stage .stage-rs { display: none; }
+body.pip-mode #stage video { width: 100%; height: 100%; object-fit: contain; }
+.rem-row .linklike { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.rem-row .linklike:hover { text-decoration: underline; }

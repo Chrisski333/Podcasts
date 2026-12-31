@@ -21,7 +21,9 @@
     // Chromecast (see cast.rs) and the buttons of the Android notification, lock screen, widget and Android Auto (see mobile.rs)
     'cast:devices', 'cast:status', 'media:remote',
     // transcripts made on this device (see whisper.rs)
-    'tr:job', 'tr:model']);
+    'tr:job', 'tr:model',
+    // reminders 'Listen later' that are due (see reminders.rs, since 3.5.5)
+    'reminder:due']);
 
   window.podcasts = {
     platform: env.platform,
@@ -38,6 +40,8 @@
     clips: { export: inv('clips:export') },
     // notes and bookmarks as Markdown (since 3.5.4, see notesexport.rs): (id, 'ep' | 'show' | 'all', heading)
     notes: { export: inv('notes:export'), markdown: inv('notes:markdown'), saveQuote: inv('quote:saveImage') },
+    // (since 3.5.5) own chapters: set(id, [[start, title]]) and the export as a chapter file of Podcasting 2.0
+    chapters: { set: inv('chapters:set'), export: inv('chapters:export') },
     // import from other podcast apps (since 3.5.2, see appimport.rs)
     // local audio files and audio books (since 3.5.3, desktop)
     local: { addFolder: inv('local:addFolder'), next: inv('local:next'), open: inv('local:open') },
@@ -47,7 +51,7 @@
       subscribeId: inv('shows:subscribeId'), unsubscribe: inv('shows:unsubscribe'), setAuto: inv('shows:setAuto'), setAutoQueue: inv('shows:setAutoQueue'),
       refresh: inv('shows:refresh'), latestEp: inv('shows:latestEp'), info: inv('shows:info'), update: inv('shows:update'),
       resetInfo: inv('shows:resetInfo'), markAllPlayed: inv('shows:markAllPlayed'), search: inv('shows:search'),
-      seasons: inv('shows:seasons'),
+      seasons: inv('shows:seasons'), rhythm: inv('shows:rhythm'),
       // podcasts and episodes of the subscriptions at a place (since 3.5.1)
       byPlace: inv('shows:byPlace'),
     },
@@ -70,7 +74,14 @@
       comments: inv('eps:comments'),
       transcript: inv('eps:transcript'), trIndex: inv('trindex:status'),
     },
-    people: { show: inv('people:show'), get: inv('people:get') },
+    // (elsewhere: the episodes with a person in all podcasts - Podcast Index, since 3.5.5)
+    people: { show: inv('people:show'), get: inv('people:get'), elsewhere: inv('people:elsewhere') },
+    // Reminders 'Listen later' (since 3.5.5, see reminders.rs); notify = the notification with a 'Play' button (Android, else false)
+    remind: { set: inv('remind:set'), clear: inv('remind:clear'), list: inv('remind:list'), notify: inv('remind:notify') },
+    // Quick actions of the app icon and Siri suggestions (since 3.5.5, Android/iOS, see shortcuts.rs)
+    shortcuts: inv('app:shortcuts'), shortcutTake: inv('app:shortcutTake'), donate: inv('app:donate'),
+    // Picture in picture on Android (since 3.5.5): the whole window becomes small (see MediaPlugin.kt); w/h = aspect ratio
+    pip: inv('media:pip'),
     // Live broadcasts (<podcast:liveItem>): of a show, and the running ones of the subscribed shows
     live: { show: inv('live:show'), now: inv('live:now') },
     podroll: { show: inv('podroll:show'), home: inv('podroll:home') },

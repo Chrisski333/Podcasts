@@ -584,6 +584,31 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         // Id of the newest episode of a show (for the context menu 'Play/Download latest episode')
         "shows:latestEp" => json!(rd(core, move |c| one::<i64, _>(c, "SELECT id FROM episodes WHERE show_id=? ORDER BY pub_date DESC, id DESC LIMIT 1", [id])).await?),
         // All details for the podcast info window
+        // Release rhythm of a podcast (since 3.5.5, see rhythm.rs): { kind, days, dom, hour, state, next, last, breaks, period, at }
+        "shows:rhythm" => json!(crate::rhythm::get(core, id).await?),
+        // Reminders 'Listen later' (since 3.5.5, see reminders.rs): arg 1 = time (ms)
+        "remind:set" => crate::reminders::set(core, id, arg_i(a, 1)).await?,
+        "remind:clear" => crate::reminders::clear(core, id).await?,
+        "remind:list" => crate::reminders::list(core).await?,
+        // Episodes with a person in all podcasts (since 3.5.5, Podcast Index, see directory::by_person): arg 0 = the name
+        "people:elsewhere" => json!(crate::directory::by_person(core, &arg_s(a, 0)).await?),
+        // Quick actions of the app icon and Siri suggestions (since 3.5.5, see shortcuts.rs)
+        "app:shortcuts" => {
+            crate::shortcuts::set(core, arg(a, 0).clone());
+            Value::Null
+        }
+        "app:shortcutTake" => json!(crate::shortcuts::take()),
+        "app:donate" => {
+            crate::shortcuts::donate(&arg_s(a, 0));
+            Value::Null
+        }
+        // Notification of a due reminder with a 'Play' button (Android; elsewhere false - the UI then uses app:notify)
+        // Picture in picture on Android (since 3.5.5): { w, h } = aspect ratio of the video
+        "media:pip" => {
+            crate::mobile::pip(core, arg(a, 0).clone());
+            Value::Null
+        }
+        "remind:notify" => json!(crate::mobile::remind(core, arg(a, 0).clone())),
         "shows:info" => {
             rd(core, move |c| {
                 let Some(sh) = row(c, "SELECT * FROM shows WHERE id=?", [id])? else { return Ok(Value::Null) };
@@ -749,7 +774,7 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
         "eps:extras" => {
             let core_toc = core.set().b("autoToc");
             rd(core, move |c| {
-                let Some(e) = row(c, "SELECT id, show_id, audio_url, mime, is_video, chapters_url, chapters_inline, transcripts, soundbites, social, dl_path FROM episodes WHERE id=?", [id])? else {
+                let Some(e) = row(c, "SELECT id, show_id, audio_url, mime, is_video, chapters_url, chapters_inline, transcripts, soundbites, social, dl_path, my_chapters FROM episodes WHERE id=?", [id])? else {
                     return Ok(Value::Null);
                 };
                 let tr: Vec<Value> = serde_json::from_str(s(&e, "transcripts")).unwrap_or_default();
@@ -758,8 +783,12 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
                 if people.is_empty() {
                     people = rows(c, "SELECT DISTINCT name, name_key, role, img, href FROM people WHERE show_id=? AND episode_id IS NULL ORDER BY id", [i(&e, "show_id")])?;
                 }
+                let own = !s(&e, "my_chapters").is_empty();
                 Ok(json!({
-                    "chapters": !s(&e, "chapters_inline").is_empty() || !s(&e, "chapters_url").is_empty(),
+                    "chapters": own || !s(&e, "chapters_inline").is_empty() || !s(&e, "chapters_url").is_empty(),
+                    // (since 3.5.5: the episode has own chapters of the user, see mychapters.rs; feedChapters = chapters of the podcast in the
+                    // feed - then no own chapters are offered)
+                    "ownChapters": own, "feedChapters": !s(&e, "chapters_inline").is_empty() || !s(&e, "chapters_url").is_empty(),
                     // (chapters may come from the file, or - since 3.5.3 - be made from the transcript, see toc.rs)
                     "maybeChapters": (i(&e, "is_video") == 0 && crate::extras::is_mp3(s(&e, "mime"), s(&e, "audio_url")))
                         || crate::local::is_mp4_file(s(&e, "dl_path"))
@@ -775,6 +804,10 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             .await?
         }
         "eps:chapters" => json!(crate::extras::chapters(core, id).await),
+        // Own chapters (since 3.5.5, see mychapters.rs): arg 1 = the list [[start, title]] ([] removes them) -> the list as eps:chapters gives it
+        "chapters:set" => crate::mychapters::set(core, id, arg(a, 1)).await?,
+        // The chapters of an episode as a chapter file of Podcasting 2.0 (Save dialog) -> { name, n } / { n: 0 } / null
+        "chapters:export" => crate::mychapters::export(core, id).await?,
         // Comments on an episode (see comments.rs, since 3.5.1); arg 1 = true reads them anew
         "eps:comments" => {
             if arg_b(a, 1) {

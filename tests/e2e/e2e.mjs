@@ -21,6 +21,7 @@
 import { Builder, Key } from 'selenium-webdriver';
 import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import os from 'node:os';
@@ -169,6 +170,23 @@ const server = http.createServer((req, res) => {
   else if (/^\/a\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
   else { res.writeHead(404); res.end(); }
 });
+// Podping stream (since 3.5.4, podping.rs): a WebSocket at /podping on the same server (just the handshake and unmasked text frames - all
+// the program needs); ppSend sends a message to every connection
+const ppSockets = new Set();
+server.on('upgrade', (req, socket) => {
+  if (req.url !== '/podping') { socket.destroy(); return; }
+  const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  ppSockets.add(socket);
+  socket.on('data', () => {}); // (frames of the program - pings, close - are not needed)
+  socket.on('error', () => ppSockets.delete(socket));
+  socket.on('close', () => ppSockets.delete(socket));
+});
+function ppSend(msg) {
+  const body = Buffer.from(JSON.stringify(msg));
+  const head = body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 255]);
+  for (const s of ppSockets) s.write(Buffer.concat([head, body]));
+}
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 port = server.address().port;
 
@@ -179,7 +197,7 @@ async function launch(name, settings) {
   fs.mkdirSync(data, { recursive: true });
   // (the update at startup and the notice of new versions stay off: the test needs no internet)
   fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ onStart: false, updateCheck: false, interval: 'never', lang: 'en', ...settings }));
-  const drv = spawn('tauri-driver', [], { env: { ...process.env, PODCASTS_DATA: data, PODCASTS_TEST_DIALOGS: dialogs }, stdio: ['ignore', 'ignore', 'inherit'] });
+  const drv = spawn('tauri-driver', [], { env: { ...process.env, PODCASTS_DATA: data, PODCASTS_TEST_DIALOGS: dialogs, PODCASTS_PODPING_URL: `ws://127.0.0.1:${port}/podping` }, stdio: ['ignore', 'ignore', 'inherit'] });
   await new Promise((r) => setTimeout(r, 1500));
   const caps = { browserName: 'wry', 'tauri:options': { application: exe } };
   const d = await new Builder().usingServer('http://127.0.0.1:4444/').withCapabilities(caps).build();
@@ -416,7 +434,7 @@ try {
   assert.equal(await A.d.executeScript('return parseClock("1:02:03") + "," + parseClock("90") + "," + parseClock("x:1")'), '3723,90,null');
 
   step('own keyboard shortcuts');
-  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 21, 'all actions listed');
+  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 29, 'all actions listed (8 more since 3.5.4)');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: { bookmark: 'Shift+KeyM' } }).then(done);`);
   assert.equal((await call(A.d, 'settings.get')).keys.bookmark, 'Shift+KeyM', 'stored');
   const press = (code, key, shift) => A.d.executeScript(`document.body.focus(); document.dispatchEvent(new KeyboardEvent('keydown', { code: '${code}', key: '${key}', shiftKey: ${!!shift}, bubbles: true }))`);
@@ -431,6 +449,71 @@ try {
   assert.equal(await A.d.executeScript('return KEY_RESERVED.test("Ctrl+KeyF") && !KEY_RESERVED.test("Shift+KeyM") && keyLabel("")'), await A.d.executeScript('return t("keys.none")'));
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: {} }).then(done);`);
   assert.equal(await A.d.executeScript('return keyOf("bookmark")'), 'KeyB', 'default again');
+  // (since 3.5.4) the new actions have no key until one is assigned: 'Now Playing' on Shift+J
+  assert.equal(await A.d.executeScript('return keyOf("nowPlaying") + "|" + keyOf("chapNext") + "|" + t("keys.a.quote")'), '||Share the current place as a quote');
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: { nowPlaying: 'Shift+KeyJ' } }).then(done);`);
+  await A.d.executeScript(`go({ name: 'bookmarks' })`);
+  await press('KeyJ', 'J', true);
+  let route = '';
+  for (let k = 0; k < 20 && route !== 'nowplaying'; k++) { await sleep(150); route = await A.d.executeScript('return state.route.name'); }
+  assert.equal(route, 'nowplaying', 'Shift+J opens Now Playing');
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: {} }).then(done);`);
+
+  /* 5e2. rewind after a pause (since 3.5.4, setting autoRewind): the longer the pause, the further back; off: exactly where it stopped */
+  step('rewind after a pause');
+  assert.equal(await A.d.executeScript('return [4e3, 6e3, 120e3, 2 * 3600e3, 2 * 864e5].map(rewindFor).join()'), '0,1,3,10,15');
+  // (the playing episode, paused; a pause of 6 s is pretended at 1.8 s. togglePlay keeps the new place in state.lastTime - read at once,
+  // as the source may be loaded anew; -1 = no rewind. First paused for sure and its 'pause' event handled - it would set pausedAt to now)
+  const resume = () => A.d.executeAsyncScript(`const done = arguments[0];
+    if (!media.paused) { state.wantPlay = false; media.pause(); }
+    setTimeout(() => {
+      media.currentTime = 1.8; state.lastTime = -1; pausedAt = Date.now() - 6000; togglePlay(); const at = state.lastTime;
+      let over = false;
+      const end = () => { if (over) return; over = true; state.wantPlay = false; media.pause(); setTimeout(() => done(at), 300); };
+      if (!media.paused && media.readyState >= 3) end(); else { media.addEventListener('playing', end, { once: true }); setTimeout(end, 3000); }
+    }, 400);`);
+  const back1 = await resume();
+  assert.ok(Math.abs(back1 - 0.8) < 0.05, 'back by 1 s: ' + back1);
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ autoRewind: false }).then(done);`);
+  assert.equal((await call(A.d, 'settings.get')).autoRewind, false);
+  const back0 = await resume();
+  assert.equal(back0, -1, 'switched off: no rewind');
+  await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ autoRewind: true }).then(done);`);
+
+  /* 5e3. notes and bookmarks as Markdown (since 3.5.4, notesexport.rs) */
+  step('notes as Markdown');
+  const epFull = await call(A.d, 'eps.get', ep.id);
+  const md = await call(A.d, 'notes.markdown', ep.id, 'ep', 'Notes and bookmarks');
+  assert.equal(md.n, 1);
+  assert.equal(md.name, `${epFull.show_title} - ${epFull.title}.md`);
+  assert.ok(md.text.startsWith('# Notes and bookmarks\n') && md.text.includes(`## ${epFull.title}`) && md.text.includes(`*${epFull.show_title}*`), md.text);
+  assert.ok(md.text.includes(`- **0:00** – Great quote ([▶](${epFull.audio_url.split('#')[0]}#t=0))`) && md.text.includes('- **0:01** – Second note'), md.text);
+  const other = (await call(A.d, 'eps.range', { kind: 'show', showId: r1.showId }, 0, 10)).find((x) => x.id !== ep.id);
+  assert.deepEqual(await call(A.d, 'notes.export', other.id, 'ep', 'x'), { n: 0 }, 'nothing to export');
+  assert.deepEqual(await call(A.d, 'notes.export', 0, 'all', 'Notes and bookmarks'), { name: 'Podcasts notes.md', n: 1 });
+  assert.ok(fs.readFileSync(path.join(dialogs, 'Podcasts notes.md'), 'utf8').includes('Second note'));
+  fs.rmSync(path.join(dialogs, 'Podcasts notes.md'));
+  await A.d.executeScript(`go({ name: 'bookmarks' })`);
+  let exportBtn = false;
+  for (let k = 0; k < 20 && !exportBtn; k++) { await sleep(150); exportBtn = await A.d.executeScript(`return [...document.querySelectorAll('#main button')].some((b) => b.textContent === 'Export notes…')`); }
+  assert.ok(exportBtn, 'button in the view "Bookmarks"');
+
+  /* 5e4. quotes (since 3.5.4): the window with the text and the picture; the picture is saved as PNG */
+  step('quotes');
+  const qt = await A.d.executeAsyncScript(`const done = arguments[0]; shareQuote(${ep.id}, '  Hello   world, this is a quote. ', 65, 'Ann').then(() => {
+    const cv = document.querySelector('.quote-sheet .quote-pic canvas');
+    done([document.querySelector('.quote-sheet textarea').value, cv && cv.width, cv && cv.height]); });`);
+  assert.equal(qt[0].split('\n')[0], '“Hello world, this is a quote.”');
+  assert.ok(qt[0].includes(`— Ann, ${epFull.title} · ${epFull.show_title} (1:05)`) && qt[0].endsWith('#t=65'), qt[0]);
+  assert.deepEqual(qt.slice(1), [1080, 1080]);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'quote.png'), await A.d.takeScreenshot(), 'base64');
+  const pngName = `${epFull.show_title} - ${epFull.title} (1-05).png`;
+  await A.d.executeScript(`[...document.querySelectorAll('.quote-sheet .btns button')].find((b) => b.textContent === 'Save picture').click()`);
+  for (let k = 0; k < 30 && !fs.existsSync(path.join(dialogs, pngName)); k++) await sleep(200);
+  assert.equal(fs.readFileSync(path.join(dialogs, pngName)).toString('latin1', 1, 4), 'PNG', 'picture saved');
+  fs.rmSync(path.join(dialogs, pngName));
+  assert.deepEqual(await call(A.d, 'notes.saveQuote', 'data:image/png;base64,' + Buffer.from('not a picture').toString('base64'), 'x').catch((e) => String(e)).then((r) => typeof r), 'string', 'no PNG: refused');
+  await A.d.executeScript(`document.querySelector('.quote-sheet').parentNode.remove()`);
 
   /* 5f. live broadcasts (<podcast:liveItem>) and support links (<podcast:funding>) */
   step('live broadcasts and support links');
@@ -628,9 +711,28 @@ try {
   assert.equal(q13.length, 10, 'highest size: ' + q13);
   assert.deepEqual(q13.slice(0, 4), ['New A', 'New B', first13.title, 'New C']);
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ queueMax: 50 }).then(done);`);
+  // Podping (since 3.5.4, podping.rs): a message of the (local) stream with the feed address refreshes the podcast at once; other
+  // addresses do nothing
+  step('podping');
+  let pps = {};
+  for (let k = 0; k < 75 && !pps.connected; k++) { await sleep(200); pps = await call(A.d, 'podping.status'); }
+  assert.ok(pps.on && pps.connected && pps.hits === 0, 'connected: ' + JSON.stringify(pps));
+  extra13.push(['pp', 'Podping news', 0.1]);
+  ppSend({ n: 1, p: [{ i: 'tx1', p: { version: '1.0', medium: 'podcast', reason: 'update', iris: ['https://elsewhere.example/feed.xml'] } }] });
+  ppSend({ n: 2, p: [{ i: 'tx2', p: { version: '1.0', medium: 'podcast', reason: 'update', iris: [`http://127.0.0.1:${port}/f13.xml`] } }] });
+  let ppTitles = [];
+  for (let k = 0; k < 50 && !ppTitles.includes('Podping news'); k++) { await sleep(200); ppTitles = (await call(A.d, 'eps.range', { kind: 'show', showId: r13.showId }, 0, 30)).map((x) => x.title); }
+  assert.ok(ppTitles.includes('Podping news'), 'refreshed by Podping: ' + ppTitles);
+  pps = await call(A.d, 'podping.status');
+  assert.equal(pps.hits, 1);
+  assert.equal(pps.lastTitle, (await call(A.d, 'shows.info', r13.showId)).title);
   // the settings and the menus
   await A.d.executeAsyncScript('const done = arguments[0]; settingsTab = "pod"; openSettings().then(() => setTimeout(done, 300));');
   assert.equal(await A.d.executeScript(`return [...document.querySelectorAll('.sheet.set .set-row')].some((r) => r.textContent.startsWith('Add automatically up to'))`), true);
+  let ppHint = '';
+  for (let k = 0; k < 20 && !ppHint.includes('Connected.'); k++) { await sleep(150); ppHint = await A.d.executeScript(`return [...document.querySelectorAll('.sheet.set .set-hint')].map((x) => x.textContent).find((x) => x.startsWith('Many podcast hosts')) || ''`); }
+  assert.ok(ppHint.includes('Connected.') && ppHint.includes('Last: '), 'state in the settings: ' + ppHint);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'podping.png'), await A.d.takeScreenshot(), 'base64');
   await A.d.executeScript('closeOverlay(); settingsTab = "ui";');
   await call(A.d, 'shows.unsubscribe', r13.showId);
   await call(A.d, 'queue.clear');
@@ -1145,7 +1247,7 @@ try {
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yIcons: true, a11yMotion: true, a11yFocus: true, fontScale: 125 }).then(() => { applyA11y(); done(); });`);
   assert.equal(await A.d.executeScript('const c = document.documentElement.classList; return [c.contains("a11y-icons"), c.contains("a11y-motion"), c.contains("a11y-focus"), scrollMode()].join()'), 'true,true,true,auto');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yIcons: false, a11yMotion: false, a11yFocus: false, fontScale: 100 }).then(() => { applyA11y(); done(); });`);
-  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 21, 'with the keys of the areas');
+  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 29, 'with the keys of the areas');
 
   step('sound: loudness and voices through Web Audio');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ audioLevel: true, voiceBoost: true }).then(() => { soundApply(); done(); });`);

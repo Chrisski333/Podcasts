@@ -45,7 +45,8 @@ to be signed with your own Apple account while installing, e.g. with Sideloadly 
 such an installation runs for 7 days and is then signed again). Playback goes on in the background and with the screen locked; backups
 and exported files are in the Files app under "On My iPhone" > "Podcasts". Like on Android, a download folder and the folder
 synchronisation cannot be chosen; the Chromecast search may find no devices (iOS limits the search in the local network for apps that
-are not from the App Store) - AirPlay is built in.
+are not from the App Store) - AirPlay is built in. CarPlay (since 3.5.4) needs a build with Apple's CarPlay entitlement (see "Builds on
+GitHub").
 
 ## Build it yourself
 
@@ -113,7 +114,10 @@ builds the app for devices (`.ipa`) and replaces the files of the pre-release `i
 tab ("iOS" -> "Run workflow") or for a push with `[ios]` or `[build]` in the commit message. With the repository secrets
 `IOS_CERTIFICATE` (signing certificate, .p12 as base64), `IOS_CERTIFICATE_PASSWORD`, `IOS_MOBILE_PROVISION` (provisioning profile as
 base64) and `APPLE_DEVELOPMENT_TEAM` of a paid Apple Developer account the `.ipa` is signed for the devices of the profile (ad hoc);
-without them it is unsigned.
+without them it is unsigned. CarPlay (since 3.5.4): the Swift package `src-tauri/ios/CarPlay` is always built in (`build.rs`), but
+CarPlay shows the app only if Apple has granted the CarPlay audio entitlement to the developer account
+(https://developer.apple.com/carplay/) - then set the repository variable `IOS_CARPLAY` to `true`: the workflow adds the CarPlay scene to
+the Info.plist and the entitlement `com.apple.developer.carplay-audio` (the provisioning profile must contain it).
 
 ### Tests
 
@@ -126,7 +130,8 @@ The end-to-end test (`tests/e2e/e2e.mjs`) starts the debug build through `tauri-
 Debian/Ubuntu `WebKitWebDriver` comes with the package `webkit2gtk-driver`) against a local test server: subscribing, covers, download,
 playback through the local media server, queue, playlists, smart playlists, ratings and favorites, adding new episodes to Up Next by
 themselves, groups, notes, versions of an episode, soundbites, the mini player, the tray setting, importing a podcast list, the equalizer, place and license, comments (from a local Mastodon-style server), own clips, the import from AntennaPod, 'ends at' and the listening time planner, local audio
-files and audio books, the table of contents from a transcript, transcripts made on the device (with E2E_WHISPER_MODEL = path of
+files and audio books, the table of contents from a transcript, rewinding after a pause, the Markdown export of notes, quotes (text and
+picture), Podping (from a local WebSocket server), the new keyboard shortcut actions, transcripts made on the device (with E2E_WHISPER_MODEL = path of
 ggml-tiny.bin), the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
@@ -260,6 +265,27 @@ program, so a change in `ui/` needs a new build.
   more left out (so no stop word lists - every language), cosine of the 2 minutes before and after every gap, the deepest valleys of
   the similarity become borders (at most one per 4 minutes, at least 2.5 minutes apart); the title of a section is its up to three
   most characteristic words. Episodes under 8 minutes or 600 words get none.
+- **Sharing quotes** (since 3.5.4): select text in the transcript (the button "Share quote" appears in its bar; or right-click a
+  section) - a window shows the quote as text (in the quotation marks of the language, with episode, podcast, time and a link to the
+  episode at that place) and as a square picture (1080 × 1080: accent colour gradient, the quote, cover, title, podcast, speaker and time;
+  drawn on a canvas in `ui/app.js`). Copy the text, save the picture (PNG; `notesexport::save_quote_image`, iOS: Files app, folder
+  "Quotes") or the share sheet of the system. At most 500 characters. The keyboard shortcut "Share the current place as a quote" takes
+  the section of the transcript being played.
+- **Exporting notes** (since 3.5.4; `src-tauri/src/notesexport.rs`): "Export notes…" in the view "Bookmarks" (everything), in the menu
+  of a podcast and of an episode, and in the "Bookmarks" tab of the side panel saves a Markdown file (Obsidian, Notion, Logseq, ...): per
+  episode a heading, podcast, date, rating and the web page of the podcast, the note, and the bookmarks with time, note and a link that plays the episode from
+  there (`#t=` media fragment; not for local files). If a transcript is on the device (cache or made on the device - nothing is loaded
+  for the export), the words spoken at a bookmark follow as a quote. Ordered by podcast, then date; iOS: Files app, folder "Notes".
+- **Rewind after a pause** (since 3.5.4; setting `autoRewind`, on by default, synchronised; Settings → Podcasts → Playback): resuming
+  after a pause starts a little earlier - from 5 s pause 1 s, from 1 min 3 s, from 10 min 6 s, from 1 h 10 s, from 1 day 15 s; an episode
+  started again from its saved position goes back by the time since it was last played (at least 2 s). Not for live episodes. Off: the
+  episode continues exactly where it stopped.
+- **Podping** (since 3.5.4; `src-tauri/src/podping.rs`, setting `podping`, on by default, per device): many hosts announce new episodes
+  through Podping (notices on the Hive blockchain). The program keeps a WebSocket connection to the public Podping stream
+  (`wss://api.livewire.io/ws/podping`; reconnects with growing pauses from 5 s to 10 min) and compares the feed addresses of every notice
+  with the subscriptions on the device - the list of subscriptions is never sent. A match refreshes that podcast a few seconds later
+  (at most once a minute per podcast), with notifications, downloads and Up Next as after a normal refresh. The settings show whether it
+  is connected and the last podcast it refreshed. Podcasts without Podping are still refreshed at the usual interval.
 - **Equalizer** (since 3.5.1; settings `eq` - a preset, `off` by default - and `eqBands`, both per device): Settings → Podcasts →
   Playback offers the presets "Clearer speech", "Less bass", "More bass", "Headphones" and "Small speakers" and five sliders (low shelf
   100 Hz, peaks at 300 Hz, 1 kHz and 3 kHz, high shelf 8 kHz; -12 to +12 dB each) - moving one makes the curve the own one ("Custom").
@@ -380,6 +406,9 @@ program, so a change in `ui/` needs a new build.
   a foreground service keeps the playback running with the screen off (with wake and Wi-Fi locks while playing); media session with
   notification, lock screen controls and headset/Bluetooth buttons; home screen widget; Android Auto (Up Next, Continue listening, latest
   episodes - the program has to be open on the phone; test versions need "Unknown sources" in the developer settings of Android Auto).
+  iOS (since 3.5.4, `src-tauri/src/carplay.rs` and the Swift package `src-tauri/ios/CarPlay`): CarPlay shows the same three lists as
+  tabs (with cover, time left and progress; the playing episode is marked); a tap plays the episode and opens "Now Playing", whose
+  buttons work through the Media Session of the player. Needs a build with Apple's CarPlay entitlement (see "Builds on GitHub").
 - **Bookmarks and notes** (since 3.1.0, `src-tauri/src/bookmarks.rs`): the flag in the player sets a bookmark at the current position
   (with an optional note; the key B sets one without asking). The view "Bookmarks" lists all of them (newest first, searchable by note,
   episode and podcast), the side panel (tab "Bookmarks") and the episode details those of one episode, and the progress slider marks those
@@ -426,7 +455,9 @@ program, so a change in `ui/` needs a new build.
   filled in for the playing episode and for bookmarks and can be changed. Copy text, copy link, or the share sheet of the system where
   the WebView offers one.
 - **Own keyboard shortcuts**: settings, tab "Keyboard" (desktop) - the keys of the player (play/pause, skip back/forward, next episode,
-  bookmark, share, faster/slower, louder/quieter, mute, sleep timer, search) can be changed; click a key and press the new combination
+  bookmark, share, faster/slower, louder/quieter, mute, sleep timer, search; since 3.5.4 also previous/next chapter, show or hide
+  chapters and transcript, Now Playing, mini player, mark as played and share the current place as a quote - these have no key until
+  one is assigned) can be changed; click a key and press the new combination
   (with Ctrl/Alt/Shift/Cmd), Backspace removes it. Combinations of the menu and of text editing are reserved; a combination already used
   moves to the new action. Stored per device (setting `keys`).
 - **Accessibility** (`ui/a11y.js`): everything works with the keyboard - Tab reaches every control (clickable rows, tiles and cards act as
@@ -568,6 +599,9 @@ src-tauri/src/
   planner.rs          listening time planner (fills a time span with unplayed episodes)
   local.rs            local audio files and audio books: folders as podcasts, tags, covers, MP4 chapters
   toc.rs              table of contents from transcripts (TextTiling, keyword titles)
+  notesexport.rs      notes and bookmarks as Markdown, saving quote pictures
+  podping.rs          Podping: WebSocket stream of feed updates, refreshing the podcasts it names
+  carplay.rs          CarPlay (iOS): lists and player state to the Swift part, its actions to the UI
   whisper.rs          transcripts made on this device: models, queue, decoding, speech recognition
   extras.rs           chapters and transcripts (loading, caching, choosing the best transcript file)
   transcript.rs       reading and repairing transcripts (JSON, WebVTT, SRT, HTML, text)
@@ -576,7 +610,7 @@ src-tauri/src/
   auth.rs             logins of private feeds
   backup.rs           backup and restore of all data
   cast.rs             Chromecast (mDNS search, Cast protocol)
-  mobile.rs           bridge to the native Android part
+  mobile.rs           bridge to the native Android part (and to CarPlay on iOS)
   media.rs            covers (protocol podcasts-art) and the local media server
   opml.rs             OPML import and export
   platform.rs         macOS menu, dialogs, notifications, taskbar progress, keeping the computer awake
@@ -592,6 +626,7 @@ src-tauri/src/
 src-tauri/icons/      icon files of every platform (generated by npm run icons)
 src-tauri/android/    native part of the Android version (Kotlin: plugin, playback service, widget; resources)
 src-tauri/Info.ios.plist  additions to the Info.plist of the iOS/iPadOS version
+src-tauri/ios/CarPlay/    Swift package with the CarPlay part of the iOS version (linked by build.rs)
 src-tauri/windows/    Windows setups: installer.nsi (.exe) with lang/ (installer texts Tauri has none for), main.wxs (.msi) with msi/
                       (its texts per language) and merge-msi.ps1 (one .msi with all languages)
 tests/e2e/            end-to-end test

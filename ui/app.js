@@ -1323,6 +1323,7 @@ function epMenu(e, x, y, extra, play) {
     { label: e.saved ? t('m.unsave') : t('m.save'), icon: 'bookmark', run: async () => { await api.eps.setSaved(e.id, !e.saved); patchEpisode(e.id, { saved: e.saved ? 0 : 1 }); } },
     { label: e.rating > 0 ? t('rate.label') + ': ' + t('rate.n', { n: e.rating }) : t('rate.menu'), icon: 'star', run: () => ratePicker(e, x, y) },
     { label: e.has_note ? t('note.edit') : t('note.add'), icon: 'note', run: () => editNote(e) },
+    { label: t('notes.exportEp'), icon: 'note', run: () => exportNotes('ep', e.id) },
     // (desktop: a transcript made on this device, for an episode whose feed has none - see whisper.rs)
     ...(trSupported() ? [{ label: trLocal.jobs.has(e.id) ? t('ltr.cancel') : t('ltr.menu'), icon: 'transcript', run: async () => {
       if (trLocal.jobs.has(e.id)) { api.tr.cancel(e.id); return; }
@@ -1575,6 +1576,7 @@ function showMenu(s, x, y) {
     '-',
     ...(s.subscribed !== 0 ? [{ label: t('aq.label'), icon: 'queue', run: () => autoQueuePicker(s, x, y) }, { label: t('grp.menu'), icon: 'shows', run: () => openGroupPicker(s) }] : []),
     { label: t('sm.info'), icon: 'info', run: () => openShowInfo(s.id) },
+    { label: t('notes.exportShow'), icon: 'note', run: () => exportNotes('show', s.id) },
     { label: t('sm.unsub'), icon: 'trash', run: async () => { if (await unsubscribe(s.id, s.title) && state.route && state.route.name === 'shows') rerender(); } },
   ]);
 }
@@ -1824,7 +1826,9 @@ const VIEWS = {
   async bookmarks(route) {
     const q = ((route && route.q) || '').trim();
     const list = h('div', { class: 'bm-list' });
-    main.append(h('div', { class: 'page' }, pageHead(t('nav.bookmarks'), searchSub(q)), list));
+    // (since 3.5.4: all notes and bookmarks as a Markdown file, see exportNotes)
+    const exp = h('button', { class: 'btn sec sm', onclick: () => exportNotes('all', 0) }, ic('note', 14), t('notes.export'));
+    main.append(h('div', { class: 'page' }, pageHead(t('nav.bookmarks'), searchSub(q), exp), list));
     const draw = async () => {
       const items = await api.bookmarks.list(q);
       if (!list.isConnected) return;
@@ -2383,7 +2387,9 @@ function startEpisode(e, { autostart = true, at = null } = {}) {
   state.needsReload = false; state.lastTime = 0; loadGen++; seekTarget = null;
   media.src = mediaSrc(e);
   media.playbackRate = state.speed;
-  const start = at != null ? at : e.played ? 0 : Math.max(0, e.position - (e.position > 10 ? 2 : 0));
+  // (where it was left; with 'autoRewind' a little earlier, depending on how long ago it was heard - see REWIND_STEPS)
+  const back = SET.autoRewind !== false && e.position > 10 ? Math.max(2, e.last_played ? rewindFor(Date.now() - e.last_played) : 2) : 0;
+  const start = at != null ? at : e.played ? 0 : Math.max(0, e.position - back);
   media.addEventListener('loadedmetadata', () => { if (start > 0 && Number.isFinite(media.duration) && start < media.duration - 5) media.currentTime = start; }, { once: true });
   if (!e.live) {
     try { localStorage.setItem('lastEp', String(id)); } catch {}
@@ -2435,10 +2441,18 @@ function reloadSource(autostart, retried) {
 // loaded anew from its feed address (at the same position) after a pause of more than RESUME_FRESH; and every start is watched (watchStart).
 const RESUME_FRESH = 2 * 60e3;
 let pausedAt = 0;
+// Automatic rewind after a pause (since 3.5.4, setting 'autoRewind', on by default): playing on starts a little earlier, so that the
+// thread is found again - the longer the pause, the further back: [pause from (ms), seconds back]. Applies to resuming a paused episode
+// (button, keys, headset, lock screen) and to starting an episode where it was left (then the time since it was last heard counts).
+// Not for live broadcasts. Without the setting an episode plays on exactly where it stopped.
+const REWIND_STEPS = [[5e3, 1], [60e3, 3], [10 * 60e3, 6], [3600e3, 10], [864e5, 15]];
+const rewindFor = (pauseMs) => { let s = 0; for (const [from, back] of REWIND_STEPS) if (pauseMs >= from) s = back; return s; };
 function togglePlay() {
   if (!state.ep) return;
   if (!media.paused) { state.wantPlay = false; media.pause(); return; }
   state.wantPlay = true;
+  const back = SET.autoRewind !== false && !state.ep.live && pausedAt ? rewindFor(Date.now() - pausedAt) : 0;
+  if (back && Number.isFinite(media.currentTime) && media.currentTime > 0) { media.currentTime = Math.max(0, media.currentTime - back); state.lastTime = media.currentTime; }
   const stale = state.ep.dl_state !== 'done' && pausedAt && Date.now() - pausedAt > RESUME_FRESH;
   if (state.needsReload || media.error || media.networkState === HTMLMediaElement.NETWORK_NO_SOURCE || stale) { reloadSource(true); return; }
   // (a start aborted because the source was set anew - by reloadSource - is no failure)
@@ -2826,7 +2840,25 @@ const KEY_ACTIONS = [
   // accessibility (a11y.js): F6 = next area (sidebar, content, player); jump to the player
   ['region', 'F6', () => nextArea()],
   ['toPlayer', '', () => focusArea('player')],
+  // (since 3.5.4, without keys until the user assigns some) chapters of the playing episode: previous (or the start of the current one
+  // if it began more than 3 seconds ago) and next; the side panel with chapters / transcript; Now Playing; the mini player; mark the
+  // playing episode as played; copy a quote of the transcript at the current place (see shareQuote)
+  ['chapPrev', '', () => jumpChapter(-1)],
+  ['chapNext', '', () => jumpChapter(1)],
+  ['chapters', '', () => el.chap.onclick()],
+  ['transcript', '', () => el.trans.onclick()],
+  ['nowPlaying', '', () => { closeOverlay(); go({ name: 'nowplaying' }); }],
+  ['mini', '', () => menuCommand('mini')],
+  ['quote', '', () => quoteNow()],
+  ['played', '', async () => { const e = state.ep; if (!e || e.live) return; await api.eps.setPlayed(e.id, true); patchEpisode(e.id, { played: 1, position: 0 }); toast(t('keys.playedDone')); }],
 ];
+// Jumps to the previous (d = -1) or next (d = 1) chapter of the playing episode
+function jumpChapter(d) {
+  const list = state.chapters; if (!state.ep || !list.length) return;
+  const i = chapterAt(list, media.currentTime);
+  const to = d > 0 ? list[i + 1] : (i >= 0 && media.currentTime - list[i].start > 3 ? list[i] : list[Math.max(0, i - 1)]);
+  if (to) media.currentTime = to.start;
+}
 // Combinations the program itself uses (menu commands, text editing, focus): they cannot be assigned
 const KEY_RESERVED = /^(?:(?:Ctrl|Meta)\+(?:Shift\+)?(?:KeyF|Comma|KeyN|KeyR|KeyQ|KeyW|KeyH|KeyM|KeyC|KeyV|KeyX|KeyA|KeyZ|KeyY|Digit[1-9]|ArrowLeft|ArrowRight)|(?:Shift\+)?(?:Tab|Escape|Enter|F1|F5))$/;
 const keyOf = (action) => { const k = SET.keys && typeof SET.keys[action] === 'string' ? SET.keys[action] : null; return k != null ? k : (KEY_ACTIONS.find((a) => a[0] === action) || [])[1] || ''; };
@@ -3187,8 +3219,19 @@ function bookmarkRow(b, withEp) {
 function bookmarkPanel(bms, id) {
   const playing = state.ep && state.ep.id === id;
   return h('div', { class: 'bm-panel' },
-    playing ? h('button', { class: 'btn sec sm', onclick: () => addBookmark(true) }, ic('flag', 14), t('bm.add')) : null,
+    h('div', { class: 'bm-acts' }, playing ? h('button', { class: 'btn sec sm', onclick: () => addBookmark(true) }, ic('flag', 14), t('bm.add')) : null,
+      bms.length ? h('button', { class: 'btn sec sm', onclick: () => exportNotes('ep', id) }, ic('note', 14), t('notes.exportEp')) : null),
     bms.length ? h('div', { class: 'bm-list' }, bms.map((b) => bookmarkRow(b, false))) : h('div', { class: 'empty sm' }, t('bm.noneEp')));
+}
+// Export of notes and bookmarks as Markdown (since 3.5.4, see notesexport.rs): kind 'ep' (one episode), 'show' (one podcast) or 'all'.
+// The file holds the notes of the episodes, their bookmarks with links to the place and - where a transcript is on this device - the
+// words spoken there. Saved in a file the user chooses (iOS: folder 'Notes' in the Files app).
+async function exportNotes(kind, id) {
+  try {
+    const r = await api.notes.export(id, kind, t('notes.heading'));
+    if (!r) return; // (cancelled)
+    toast(r.n ? t('notes.saved', { n: r.n, f: r.name }) : t('notes.empty'));
+  } catch (err) { toast(errText(err)); }
 }
 // Loads the bookmarks of the playing episode, marks them on the progress slider and redraws an open panel that shows them
 async function refreshEpMarks() {
@@ -3466,7 +3509,10 @@ function transcriptView(tr, id) {
   let lastSpeaker = null;
   w.segs = tr.segments.map((sg, i) => {
     const text = h('span', { class: 'tr-x' }, sg.text);
-    const row = h('div', { class: 'tr-seg' + (tr.timed ? ' timed' : ''), 'data-i': i, onclick: () => { if (tr.timed) playAt(id, sg.start); } },
+    // (a click plays from there - not when it ended a selection of text, see the quote button below; right click: share the section)
+    const row = h('div', { class: 'tr-seg' + (tr.timed ? ' timed' : ''), 'data-i': i, onclick: () => { if (tr.timed && !selectedQuote(list)) playAt(id, sg.start); },
+      oncontextmenu: (ev) => { ev.preventDefault(); const q = selectedQuote(list);
+        popup(ev.clientX, ev.clientY, [{ label: t('quote.share'), icon: 'share', run: () => (q ? shareQuote(id, q.text, q.at, q.speaker) : shareQuote(id, sg.text, sg.start, sg.speaker)) }]); } },
       sg.speaker && sg.speaker !== lastSpeaker ? h('div', { class: 'tr-sp' }, sg.speaker) : null,
       tr.timed ? h('span', { class: 'tr-time' }, fmtStamp(sg.start)) : null, text);
     lastSpeaker = sg.speaker || lastSpeaker;
@@ -3504,6 +3550,13 @@ function transcriptView(tr, id) {
     w.userScroll = performance.now();
     count.textContent = t('tr.hitOf', { i: w.hit + 1, n: w.hits.length });
   });
+  // Quotes (since 3.5.4): when text of the transcript is selected, a button 'Share quote' appears above the list
+  const qBtn = h('button', { class: 'btn sm tr-qbtn', hidden: '', onmousedown: (ev) => ev.preventDefault(), onclick: () => {
+    const q = selectedQuote(list); if (q) shareQuote(id, q.text, q.at, q.speaker);
+  } }, ic('share', 14), t('quote.share'));
+  const onSel = () => { if (!list.isConnected) { document.removeEventListener('selectionchange', onSel); return; } qBtn.hidden = !selectedQuote(list); };
+  document.addEventListener('selectionchange', onSel);
+  w.qBtn = qBtn;
   // manual scrolling pauses following the playback for 4 seconds
   for (const ev of ['wheel', 'touchmove', 'keydown']) list.addEventListener(ev, () => { w.userScroll = performance.now(); }, { passive: true });
   // Marks the section that is playing and keeps it in view
@@ -3523,7 +3576,7 @@ function transcriptView(tr, id) {
     if (performance.now() - w.userScroll > 4000) center(row, !jump);
   };
   // notes: text without times; errors of the file that were corrected automatically (see transcript.rs)
-  w.el = h('div', { class: 'tr-wrap' }, ...[h('div', { class: 'tr-bar' }, input, count), tr.timed ? null : h('div', { class: 'tr-note' }, t('tr.untimed')),
+  w.el = h('div', { class: 'tr-wrap' }, ...[h('div', { class: 'tr-bar' }, input, count, qBtn), tr.timed ? null : h('div', { class: 'tr-note' }, t('tr.untimed')),
     tr.repaired ? h('div', { class: 'tr-note' }, t('tr.repaired')) : null, localTrNote(tr, id), list].filter(Boolean));
   liveTranscripts.add(w);
   // (after it is on screen: jump to the current section)
@@ -3536,6 +3589,123 @@ function followTranscripts() {
     if (!w.el.isConnected) { liveTranscripts.delete(w); continue; }
     if (state.ep && w.id === state.ep.id) w.follow();
   }
+}
+
+/* ---- Quotes from transcripts (since 3.5.4) ---- */
+// Selected text in a transcript (or a section by right click, or the section playing with the shortcut 'quote') can be shared as a quote:
+// as text - the quote in the quotation marks of the UI language, who said it, episode, podcast and time, and a link that plays from
+// there - and as a picture (1080 x 1080 pixels: the quote on the colors of the app, with cover, episode, podcast and time), drawn on a
+// canvas in the UI and saved through the core (quote:saveImage). Quotes are cut at QUOTE_MAX characters.
+const QUOTE_MAX = 500;
+// The quote selected in the list of a transcript: { text, at (start of its first section), speaker } or null
+function selectedQuote(list) {
+  const sel = window.getSelection && window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const text = sel.toString().replace(/\s+/g, ' ').trim();
+  const r = sel.getRangeAt(0);
+  if (!text || !list.contains(r.commonAncestorContainer)) return null;
+  const node = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+  const row = node && node.closest('.tr-seg');
+  const w = [...liveTranscripts].find((x) => x.el.contains(list));
+  const sg = row && w ? w.segs[+row.dataset.i].sg : null;
+  // (the times shown in front of the sections are not part of the quote)
+  const clean = text.replace(/(^|\s)\d{1,2}:\d{2}(:\d{2})?(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+  return clean ? { text: clean, at: sg ? sg.start : 0, speaker: sg ? sg.speaker || '' : '' } : null;
+}
+// Text of a quote to share
+function quoteText(e, q, from, speaker) {
+  const web = (u) => (u && /^https?:\/\//i.test(u) ? u : '');
+  const audio = isLocalEp(e) ? '' : web(e.audio_url).split('#')[0];
+  const lines = [t('quote.wrap', { q }), '— ' + [speaker, e.title].filter(Boolean).join(', ') + ' · ' + e.show_title + ' (' + fmtClock(from) + ')',
+    web(e.link), audio ? audio + (from ? '#t=' + from : '') : ''];
+  return lines.filter(Boolean).join('\n');
+}
+// Breaks a text into lines of at most `max` pixels in the font of the context (long words are broken too)
+function wrapLines(ctx, text, max) {
+  const lines = []; let line = '';
+  for (let word of text.split(' ')) {
+    while (ctx.measureText(word).width > max) { let k = word.length - 1; while (k > 1 && ctx.measureText(word.slice(0, k)).width > max) k--; if (line) { lines.push(line); line = ''; } lines.push(word.slice(0, k)); word = word.slice(k); }
+    const tryL = line ? line + ' ' + word : word;
+    if (ctx.measureText(tryL).width > max && line) { lines.push(line); line = word; } else line = tryL;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+// Draws the picture of a quote; resolves to the canvas
+async function quoteCard(e, q, from, speaker) {
+  const S = 1080, P = 90, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const ctx = cv.getContext('2d');
+  const css = getComputedStyle(document.documentElement);
+  const accent = css.getPropertyValue('--accent').trim() || '#0b6b66';
+  const font = getComputedStyle(document.body).fontFamily || 'sans-serif';
+  const g = ctx.createLinearGradient(0, 0, S, S); g.addColorStop(0, accent); g.addColorStop(1, '#101418');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
+  // (a big quotation mark as decoration)
+  ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.font = `700 300px ${font}`; ctx.textBaseline = 'top'; ctx.fillText('“', P - 20, 10);
+  // the quote: the largest font size (64 down to 30 px) at which it fits into the space above the footer; cut with … otherwise
+  const boxH = 600, boxW = S - 2 * P;
+  let size = 64, lines;
+  for (; size >= 30; size -= 2) { ctx.font = `600 ${size}px ${font}`; lines = wrapLines(ctx, q, boxW); if (lines.length * size * 1.3 <= boxH) break; }
+  const maxLines = Math.floor(boxH / (size * 1.3));
+  if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + ' …'; }
+  ctx.fillStyle = '#fff'; ctx.font = `600 ${size}px ${font}`;
+  const top = 230 + (boxH - lines.length * size * 1.3) / 2;
+  lines.forEach((l, k) => ctx.fillText(l, P, top + k * size * 1.3));
+  // footer: cover, episode, podcast, speaker and time
+  const fy = S - P - 150;
+  ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(P, fy - 40, boxW, 2);
+  const img = await new Promise((res) => {
+    const url = e.image_url || e.show_image; if (!url) { res(null); return; }
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    const tm = setTimeout(() => res(null), 3000);
+    im.onload = () => { clearTimeout(tm); res(im); }; im.onerror = () => { clearTimeout(tm); res(null); };
+    im.src = art(url);
+  });
+  let tx = P;
+  if (img) { ctx.save(); ctx.beginPath(); ctx.roundRect(P, fy, 150, 150, 16); ctx.clip(); ctx.drawImage(img, P, fy, 150, 150); ctx.restore(); tx = P + 180; }
+  const tw = S - P - tx;
+  const fit = (s, f) => { ctx.font = f; if (ctx.measureText(s).width <= tw) return s; let k = s.length; while (k > 1 && ctx.measureText(s.slice(0, k) + '…').width > tw) k--; return s.slice(0, k) + '…'; };
+  ctx.fillStyle = '#fff'; ctx.fillText(fit(e.title, `700 36px ${font}`), tx, fy + 8);
+  ctx.fillStyle = 'rgba(255,255,255,0.82)'; ctx.fillText(fit(e.show_title, `400 30px ${font}`), tx, fy + 58);
+  ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.fillText(fit([speaker, fmtClock(from)].filter(Boolean).join(' · '), `400 28px ${font}`), tx, fy + 104);
+  return cv;
+}
+// Window to share a quote of episode `id` (text, start of its section in seconds, speaker)
+async function shareQuote(id, text, at, speaker) {
+  const e = await api.eps.get(id); if (!e) return;
+  let q = String(text || '').replace(/\s+/g, ' ').trim(); if (!q) return;
+  if (q.length > QUOTE_MAX) q = q.slice(0, QUOTE_MAX).replace(/\s+\S*$/, '') + ' …';
+  const from = Math.max(0, Math.floor(at || 0));
+  const plain = quoteText(e, q, from, speaker || '');
+  const prev = h('textarea', { class: 'inp share-prev', readonly: '', rows: 5 }); prev.value = plain;
+  const pic = h('div', { class: 'quote-pic' });
+  const cv = await quoteCard(e, q, from, speaker || '');
+  pic.append(cv);
+  const saveImg = async () => {
+    try {
+      const r = await api.notes.saveQuote(cv.toDataURL('image/png'), `${e.show_title} - ${e.title} (${fmtClock(from).replace(/:/g, '-')})`);
+      if (r) toast(t('quote.saved', { f: r.name }));
+    } catch (err) { toast(errText(err)); }
+  };
+  const btns = [h('button', { class: 'btn sec', onclick: () => copyText(plain) }, t('share.copyText')),
+    h('button', { class: 'btn' + (navigator.share ? ' sec' : ''), onclick: saveImg }, t('quote.saveImg'))];
+  if (navigator.share) btns.push(h('button', { class: 'btn', onclick: () => navigator.share({ title: e.title, text: plain }).catch(() => {}) }, t('share.system')));
+  const back = h('div', { class: 'sheet-back', onmousedown: (ev) => { if (ev.target === back) back.remove(); } },
+    h('div', { class: 'sheet share quote-sheet', role: 'dialog', 'aria-label': t('quote.title') },
+      h('button', { class: 'icon-btn x', title: t('set.close'), html: icon('close', 18), onclick: () => back.remove() }),
+      h('h2', null, t('quote.title')), pic, prev,
+      privateShows.has(e.show_id) ? h('div', { class: 'set-hint' }, t('share.private')) : null,
+      h('div', { class: 'btns end' }, btns)));
+  overlay.append(back);
+}
+// Shortcut 'quote': the section of the transcript playing now
+async function quoteNow() {
+  const e = state.ep; if (!e || e.live) return;
+  const tr = await loadTranscript(e.id);
+  if (!tr || !tr.timed || !tr.segments.length) { toast(t('quote.noTr')); return; }
+  const i = chapterAt(tr.segments, media.currentTime);
+  const sg = tr.segments[Math.max(0, i)];
+  shareQuote(e.id, sg.text, sg.start, sg.speaker);
 }
 
 /* ---- People ---- */
@@ -4401,6 +4571,15 @@ paintMini();
 // Selection values of the skip distances (seconds) and update intervals
 const SKIP_OPTS = [5, 10, 15, 30, 45, 60, 90, 120];
 const INTERVAL_KEYS = ['never', '1h', '6h', '12h', '1d', '1w'];
+// Hint under the setting 'Podping' (since 3.5.4): what it does and the state of the connection (connected / not connected, the last
+// podcast updated by it)
+const podpingHint = h('div', { class: 'set-hint' });
+async function paintPodping() {
+  const st = await api.podping.status().catch(() => null);
+  let text = t('set.podpingHint');
+  if (st && st.on) text += ' ' + (st.connected ? t('pp.connected') : t('pp.offline')) + (st.lastTitle ? ' · ' + t('pp.last', { s: st.lastTitle, t: fmtDayTime(st.lastHit).t }) : '');
+  podpingHint.textContent = text;
+}
 // Periods of the 'Latest episodes' view (see latest_range_ms in settings.rs)
 const LATEST_KEYS = ['refresh', '24h', '48h', '7d', '14d', '1m', 'all'];
 // Current settings (initial values, overwritten with the stored ones at startup)
@@ -4530,6 +4709,7 @@ let settingsTab = 'ui';
 async function openSettings() {
   const hiddenN = await api.discover.blockedCount(); // podcasts the user excluded from 'Discover'
   closeOverlay();
+  paintPodping();
   const sel = (value, options, onchange) => {
     const s = h('select', { class: 'sel', onchange: (ev) => onchange(ev.target.value) }, options.map(([v, label]) => h('option', { value: v, ...(String(v) === String(value) ? { selected: '' } : {}) }, label)));
     return s;
@@ -4602,6 +4782,11 @@ async function openSettings() {
       row(t('set.upd'), sel(SET.interval, INTERVAL_KEYS.map((k) => [k, t('set.upd' + k[0].toUpperCase() + k.slice(1))]), (v) => saveSetting({ interval: v }))),
       row(t('set.latest'), sel(SET.latestRange || '7d', LATEST_KEYS.map((k) => [k, t('set.lat.' + k)]), async (v) => { await saveSetting({ latestRange: v }); if (state.route && state.route.name === 'latest') rerender(); })),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.onStart ? { checked: '' } : {}), onchange: (ev) => saveSetting({ onStart: ev.target.checked }) }), t('set.onStart')),
+      // Podping (since 3.5.4, see podping.rs): new episodes at once; the state of the connection below
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.podping !== false ? { checked: '' } : {}), onchange: async (ev) => {
+        await saveSetting({ podping: ev.target.checked }); setTimeout(paintPodping, 3000);
+      } }), t('set.podping')),
+      podpingHint,
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.confirmUnsub !== false ? { checked: '' } : {}), onchange: (ev) => saveSetting({ confirmUnsub: ev.target.checked }) }), t('set.confirmUnsub')),
       // Putting new episodes into 'Up next' by themselves (since 3.4.0; which podcasts do it is chosen per podcast): highest size of
       // 'Up next' and whether those episodes are downloaded too
@@ -4613,8 +4798,8 @@ async function openSettings() {
       row(t('set.dirSource'), SET.piAvailable ? sel(SET.dirSource || 'both', [['both', t('set.dirBoth')], ['apple', 'Apple Podcasts'], ['pi', 'Podcast Index']], async (v) => { await saveSetting({ dirSource: v }); if (state.route && ['discover', 'home'].includes(state.route.name)) rerender(); })
         : h('span', { class: 'set-desc', style: 'margin:0' }, t('set.dirNoPi'))),
       hiddenN && (viewOn('discover') || (viewOn('home') && SET.recExternal !== false)) ? row(t('set.hidden', { n: hiddenN }), h('button', { class: 'btn sec sm', onclick: async () => { await api.discover.unblockAll(); openSettings(); } }, t('flt.reset'))) : null,
-      // Playback (since 3.1.0, all off by default): sound processing (see the section 'Sound') and the fade of the sleep timer (with
-      // the shake detection on Android)
+      // Playback (since 3.1.0; all off by default except the rewind after a pause): sound processing (see the section 'Sound'), the
+      // rewind after a pause and the fade of the sleep timer (with the shake detection on Android)
       h('div', { class: 'set-h' }, t('set.playback')),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.audioLevel === true ? { checked: '' } : {}), onchange: async (ev) => { await saveSetting({ audioLevel: ev.target.checked }); soundApply(); } }), t('set.audioLevel')),
       h('div', { class: 'set-hint flat' }, t('set.audioLevelHint')),
@@ -4622,6 +4807,9 @@ async function openSettings() {
       h('div', { class: 'set-hint flat' }, t('set.voiceBoostHint')),
       // equalizer (since 3.5.1): preset and the five bands (a moved slider makes the curve the own one)
       eqSection(row, sel),
+      // (since 3.5.4: rewind a little after a pause, see REWIND_STEPS)
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.autoRewind !== false ? { checked: '' } : {}), onchange: (ev) => saveSetting({ autoRewind: ev.target.checked }) }), t('set.autoRewind')),
+      h('div', { class: 'set-hint flat' }, t('set.autoRewindHint')),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.sleepFade === true ? { checked: '' } : {}), onchange: async (ev) => {
         await saveSetting({ sleepFade: ev.target.checked });
         if (typeof state.sleep === 'number') { stopFade(); armSleep(Math.max(0, sleepEnd - Date.now())); } // (a running timer follows the setting)
@@ -4898,11 +5086,12 @@ if (AIRPLAY) media.addEventListener('webkitcurrentplaybacktargetiswirelesschange
 // A session that still runs after a reload of the UI is ended (the UI has lost its state)
 api.cast.active().then((a) => { if (a) api.cast.cmd('stop').catch(() => {}); }).catch(() => {});
 
-/* ================= Android: notification, lock screen, widget, Android Auto ================= */
+/* ================= Android: notification, lock screen, widget, Android Auto; iOS: CarPlay ================= */
 // The native part of the Android version (see mobile.rs and src-tauri/android) shows the playing episode in a notification, on the lock
 // screen, in the home screen widget and in Android Auto, and keeps the program running while the screen is off. The UI reports the state
-// to it; its buttons arrive as 'media:remote'.
-if (api.platform === 'android') {
+// to it; its buttons arrive as 'media:remote'. On iOS (since 3.5.4) the same state goes to CarPlay (carplay.rs, src-tauri/ios/CarPlay):
+// its lists use the labels and mark the playing episode, a chosen episode arrives as 'playId'.
+if (api.platform === 'android' || api.platform === 'ios') {
   let lastReport = 0;
   const report = (force) => {
     const n = performance.now();

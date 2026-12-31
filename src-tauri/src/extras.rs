@@ -432,6 +432,28 @@ pub async fn load_transcript(core: &Arc<Core>, id: i64, use_cache: bool) -> Valu
     }
 }
 
+/// The transcript of an episode only if it is already on this device: a file of the feed read before (in the cache) or one made with
+/// Whisper - nothing is loaded from the internet (for the export of notes, see notesexport.rs). Null if there is none.
+pub async fn cached_transcript(core: &Arc<Core>, id: i64) -> Value {
+    let Ok(Some(tr)) = core.db.read(move |c| crate::db::one::<String, _>(c, "SELECT COALESCE(transcripts, '') FROM episodes WHERE id=?", [id])).await else {
+        return Value::Null;
+    };
+    let mut list: Vec<Value> = serde_json::from_str::<Vec<Value>>(&tr).unwrap_or_default();
+    list.sort_by_key(rank);
+    let mut untimed = Value::Null;
+    for t in list {
+        if let Some(v) = cache_get(core, &format!("tr{TR_VERSION}:{}", t["url"].as_str().unwrap_or(""))).await {
+            if v["timed"].as_bool() == Some(true) {
+                return v;
+            }
+            if untimed.is_null() {
+                untimed = v;
+            }
+        }
+    }
+    if untimed.is_null() { crate::whisper::local(core, id).await } else { untimed }
+}
+
 /// Removes old entries of the cache (at startup)
 pub async fn cleanup(core: &Arc<Core>) {
     let _ = core.db.write(|c| exec(c, "DELETE FROM ext_cache WHERE fetched_at < ?", [now_ms() - CACHE_DAYS * DAY])).await;

@@ -461,6 +461,17 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             Value::Null
         }
         "clips:export" => crate::clips::export(core, id, arg_f(a, 1), arg_f(a, 2)).await?,
+        // Notes and bookmarks as Markdown (since 3.5.4, see notesexport.rs): arg 0 = id, 1 = 'ep' | 'show' | 'all', 2 = heading of the file;
+        // notes:export saves the file ({ name, n } / { n: 0 } / null), notes:markdown returns { name, text, n }
+        "notes:export" => crate::notesexport::export(core, crate::notesexport::Scope::of(&arg_s(a, 1), id), &arg_s(a, 2)).await?,
+        // Picture of a quote from a transcript (since 3.5.4): arg 0 = PNG as Base64, 1 = file name -> { name } / null
+        "quote:saveImage" => crate::notesexport::save_quote_image(core, &arg_s(a, 0), &arg_s(a, 1)).await?,
+        // State of the Podping connection for the settings (since 3.5.4, see podping.rs)
+        "podping:status" => crate::podping::status(core),
+        "notes:markdown" => {
+            let (name, text, n) = crate::notesexport::build(core, crate::notesexport::Scope::of(&arg_s(a, 1), id), &arg_s(a, 2)).await?;
+            json!({ "name": name, "text": text, "n": n })
+        }
         "appimport:readApple" => crate::appimport::read_apple_library(core).await?,
         "appimport:hasApple" => json!(crate::appimport::apple_library().is_some()),
         "appimport:run" => crate::appimport::run(core, arg_b(a, 0)).await?,

@@ -51,11 +51,11 @@ const DL_GB: [i64; 8] = [0, 1, 2, 5, 10, 20, 50, 100];
 
 /// Settings that are synchronised across devices if syncSettings is on. Not synchronised are the ones that belong to a device: folders
 /// (downloads, synchronisation), parallel downloads (depends on the connection), the device id and the times of the last updates.
-pub const SYNCED: [&str; 34] = [
+pub const SYNCED: [&str; 35] = [
     "lang", "theme", "accent", "accentChosen", "skipBack", "skipFwd", "interval", "onStart", "autoDeleteDl", "discoverOn", "latestRange",
     "confirmUnsub", "notifyNew", "notifyDl", "notifyNext", "stats", "updateCheck", "homeOn", "recExternal", "dirSource", "startView",
     "autoDeleteDays", "historyOn", "histClear", "reviewHide", "trIndex", "audioLevel", "voiceBoost", "sleepFade", "sleepShake", "podroll",
-    "queueMax", "queueDl", "autoToc",
+    "queueMax", "queueDl", "autoToc", "autoRewind",
 ];
 
 /// The presets of the equalizer (see 'Sound' in app.js, which holds their curves): off, clearer speech, less bass, more bass, headphones,
@@ -89,6 +89,9 @@ pub const EQ_PRESETS: [&str; 7] = ["off", "voice", "lessBass", "moreBass", "head
 ///     both off by default)
 ///   sleepFade = the sleep timer fades the volume out during its last minute and offers to extend it; sleepShake = shaking the phone
 ///     extends the sleep timer (Android only); both off by default
+///   autoRewind = playing on after a pause starts a little earlier - the longer the pause, the further (1 to 15 seconds, see
+///     REWIND_STEPS in app.js); on by default (since 3.5.4)
+///   podping = new episodes at once through the Podping stream (see podping.rs); on by default, per device (since 3.5.4)
 /// - fontScale, a11yFocus, a11yContrast, a11yIcons, a11yMotion, toastLong: accessibility (ui/a11y.js) - font size in percent (100),
 ///   clear focus ring, higher contrast, states also as symbols, reduced motion, longer messages; all off by default, per device
 /// - keys: own keyboard shortcuts of the player (action -> key combination, only the changed ones); per device
@@ -112,7 +115,7 @@ pub fn defaults() -> Map<String, Value> {
         "stats": true, "skipBack": 15, "skipFwd": 30, "lang": "auto", "theme": "auto", "accent": "petrol", "accentChosen": false,
         "interval": "1d", "onStart": true, "autoDeleteDl": false, "discoverOn": true, "latestRange": "7d", "confirmUnsub": true,
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
-        "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false,
+        "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false, "autoRewind": true, "podping": true,
         "autoBackup": false, "keys": {}, "eq": "off", "eqBands": [0, 0, 0, 0, 0], "tray": true, "closeToTray": false, "altPref": "feed", "trModel": "", "trLang": "auto", "trAuto": false,
         "fontScale": 100, "a11yFocus": false, "a11yContrast": false, "a11yIcons": false, "a11yMotion": false, "toastLong": false
     });
@@ -254,7 +257,7 @@ impl Settings {
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
             "syncSettings", "updateCheck", "updateAuto", "a11yFocus", "a11yContrast", "a11yIcons", "a11yMotion", "toastLong", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "podroll", "trIndex", "audioLevel", "voiceBoost",
-            "autoToc", "sleepFade", "queueDl", "sleepShake", "autoBackup", "trAuto", "tray", "closeToTray"]
+            "autoToc", "autoRewind", "podping", "sleepFade", "queueDl", "sleepShake", "autoBackup", "trAuto", "tray", "closeToTray"]
         {
             if let Some(v) = bool_of(k) {
                 set(k, json!(v));

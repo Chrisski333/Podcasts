@@ -5,6 +5,7 @@
 #
 # The Xcode project (src-tauri/gen/apple) is not part of the repository: it is generated here by 'tauri ios init' from tauri.conf.json;
 # src-tauri/Info.ios.plist adds what the app needs (background audio, the Documents folder in the Files app, plain HTTP, local network).
+# The CarPlay part (src-tauri/ios/CarPlay) is always built in; it is switched on with the repository variable IOS_CARPLAY (see below).
 #
 # Signing: iOS only installs apps signed by Apple's rules.
 #   - Without secrets the .ipa is unsigned. It can be installed after signing it with your own Apple account, e.g. with Sideloadly or
@@ -73,6 +74,27 @@ jobs:
           icons=src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
           cp src-tauri/icons/ios/*.png "$icons/"
           ls src-tauri/gen/apple
+      # CarPlay (since 3.5.4, see src-tauri/ios/CarPlay): only with the repository variable IOS_CARPLAY = true - for a developer account
+      # to which Apple has granted the CarPlay audio entitlement (https://developer.apple.com/carplay/, 'Request CarPlay entitlement').
+      # Then the Info.plist gets the CarPlay scene and the app the entitlement com.apple.developer.carplay-audio (the provisioning
+      # profile must contain it). Without the variable the CarPlay code is linked but never used.
+      - name: CarPlay scene and entitlement
+        if: vars.IOS_CARPLAY == 'true'
+        run: |
+          pb=/usr/libexec/PlistBuddy
+          f=src-tauri/Info.ios.plist
+          $pb -c "Add :UIApplicationSceneManifest dict" "$f"
+          $pb -c "Add :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes bool true" "$f"
+          $pb -c "Add :UIApplicationSceneManifest:UISceneConfigurations dict" "$f"
+          $pb -c "Add :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication array" "$f"
+          $pb -c "Add :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0 dict" "$f"
+          $pb -c "Add :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneClassName string CPTemplateApplicationScene" "$f"
+          $pb -c "Add :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneConfigurationName string CarPlay" "$f"
+          $pb -c "Add :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneDelegateClassName string PodcastsCarPlaySceneDelegate" "$f"
+          ent=$(find src-tauri/gen/apple -name '*.entitlements' | head -1)
+          if [ -z "$ent" ]; then echo "::error::No entitlements file in the generated project"; exit 1; fi
+          $pb -c "Add :com.apple.developer.carplay-audio bool true" "$ent"
+          echo "CarPlay scene and entitlement added ($ent)"
       # The app for real devices: signed if the secrets are there (see the top of this file), otherwise unsigned
       - name: Build the app for devices
         env:

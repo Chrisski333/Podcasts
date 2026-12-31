@@ -14,10 +14,12 @@
 //! Direction Android → UI: buttons of the notification, the lock screen, the widget, headsets and Android Auto arrive through a channel
 //! (registered by start()) and are passed to the UI as the event 'media:remote' { action, id?, pos? } (see ui/app.js).
 //!
+//! iOS (since 3.5.4): the lists and the player state also go to CarPlay (see carplay.rs and src-tauri/ios/CarPlay).
+//!
 //! On the desktop every function here does nothing.
 
 use crate::core::Core;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 use serde_json::json;
 use serde_json::Value;
 use std::sync::Arc;
@@ -83,7 +85,14 @@ pub fn start(core: &Arc<Core>) {
         let c = core.clone();
         tauri::async_runtime::spawn(async move { library(&c).await });
     }
-    #[cfg(not(target_os = "android"))]
+    // iOS (since 3.5.4): CarPlay - the callback for its actions and the first lists (see carplay.rs)
+    #[cfg(target_os = "ios")]
+    {
+        crate::carplay::start(core);
+        let c = core.clone();
+        tauri::async_runtime::spawn(async move { library(&c).await });
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = core;
 }
 
@@ -129,13 +138,20 @@ pub async fn copy_file(core: &Arc<Core>, from: &str, to: &str) -> anyhow::Result
 pub fn state(core: &Arc<Core>, v: Value) {
     #[cfg(target_os = "android")]
     run(core, "state", v);
-    #[cfg(not(target_os = "android"))]
+    // (iOS: for CarPlay, see carplay.rs)
+    #[cfg(target_os = "ios")]
+    {
+        let _ = core;
+        crate::carplay::state(&v);
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = (core, v);
 }
 
-/// Sends the lists for Android Auto: Up next (50), Continue listening (20) and the newest episodes of the subscriptions (30)
+/// Sends the lists for Android Auto and CarPlay (iOS, since 3.5.4): Up next (50), Continue listening (20) and the newest episodes of the
+/// subscriptions (30)
 pub async fn library(core: &Arc<Core>) {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let lists = core
             .db
@@ -160,22 +176,25 @@ pub async fn library(core: &Arc<Core>) {
             })
             .await;
         match lists {
+            #[cfg(target_os = "android")]
             Ok(v) => run(core, "library", v),
-            Err(e) => eprintln!("Android library: {e}"),
+            #[cfg(target_os = "ios")]
+            Ok(v) => crate::carplay::library(&v),
+            Err(e) => eprintln!("library for the car: {e}"),
         }
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = core;
 }
 
 /// Called with the kinds of every data change (see Core::data_changed): the lists for Android Auto are renewed when something in them
 /// may have changed
 pub fn data_changed(core: &Arc<Core>, kinds: &[String]) {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     if kinds.iter().any(|k| matches!(k.as_str(), "queue" | "eps" | "shows" | "feeds" | "all" | "sync")) {
         let c = core.clone();
         tauri::async_runtime::spawn(async move { library(&c).await });
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = (core, kinds);
 }

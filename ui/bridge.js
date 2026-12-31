@@ -36,6 +36,8 @@
     liveUrl: (id) => env.media + 'l/' + id,
     // own clips of an episode saved as audio files (since 3.5.2, see clips.rs)
     clips: { export: inv('clips:export') },
+    // notes and bookmarks as Markdown (since 3.5.4, see notesexport.rs): (id, 'ep' | 'show' | 'all', heading)
+    notes: { export: inv('notes:export'), markdown: inv('notes:markdown'), saveQuote: inv('quote:saveImage') },
     // import from other podcast apps (since 3.5.2, see appimport.rs)
     // local audio files and audio books (since 3.5.3, desktop)
     local: { addFolder: inv('local:addFolder'), next: inv('local:next'), open: inv('local:open') },
@@ -72,6 +74,8 @@
     // Live broadcasts (<podcast:liveItem>): of a show, and the running ones of the subscribed shows
     live: { show: inv('live:show'), now: inv('live:now') },
     podroll: { show: inv('podroll:show'), home: inv('podroll:home') },
+    // Podping: state of the connection (since 3.5.4, see podping.rs)
+    podping: { status: inv('podping:status') },
     update: { state: inv('update:state'), check: inv('update:check'), install: inv('update:install') },
     queue: {
       ids: inv('queue:ids'), add: inv('queue:add'), remove: inv('queue:remove'), clear: inv('queue:clear'), pop: inv('queue:pop'),

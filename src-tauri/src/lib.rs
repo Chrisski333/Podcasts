@@ -30,6 +30,9 @@ pub mod appimport;
 pub mod clips;
 pub mod local;
 pub mod toc;
+pub mod notesexport;
+pub mod podping;
+pub mod carplay;
 pub mod commands;
 pub mod comments;
 pub mod core;
@@ -103,7 +106,7 @@ where
 /// The work of the start begins only when the first view is on screen (the UI reports it with 'app:startup'; at the latest after 15
 /// seconds), because at the start the disk and the database belong to the window and the UI. Then follow: the update at startup
 /// (after 2 s, if switched on), the synchronisation (3 s: its first round reads the files of the other devices and writes their changes
-/// into the database) and the clean-up of left-over files (5 s). Runs only once, whoever calls it first.
+/// into the database), the clean-up of left-over files (5 s) and the Podping connection (6 s). Runs only once, whoever calls it first.
 pub fn after_ui(core: &Arc<Core>) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
@@ -115,6 +118,8 @@ pub fn after_ui(core: &Arc<Core>) {
         });
         later(core, 3, |c| async move { c.sync.start(&c).await });
         later(core, 5, |c| async move { cleaner::run(&c).await });
+        // Podping (since 3.5.4): the stream of feed changes, while the setting is on
+        later(core, 6, |c| async move { podping::start(&c) });
     });
 }
 

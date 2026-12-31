@@ -672,6 +672,7 @@ select.inp { height: 32px; padding: 0 8px; max-width: none; }
 .bm-list { display: flex; flex-direction: column; gap: 2px; }
 .bm-panel { display: flex; flex-direction: column; gap: 10px; }
 .bm-panel > .btn { align-self: flex-start; }
+.bm-panel .bm-acts { display: flex; flex-wrap: wrap; gap: 8px; } /* (since 3.5.4: set a bookmark, export as Markdown) */
 .bm-i { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--radius); cursor: pointer; font-size: 13px; }
 .bm-i:hover { background: var(--hover); }
 .bm-i .icon-btn { opacity: 0; }
@@ -940,3 +941,8 @@ html.mac.mini #player { padding-top: 28px; }
 /* Table of contents made from the transcript (since 3.5.3): the note above the list */
 .toc-hint { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; padding: 0 10px; color: var(--fg2); font-size: 12px; }
 .toc-hint svg { flex: none; }
+/* Quotes from transcripts (since 3.5.4): the button above the list while text is selected, the picture in the share window */
+.tr-qbtn { flex: none; }
+.tr-qbtn[hidden] { display: none; }
+.quote-pic { display: flex; justify-content: center; margin: 4px 0 10px; }
+.quote-pic canvas { width: min(100%, 300px); height: auto; border-radius: 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }

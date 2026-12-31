@@ -257,7 +257,7 @@ impl Core {
             "dlKeepN": g("dlKeepN"), "dlMaxGB": g("dlMaxGB"), "dlNoMetered": g("dlNoMetered"), "dlTimeOn": g("dlTimeOn"),
             "dlFrom": g("dlFrom"), "dlTo": g("dlTo"), "dirSource": g("dirSource"), "piAvailable": crate::directory::pi_available(),
             "historyOn": g("historyOn"), "reviewHide": g("reviewHide"), "trIndex": g("trIndex"),
-            "audioLevel": g("audioLevel"), "voiceBoost": g("voiceBoost"), "sleepFade": g("sleepFade"), "sleepShake": g("sleepShake"),
+            "audioLevel": g("audioLevel"), "voiceBoost": g("voiceBoost"), "sleepFade": g("sleepFade"), "autoRewind": g("autoRewind"), "podping": g("podping"), "sleepShake": g("sleepShake"),
             "autoBackup": g("autoBackup"), "keys": g("keys"),
             "altPref": g("altPref"), "trModel": g("trModel"), "trLang": g("trLang"), "trAuto": g("trAuto"),
             "fontScale": g("fontScale"), "a11yFocus": g("a11yFocus"), "a11yContrast": g("a11yContrast"), "a11yIcons": g("a11yIcons"),

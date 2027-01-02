@@ -194,6 +194,9 @@ impl Core {
                 return; // a newer change restarted the timer
             }
             let kinds: Vec<String> = lock(&me.changed).drain().collect();
+            if kinds.iter().any(|k| k == "queue") {
+                crate::downloads::queue_prefetch(&me).await;
+            }
             if !kinds.is_empty() {
                 crate::mobile::data_changed(&me, &kinds);
                 me.emit("data:changed", json!(kinds));
@@ -259,6 +262,8 @@ impl Core {
             "historyOn": g("historyOn"), "reviewHide": g("reviewHide"), "trIndex": g("trIndex"),
             "audioLevel": g("audioLevel"), "voiceBoost": g("voiceBoost"), "sleepFade": g("sleepFade"), "autoRewind": g("autoRewind"), "podping": g("podping"), "sleepShake": g("sleepShake"),
             "autoBackup": g("autoBackup"), "keys": g("keys"),
+            "qDlOn": g("qDlOn"), "qDlN": g("qDlN"), "qDlWifi": g("qDlWifi"), "autoSleep": g("autoSleep"), "autoSleepFrom": g("autoSleepFrom"),
+            "autoSleepTo": g("autoSleepTo"), "sleepLast": g("sleepLast"), "subSize": g("subSize"), "subPos": g("subPos"),
             "altPref": g("altPref"), "trModel": g("trModel"), "trLang": g("trLang"), "trAuto": g("trAuto"),
             "fontScale": g("fontScale"), "a11yFocus": g("a11yFocus"), "a11yContrast": g("a11yContrast"), "a11yIcons": g("a11yIcons"),
             "a11yMotion": g("a11yMotion"), "toastLong": g("toastLong"),

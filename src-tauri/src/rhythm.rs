@@ -30,6 +30,11 @@
 //!      the period): that rhythm is assumed for the new season.
 //!    - irregular / unknown: no pattern - no prediction (the page only says when the last episode came).
 //!
+//! 5. The schedule the podcast declares (since 3.5.6, <podcast:updateFrequency>, see analyze_with): it comes first when the app
+//!    understands its rule (daily, weekdays, weekly, every two weeks, monthly, with an end) and the episodes do not clearly contradict it;
+//!    the own analysis is the check (overdue = 'pause', another rhythm = the own one stays). A finished podcast ('complete') and a plan
+//!    that has ended ('ended', e.g. the end of a season) get no next episode.
+//!
 //! Times: weekdays and hours are those of the local time zone of the device (a podcast published 'on Wednesday at 6' means that here).
 
 use crate::core::{Core, now_ms};
@@ -51,7 +56,8 @@ pub struct Rhythm {
     pub dom: u32,
     /// the usual local hour of the releases, if there is one
     pub hour: Option<u32>,
-    /// 'active', 'due', 'pause', 'new_season' or '' (no pattern)
+    /// 'active', 'due', 'pause', 'new_season' or '' (no pattern); since 3.5.6 also 'complete' (the podcast is finished) and 'ended' (its
+    /// declared plan has ended), see analyze_with
     pub state: String,
     /// expected next release (ms; at the usual hour, else at noon of that day), 0 = none
     pub next: i64,
@@ -63,6 +69,14 @@ pub struct Rhythm {
     pub period: f64,
     /// when it was worked out (ms)
     pub at: i64,
+    /// since 3.5.6: 'feed' if the schedule the podcast declares gives kind, days and next episode ('' = the own analysis), the text of
+    /// that schedule ('' = none) and the end of the declared plan (ms, 0 = open; see analyze_with)
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub until: i64,
 }
 
 /// A pattern found in a run of releases
@@ -312,27 +326,147 @@ pub fn analyze<Tz: TimeZone>(eps: &[(i64, Option<i64>, String)], now: i64, tz: &
         r.kind = "irregular".into();
         return r;
     };
-    let mut next = slot_after(&p, last_local.date_naive(), tz).unwrap_or(0);
-    // (passed without an episode: within a grace time it is 'due' - expected, not there yet; later the next slot after now, or a pause)
+    let (st, next) = place_next(&p, last_local.date_naive(), now, tz, state);
+    r.state = st.into();
+    r.next = next;
+    r
+}
+
+/// The next release of a pattern after the last one (a local date) and the state: `state` if it is still to come; 'due' if it passed a
+/// short while ago (up to half a period, at least a day); later the next slot after now - or 'pause' (next 0) if the podcast is overdue
+/// by more than twice the period (at least two weeks).
+fn place_next<Tz: TimeZone>(p: &Pattern, last: NaiveDate, now: i64, tz: &Tz, state: &'static str) -> (&'static str, i64) {
+    let mut next = slot_after(p, last, tz).unwrap_or(0);
     let grace = (p.period * 0.5).max(1.0) * DAY as f64;
     if next > 0 && now > next && (now as f64) <= next as f64 + grace {
-        state = "due";
-    } else if next > 0 && (now as f64) > next as f64 + grace {
+        return ("due", next);
+    }
+    if next > 0 && (now as f64) > next as f64 + grace {
         let overdue = (now - next) as f64 / DAY as f64;
         if overdue > (2.0 * p.period).max(14.0) {
-            r.state = "pause".into();
-            r.next = 0;
-            return r;
+            return ("pause", 0);
         }
         if let Some(today) = tz.timestamp_millis_opt(now).single() {
-            next = today.date_naive().pred_opt().and_then(|d| slot_after(&p, d, tz)).unwrap_or(0);
+            next = today.date_naive().pred_opt().and_then(|d| slot_after(p, d, tz)).unwrap_or(0);
             if next > 0 && next < now - DAY / 2 {
-                next = slot_after(&p, today.date_naive(), tz).unwrap_or(0);
+                next = slot_after(p, today.date_naive(), tz).unwrap_or(0);
             }
         }
     }
-    r.state = state.into();
+    (state, next)
+}
+
+/* ---- The schedule a podcast declares (since 3.5.6, <podcast:updateFrequency>) ---- */
+
+/// The declared rule as a pattern, with the end of the plan (ms, 0 = open) - None for rules the app does not understand (every year,
+/// 'the first Monday of the month', every three weeks, ...): then only the text of the feed is shown, and the own analysis stays.
+/// Understood: FREQ=DAILY (BYDAY=MO,TU,WE,TH,FR = weekdays, other days = weekly on them), FREQ=WEEKLY with INTERVAL 1 or 2 (the days from
+/// BYDAY, else the weekday of DTSTART, else that of the last episode), FREQ=MONTHLY (BYMONTHDAY, else the day of DTSTART), BYHOUR, UNTIL
+/// and COUNT (the end of COUNT releases from DTSTART). The hour: BYHOUR, else that of DTSTART unless it is midnight UTC (a date without a
+/// time), else the usual hour found in the episodes.
+fn declared_pattern<Tz: TimeZone>(u: &crate::feedparse::UpdateFreq, last: i64, own_hour: Option<u32>, tz: &Tz) -> Option<(Pattern, i64)> {
+    let mut freq = "";
+    let (mut interval, mut count) = (1u32, 0u32);
+    let (mut days, mut dom, mut hour, mut until) = (Vec::<u32>::new(), 0u32, None::<u32>, 0i64);
+    for part in u.rrule.split(';') {
+        let Some((k, v)) = part.split_once('=') else { continue };
+        match k.trim() {
+            "FREQ" => freq = v.trim(),
+            "INTERVAL" => interval = v.trim().parse().ok()?,
+            "COUNT" => count = v.trim().parse().ok()?,
+            "BYHOUR" => hour = v.trim().parse().ok().filter(|h| *h < 24),
+            "BYMONTHDAY" => dom = v.trim().parse().ok().filter(|d| (1..=31).contains(d))?,
+            "BYDAY" => {
+                for d in v.split(',') {
+                    // (a number before the day - '1MO', the first Monday - is not understood)
+                    let wd = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"].iter().position(|x| *x == d.trim())? as u32;
+                    if !days.contains(&wd) {
+                        days.push(wd);
+                    }
+                }
+            }
+            "UNTIL" => {
+                let v = v.trim();
+                let date = NaiveDate::parse_from_str(v.get(..8)?, "%Y%m%d").ok()?;
+                until = chrono::Utc.from_utc_datetime(&date.and_hms_opt(23, 59, 59)?).timestamp_millis();
+            }
+            _ => {}
+        }
+    }
+    days.sort();
+    let start = (u.dtstart > 0).then(|| tz.timestamp_millis_opt(u.dtstart).single()).flatten();
+    if hour.is_none() && u.dtstart > 0 && u.dtstart % DAY != 0 {
+        hour = start.as_ref().map(|d| d.hour());
+    }
+    let hour = hour.or(own_hour);
+    let anchor = start.as_ref().map(|d| d.date_naive()).or_else(|| tz.timestamp_millis_opt(last).single().map(|d| d.date_naive()));
+    let p = match (freq, interval) {
+        ("DAILY", 1) if days.is_empty() || days.len() == 7 => Pattern { kind: "daily", days: vec![], dom: 0, hour, parity: 0, period: 1.0 },
+        ("DAILY", 1) if days == [0, 1, 2, 3, 4] => Pattern { kind: "weekdays", days: vec![], dom: 0, hour, parity: 0, period: 7.0 / 5.0 },
+        ("DAILY", 1) | ("WEEKLY", 1) | ("WEEKLY", 2) => {
+            if days.is_empty() {
+                days.push(anchor?.weekday().num_days_from_monday());
+            }
+            let n = days.len() as f64;
+            if interval == 2 {
+                Pattern { kind: "biweekly", parity: week_of(anchor?).rem_euclid(2), period: 14.0 / n, days, dom: 0, hour }
+            } else {
+                Pattern { kind: "weekly", period: 7.0 / n, days, dom: 0, hour, parity: 0 }
+            }
+        }
+        ("MONTHLY", 1) if days.is_empty() => {
+            let dom = if dom > 0 { dom } else { start.as_ref().map(|d| d.day()).unwrap_or(0) };
+            Pattern { kind: "monthly", days: vec![], dom, hour, parity: 0, period: 30.44 }
+        }
+        _ => return None,
+    };
+    if until == 0 && count > 0 && u.dtstart > 0 {
+        until = u.dtstart + ((count - 1) as f64 * p.period * DAY as f64) as i64 + DAY / 2;
+    }
+    Some((p, until))
+}
+
+/// The rhythm with the schedule the feed declares (since 3.5.6). The declared schedule comes first; the own analysis (see analyze) is the
+/// check:
+/// - complete="true": the podcast is finished - state 'complete', no next episode.
+/// - a rule the app understands: its days and hour give the next episode. The plan has ended (UNTIL / COUNT passed): state 'ended' (e.g.
+///   the end of a season). The podcast does not keep to the plan - overdue by more than twice the period (at least two weeks) - 'pause',
+///   as with the own analysis. The episodes clearly follow another rhythm (own period more than 1.8 times longer or shorter): the own
+///   analysis is kept, and the text of the feed is only shown beside it.
+/// - anything else: the own analysis, with the text of the feed beside it.
+pub fn analyze_with<Tz: TimeZone>(eps: &[(i64, Option<i64>, String)], declared: Option<&crate::feedparse::UpdateFreq>, now: i64, tz: &Tz) -> Rhythm {
+    let mut r = analyze(eps, now, tz);
+    let Some(u) = declared else { return r };
+    r.label = u.label.clone();
+    if u.complete {
+        r.source = "feed".into();
+        r.state = "complete".into();
+        r.next = 0;
+        return r;
+    }
+    let Some((p, until)) = declared_pattern(u, r.last, r.hour, tz) else { return r };
+    let own_pattern = !matches!(r.kind.as_str(), "" | "unknown" | "irregular");
+    if own_pattern && r.period > 0.0 && (r.period / p.period > 1.8 || p.period / r.period > 1.8) {
+        return r;
+    }
+    r.source = "feed".into();
+    r.kind = p.kind.into();
+    r.days = p.days.clone();
+    r.dom = p.dom;
+    r.hour = p.hour;
+    r.period = p.period;
+    r.until = until;
+    // (no episode yet: the first slot from today on)
+    let last = tz.timestamp_millis_opt(if r.last > 0 { r.last } else { now - DAY }).single().map(|d| d.date_naive());
+    let Some(last) = last else { return r };
+    let state = if r.state == "new_season" { "new_season" } else { "active" };
+    let (st, next) = if r.last > 0 { place_next(&p, last, now, tz, state) } else { (state, slot_after(&p, last, tz).unwrap_or(0)) };
+    r.state = st.into();
     r.next = next;
+    if until > 0 && (next == 0 || next > until) && until < now.max(next) {
+        r.state = "ended".into();
+        r.next = 0;
+    }
     r
 }
 
@@ -346,10 +480,13 @@ pub async fn update(core: &Arc<Core>, show: i64) -> Result<Rhythm> {
                 .query_map([show], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default())))?
                 .filter_map(|x| x.ok())
                 .collect::<Vec<_>>();
-            Ok(v)
+            let declared = crate::db::one::<String, _>(c, "SELECT update_freq FROM shows WHERE id=?", [show])?.unwrap_or_default();
+            Ok((v, declared))
         })
         .await?;
-    let r = analyze(&eps, now_ms(), &chrono::Local);
+    let (eps, declared) = eps;
+    let declared = serde_json::from_str::<crate::feedparse::UpdateFreq>(&declared).ok();
+    let r = analyze_with(&eps, declared.as_ref(), now_ms(), &chrono::Local);
     let text = serde_json::to_string(&r)?;
     core.db.write(move |c| crate::db::exec(c, "UPDATE shows SET rhythm=? WHERE id=?", rusqlite::params![text, show])).await?;
     Ok(r)
@@ -480,5 +617,51 @@ mod tests {
         eps.push((ms(2026, 1, 21, 9), None, String::new()));
         let r = analyze(&eps, ms(2026, 3, 2, 12), &Utc);
         assert_eq!(r.kind, "weekly");
+    }
+
+    /// A declared schedule (since 3.5.6)
+    fn uf(rrule: &str, dtstart: i64, complete: bool) -> crate::feedparse::UpdateFreq {
+        crate::feedparse::UpdateFreq { label: "Every Tuesday".into(), rrule: rrule.into(), dtstart, complete }
+    }
+
+    #[test]
+    fn declared_schedule() {
+        let tue = |m, d| (ms(2026, m, d, 7), None, String::new());
+        let eps = vec![tue(2, 17), tue(2, 24), tue(3, 3)];
+        // too few episodes for an own rhythm: the declared one counts - weekly on Tuesday at 7 (the hour of DTSTART)
+        let u = uf("FREQ=WEEKLY;BYDAY=TU", ms(2026, 1, 6, 7), false);
+        let r = analyze_with(&eps, Some(&u), ms(2026, 3, 5, 12), &Utc);
+        assert_eq!((r.source.as_str(), r.kind.as_str(), r.days.clone(), r.hour, r.state.as_str()), ("feed", "weekly", vec![1], Some(7), "active"));
+        assert_eq!(r.next, ms(2026, 3, 10, 7));
+        assert_eq!(r.label, "Every Tuesday");
+        // without BYDAY: the weekday of DTSTART; a DTSTART at midnight UTC has no hour
+        let r = analyze_with(&eps, Some(&uf("FREQ=WEEKLY", ms(2026, 1, 6, 0), false)), ms(2026, 3, 5, 12), &Utc);
+        assert_eq!((r.days.clone(), r.hour), (vec![1], None));
+        // finished podcast
+        let r = analyze_with(&eps, Some(&uf("", 0, true)), ms(2026, 3, 5, 12), &Utc);
+        assert_eq!((r.state.as_str(), r.next), ("complete", 0));
+        // the plan ended (UNTIL, or COUNT releases from DTSTART): the end of a season
+        let r = analyze_with(&eps, Some(&uf("FREQ=WEEKLY;BYDAY=TU;UNTIL=20260303", 0, false)), ms(2026, 3, 5, 12), &Utc);
+        assert_eq!((r.state.as_str(), r.next), ("ended", 0));
+        let mut eps10 = eps.clone();
+        eps10.push(tue(3, 10));
+        let r = analyze_with(&eps10, Some(&uf("FREQ=WEEKLY;COUNT=10", ms(2026, 1, 6, 7), false)), ms(2026, 3, 12, 12), &Utc);
+        assert_eq!(r.state, "ended");
+        // the podcast does not keep to its plan: a pause, as with the own analysis
+        let r = analyze_with(&eps, Some(&u), ms(2026, 4, 20, 12), &Utc);
+        assert_eq!((r.state.as_str(), r.next), ("pause", 0));
+        // the episodes clearly follow another rhythm (weekly, the feed says daily): the own analysis stays, the text beside it
+        let mon: Vec<_> = (0..8).map(|k| (ms(2026, 1, 5, 6) + k * 7 * DAY, None, String::new())).collect();
+        let r = analyze_with(&mon, Some(&uf("FREQ=DAILY", 0, false)), ms(2026, 2, 25, 12), &Utc);
+        assert_eq!((r.source.as_str(), r.kind.as_str(), r.label.as_str()), ("", "weekly", "Every Tuesday"));
+        // a rule the app does not understand: also the own analysis
+        let r = analyze_with(&mon, Some(&uf("FREQ=MONTHLY;BYDAY=1MO", 0, false)), ms(2026, 2, 25, 12), &Utc);
+        assert_eq!((r.source.as_str(), r.kind.as_str()), ("", "weekly"));
+        // weekdays and every two weeks
+        let r = analyze_with(&eps, Some(&uf("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR", 0, false)), ms(2026, 3, 3, 12), &Utc);
+        // (no DTSTART and too few episodes for a usual hour: noon)
+        assert_eq!((r.kind.as_str(), r.next), ("weekdays", ms(2026, 3, 4, 12)));
+        let r = analyze_with(&[tue(2, 24)], Some(&uf("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU", ms(2026, 2, 24, 7), false)), ms(2026, 2, 26, 12), &Utc);
+        assert_eq!((r.kind.as_str(), r.next), ("biweekly", ms(2026, 3, 10, 7)));
     }
 }

@@ -72,6 +72,19 @@ const MON0 = (() => { const d = new Date(); d.setUTCHours(6, 0, 0, 0); d.setUTCD
 const feed23 = () => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
 <title>Weekly show</title><description>Every Monday</description>${Array.from({ length: 8 }, (_, k) => `<item><title>Week ${8 - k}</title><guid>w-${k}</guid>
 <pubDate>${new Date(MON0 - k * 7 * 864e5).toUTCString()}</pubDate><enclosure url="http://127.0.0.1:${port}/a/23-${k}.wav" type="audio/wav" length="${AUDIO.length}"/></item>`).join('\n')}</channel></rss>`;
+// Feed 24 (since 3.5.6): the same weekly podcast, but it declares its schedule (<podcast:updateFrequency>) and offers its cover in three
+// sizes (<podcast:images>); the newest episode has the timed transcript of feed 22 (subtitles, read-along). Feed 25 declares itself
+// finished.
+const feed24 = () => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
+<title>Declared show</title><description>Every Monday, says the feed</description><itunes:image href="http://127.0.0.1:${port}/img/240.png"/>
+<podcast:updateFrequency rrule="FREQ=WEEKLY;BYDAY=MO" dtstart="${new Date(MON0 - 56 * 864e5).toISOString()}">Every Monday</podcast:updateFrequency>
+<podcast:images srcset="http://127.0.0.1:${port}/img/243.png 3000w, http://127.0.0.1:${port}/img/241.png 150w, http://127.0.0.1:${port}/img/242.png 600w"/>
+${Array.from({ length: 8 }, (_, k) => `<item><title>Declared ${8 - k}</title><guid>d-${k}</guid>
+<pubDate>${new Date(MON0 - k * 7 * 864e5).toUTCString()}</pubDate><enclosure url="http://127.0.0.1:${port}/a/24-${k}.wav" type="audio/wav" length="${AUDIO.length}"/>
+${k ? '' : `<podcast:transcript url="http://127.0.0.1:${port}/t/22.json" type="application/json"/>`}</item>`).join('\n')}</channel></rss>`;
+const feed25 = () => feed23().replace('<title>Weekly show</title>', '<title>Finished show</title><podcast:updateFrequency complete="true">Finished</podcast:updateFrequency>')
+  .replace('xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"', 'xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"')
+  .replaceAll('<guid>w-', '<guid>fin-').replaceAll('/a/23-', '/a/25-');
 const feed = (n) => `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
 <title>Test podcast ${n}</title><description>Feed ${n} of the test</description><itunes:author>Tester</itunes:author><language>de</language>
@@ -161,6 +174,8 @@ const server = http.createServer((req, res) => {
   else if (/^\/pa\/.*\.wav$/.test(req.url)) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': AUDIO.length }); res.end(AUDIO); }
   else if (req.url === '/f22.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed22()); }
   else if (req.url === '/f23.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed23()); }
+  else if (req.url === '/f24.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed24()); }
+  else if (req.url === '/f25.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed25()); }
   else if (req.url === '/t/22.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(TOC_JSON); }
   else if (req.url === '/f20.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed20()); }
   else if (req.url === '/f14.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); res.end(feed14()); }
@@ -440,7 +455,7 @@ try {
   assert.equal(await A.d.executeScript('return parseClock("1:02:03") + "," + parseClock("90") + "," + parseClock("x:1")'), '3723,90,null');
 
   step('own keyboard shortcuts');
-  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 30, 'all actions listed (8 more since 3.5.4, 1 since 3.5.5)');
+  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 32, 'all actions listed (8 more since 3.5.4, 1 since 3.5.5, 2 since 3.5.6)');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ keys: { bookmark: 'Shift+KeyM' } }).then(done);`);
   assert.equal((await call(A.d, 'settings.get')).keys.bookmark, 'Shift+KeyM', 'stored');
   const press = (code, key, shift) => A.d.executeScript(`document.body.focus(); document.dispatchEvent(new KeyboardEvent('keydown', { code: '${code}', key: '${key}', shiftKey: ${!!shift}, bubbles: true }))`);
@@ -1161,6 +1176,94 @@ try {
   assert.ok(rhText.startsWith('Weekly (') && rhText.includes('next episode expected:'), rhText);
   await call(A.d, 'shows.unsubscribe', r23.showId);
 
+  /* 5f14c2. (since 3.5.6) the schedule a feed declares comes first ('according to the podcast'); a finished podcast; covers in sizes */
+  step('declared schedule, covers in sizes');
+  const r24 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f24.xml`);
+  const rh24 = await call(A.d, 'shows.rhythm', r24.showId);
+  assert.deepEqual([rh24.source, rh24.kind, rh24.label, rh24.state], ['feed', 'weekly', 'Every Monday', 'active'], JSON.stringify(rh24));
+  assert.ok(Math.abs(rh24.next - (MON0 + 7 * 864e5)) <= 3600e3, 'next Monday: ' + new Date(rh24.next).toISOString());
+  await A.d.executeAsyncScript(`const done = arguments[0]; go({ name: 'show', id: ${r24.showId} }).then(() => setTimeout(done, 800));`);
+  const rh24Text = await A.d.executeScript(`return document.querySelector('.rhythm')?.textContent || ''`);
+  assert.ok(rh24Text.startsWith('Weekly (') && rh24Text.includes('(according to the podcast)'), rh24Text);
+  // (the lists: the smallest size of at least 480 pixels; the large cover for lock screen / CarPlay / Chromecast: at least 1000)
+  const show24 = await call(A.d, 'shows.get', r24.showId);
+  assert.equal(show24.image_url, `http://127.0.0.1:${port}/img/242.png`);
+  const eps24 = await call(A.d, 'eps.range', { kind: 'show', showId: r24.showId }, 0, 10);
+  assert.equal(eps24.length, 8);
+  assert.equal((await call(A.d, 'eps.get', eps24[0].id)).art_big, `http://127.0.0.1:${port}/img/243.png`);
+  const r25 = await call(A.d, 'shows.subscribe', `http://127.0.0.1:${port}/f25.xml`);
+  const rh25 = await call(A.d, 'shows.rhythm', r25.showId);
+  assert.deepEqual([rh25.source, rh25.state, rh25.next], ['feed', 'complete', 0], JSON.stringify(rh25));
+  assert.ok((await A.d.executeScript(`return rhythmText(${JSON.stringify(rh25)})`)).startsWith('Finished'));
+  await call(A.d, 'shows.unsubscribe', r25.showId);
+
+  /* 5f14c3. (since 3.5.6) subtitles and the read-along view from the timed transcript of the playing episode */
+  step('subtitles and read-along');
+  const ep24 = eps24[0];
+  await A.d.executeAsyncScript(`const done = arguments[0]; playEpisode(${ep24.id}).then(() => setTimeout(done, 1200));`);
+  assert.equal(await A.d.executeScript('return subs.has'), true, 'the episode has a transcript');
+  // (lines of at most 84 characters, each with its share of the section's time)
+  const cueInfo = await A.d.executeAsyncScript(`const done = arguments[0]; loadTranscript(${ep24.id}).then((tr) => { const c = cuesOf(tr);
+    done({ n: c.length, segs: tr.segments.length, max: Math.max(...c.map((x) => x.text.length)), ordered: c.every((x, i) => x.end >= x.start && (!i || x.start >= c[i - 1].start)) }); });`);
+  assert.ok(cueInfo.n > cueInfo.segs && cueInfo.max <= 84 && cueInfo.ordered, JSON.stringify(cueInfo));
+  await A.d.executeScript(`media.pause(); media.currentTime = 0.5; if (!subs.on) toggleSubs();`);
+  let subText = '';
+  for (let k = 0; k < 20 && !subText; k++) { await sleep(150); subText = await A.d.executeScript(`subsPaint(); return document.getElementById('stage-sub').textContent`); }
+  assert.ok(subText.startsWith('and then we said that Garden'), subText);
+  assert.equal(await A.d.executeScript(`return document.getElementById('stage-cc').getAttribute('aria-pressed')`), 'true');
+  await A.d.executeAsyncScript(`const done = arguments[0]; openReadAlong().then(() => setTimeout(done, 300));`);
+  // (the current line large, with the speaker above it)
+  assert.deepEqual(await A.d.executeScript(`const c = document.querySelector('.readalong .ra-line.cur');
+    return [c?.querySelector('.ra-sp')?.textContent, c && [...c.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('')]`), ['Host', subText]);
+  if (process.env.E2E_SHOTS) fs.writeFileSync(path.join(process.env.E2E_SHOTS, 'readalong.png'), await A.d.takeScreenshot(), 'base64');
+  // A+ makes it larger (setting subSize), a click on the next line moves there
+  await A.d.executeScript(`document.querySelector('.readalong .ra-big').click()`);
+  await sleep(300);
+  assert.equal((await call(A.d, 'settings.get')).subSize, 'l');
+  // (the test audio is only about two seconds long: the player goes as far as it can)
+  await A.d.executeAsyncScript(`const done = arguments[0]; media.play().catch(() => {}).then(() => { document.querySelector('.readalong .ra-line.cur + .ra-line').click(); media.pause(); setTimeout(done, 300); });`);
+  assert.ok(await A.d.executeScript(`return media.currentTime > 0.6`), 'a click on the next line');
+  await A.d.executeScript(fs.readFileSync(path.join(root, 'node_modules', 'axe-core', 'axe.min.js'), 'utf8') + '\n;return true');
+  const raIssues = await A.d.executeAsyncScript(`const done = arguments[arguments.length - 1];
+    axe.run(document.querySelector('.readalong'), { rules: { 'color-contrast': { enabled: false } } }).then((r) => done(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id + ': ' + v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')))).catch((e) => done(['axe error ' + e]));`);
+  assert.deepEqual(raIssues, [], 'read-along view: ' + raIssues.join(', '));
+  await A.d.executeScript(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  assert.equal(await A.d.executeScript('return !!document.querySelector(".readalong") || !!ra'), false, 'Escape closes it');
+  await A.d.executeAsyncScript(`const done = arguments[0]; toggleSubs(); saveSetting({ subSize: 'm' }).then(subsStyle).then(() => done());`);
+  assert.equal(await A.d.executeScript(`return document.getElementById('stage-sub').classList.contains('hidden')`), true);
+
+  /* 5f14c4. (since 3.5.6, both off by default) the automatic sleep timer in a time window (with 'Cancel'); Up Next downloaded ahead */
+  step('automatic sleep timer, Up Next downloaded ahead');
+  const def356 = await call(A.d, 'settings.get');
+  assert.deepEqual([def356.autoSleep, def356.qDlOn, def356.qDlN, def356.qDlWifi], [false, false, 3, true]);
+  await A.d.executeAsyncScript(`const done = arguments[0]; const hm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    saveSetting({ autoSleep: true, autoSleepFrom: hm(new Date(Date.now() - 3600e3)), autoSleepTo: hm(new Date(Date.now() + 3600e3)), sleepLast: 45 })
+      .then(() => { setSleep(null, true); media.pause(); return media.play(); }).catch(() => {}).then(() => setTimeout(done, 400));`);
+  assert.deepEqual(await A.d.executeScript(`return [state.sleep, document.querySelector('.auto-sleep span:nth-of-type(2)')?.textContent]`), [45, 'Sleep timer started automatically: 45 minutes']);
+  await A.d.executeScript(`document.querySelector('.auto-sleep button').click()`);
+  assert.deepEqual(await A.d.executeScript(`return [state.sleep, autoSleepSkip > Date.now(), !!document.querySelector('.auto-sleep')]`), [null, true, false]);
+  // cancelled: not again in this window
+  await A.d.executeAsyncScript(`const done = arguments[0]; media.pause(); media.play().catch(() => {}).then(() => setTimeout(done, 300));`);
+  assert.equal(await A.d.executeScript('return state.sleep'), null);
+  // the menu remembers the chosen timer
+  await A.d.executeAsyncScript(`const done = arguments[0]; media.pause(); chooseSleep('end'); setTimeout(done, 300);`);
+  assert.equal((await call(A.d, 'settings.get')).sleepLast, 'end');
+  await A.d.executeAsyncScript(`const done = arguments[0]; setSleep(null, true); saveSetting({ autoSleep: false }).then(() => done());`);
+  // Up Next: the first two episodes are downloaded by themselves, the third is not
+  await call(A.d, 'settings.set', { qDlOn: true, qDlN: 2, qDlWifi: false });
+  for (const e of [eps24[3], eps24[2], eps24[1]]) await call(A.d, 'queue.add', e.id, true);
+  let pre = [];
+  for (let k = 0; k < 60; k++) {
+    await sleep(250);
+    pre = await Promise.all([1, 2, 3].map(async (i) => (await call(A.d, 'eps.get', eps24[i].id)).dl_state || ''));
+    if (pre[0] === 'done' && pre[1] === 'done') break;
+  }
+  assert.deepEqual(pre, ['done', 'done', ''], 'the first two of Up Next');
+  await call(A.d, 'settings.set', { qDlOn: false });
+  for (const i of [1, 2, 3]) { await call(A.d, 'queue.remove', eps24[i].id); if (i < 3) await call(A.d, 'dl.remove', eps24[i].id); }
+  await A.d.executeScript('media.pause()');
+  await call(A.d, 'shows.unsubscribe', r24.showId);
+
   /* 5f14d. (since 3.5.5) reminders 'Listen later': the menu, the list in 'Saved', a due reminder (bar with 'Play'), removing; picture
      in picture (WebKitGTK has none: no button); quick actions (none waiting on the desktop) */
   step('reminders, picture in picture, quick actions');
@@ -1323,7 +1426,7 @@ try {
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yIcons: true, a11yMotion: true, a11yFocus: true, fontScale: 125 }).then(() => { applyA11y(); done(); });`);
   assert.equal(await A.d.executeScript('const c = document.documentElement.classList; return [c.contains("a11y-icons"), c.contains("a11y-motion"), c.contains("a11y-focus"), scrollMode()].join()'), 'true,true,true,auto');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ a11yIcons: false, a11yMotion: false, a11yFocus: false, fontScale: 100 }).then(() => { applyA11y(); done(); });`);
-  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 30, 'with the keys of the areas');
+  assert.equal(await A.d.executeScript('return keysSection().querySelectorAll(".key-btn").length'), 32, 'with the keys of the areas');
 
   step('sound: loudness and voices through Web Audio');
   await A.d.executeAsyncScript(`const done = arguments[0]; saveSetting({ audioLevel: true, voiceBoost: true }).then(() => { soundApply(); done(); });`);

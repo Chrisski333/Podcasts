@@ -884,7 +884,14 @@ pub async fn dispatch(core: &Arc<Core>, ch: &str, a: &[Value]) -> Result<Value> 
             .await?
         }
         "eps:get" => rd(core, move |c| {
-            row(c, "SELECT e.*, s.title AS show_title, s.image_url AS show_image, s.author AS show_author FROM episodes e JOIN shows s ON s.id=e.show_id WHERE e.id=?", [id])
+            // (art_big, since 3.5.6: the cover in a large size for Chromecast, the lock screen and CarPlay - the episode's, else the show's)
+            row(
+                c,
+                "SELECT e.*, s.title AS show_title, s.image_url AS show_image, s.author AS show_author,
+                   COALESCE(NULLIF(e.image_big, ''), e.image_url, NULLIF(s.image_big, ''), s.image_url, '') AS art_big
+                 FROM episodes e JOIN shows s ON s.id=e.show_id WHERE e.id=?",
+                [id],
+            )
         })
         .await?
         .unwrap_or(Value::Null),

@@ -227,10 +227,10 @@ pub async fn refresh_all(core: &Arc<Core>, force: bool, startup: bool) {
 }
 
 /// A resting podcast (since 3.5.5, see rhythm.rs): in a pause after its seasons or its rhythm, or without a rhythm and without a new
-/// episode for half a year
+/// episode for half a year; since 3.5.6 also one that its feed declares finished or whose declared plan has ended
 fn resting(rhythm: &str, now: i64) -> bool {
     let Ok(r) = serde_json::from_str::<crate::rhythm::Rhythm>(rhythm) else { return false };
-    r.state == "pause" || (matches!(r.kind.as_str(), "irregular" | "unknown") && r.last > 0 && now - r.last > 180 * 86_400_000)
+    matches!(r.state.as_str(), "pause" | "complete" | "ended") || (matches!(r.kind.as_str(), "irregular" | "unknown") && r.last > 0 && now - r.last > 180 * 86_400_000)
 }
 
 /// Updates around the expected release (since 3.5.5, see rhythm.rs; checked every 10 minutes, only while automatic updates are on): a

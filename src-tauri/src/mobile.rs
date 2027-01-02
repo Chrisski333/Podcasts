@@ -189,7 +189,7 @@ pub async fn library(core: &Arc<Core>) {
         let lists = core
             .db
             .read(|c| {
-                let cols = "e.id, e.title, e.duration, e.position, s.title AS show, COALESCE(e.image_url, s.image_url) AS art";
+                let cols = "e.id, e.title, e.duration, e.position, s.title AS show, COALESCE(NULLIF(e.image_big, ''), e.image_url, NULLIF(s.image_big, ''), s.image_url) AS art";
                 let queue = crate::db::rows(
                     c,
                     &format!("SELECT {cols} FROM queue q JOIN episodes e ON e.id = q.episode_id JOIN shows s ON s.id = e.show_id ORDER BY q.ord LIMIT 50"),

@@ -133,7 +133,8 @@ themselves, groups, notes, versions of an episode, soundbites, the mini player, 
 files and audio books, the table of contents from a transcript, rewinding after a pause, the Markdown export of notes, quotes (text and
 picture), Podping (from a local WebSocket server), the new keyboard shortcut actions, the sleep timer by chapters, own chapters (set,
 rename, delete, export, synchronised), the release rhythm of a weekly test feed, reminders 'Listen later' (set, due, removed), the
-picture in picture button, transcripts made on the device (with E2E_WHISPER_MODEL = path of
+picture in picture button, the declared schedule of a feed (<podcast:updateFrequency>, also 'finished'), covers in several sizes,
+subtitles and the read-along view, Up Next downloaded ahead and the automatic sleep timer (both off by default), transcripts made on the device (with E2E_WHISPER_MODEL = path of
 ggml-tiny.bin), the synchronisation of two devices through a folder and accessibility
 (axe-core checks every view, the settings, a menu and a window; real key presses for lists, menus and windows). On a server without
 a display run it with `xvfb-run npm run e2e`. Build the program first (`cd src-tauri && cargo build`): the interface is built into the
@@ -302,6 +303,30 @@ program, so a change in `ui/` needs a new build.
   before the usual hour until six hours after it; without a usual hour every two hours that day); podcasts on a break, and podcasts
   without a rhythm and without a new episode for half a year, are refreshed at most once a day by the automatic rounds. "Refresh all"
   and Podping still refresh everything at once.
+  **Declared schedule** (since 3.5.6; `<podcast:updateFrequency>`, column `shows.update_freq`): when a feed states its schedule, it
+  comes first ("Weekly (Monday) (according to the podcast)") and the own analysis is the check. Understood are the usual iCalendar
+  rules - daily, weekdays (`BYDAY=MO,TU,WE,TH,FR`), weekly and every two weeks with days, monthly, with `BYHOUR`, `UNTIL` and `COUNT`;
+  the hour comes from `BYHOUR`, else from `dtstart`. `complete="true"` shows "Finished" and a plan whose `UNTIL`/`COUNT` has passed
+  "Season over" (both get no next date and are refreshed like podcasts on a break). If the episodes clearly follow another rhythm
+  (the period differs by more than 1.8 times) or the feed's rule is not understood, the own analysis stays and the feed's text is
+  shown beside it; if the podcast is overdue as above, it is shown as on a break.
+- **Subtitles and read-along** (since 3.5.6; settings `subSize` and `subPos`, per device): made from the timed transcript of the
+  playing episode - its sections are split into lines of at most 84 characters (at the ends of sentences, else after commas, else
+  between words) that share the section's time by their length. The video window has a "Subtitles" button (kept per device) that
+  shows them over the video (small and large window, full screen); the "Read along" button in the bar of the transcript opens a view
+  over the whole window with the current line large and the lines around it, a click on a line plays from there, with play/pause,
+  back and A−/A+. Size (small to very large) and place (bottom or top) under Settings → Podcasts; both can get keyboard shortcuts.
+- **Covers in the right size** (since 3.5.6; `<podcast:images srcset>` and `<podcast:image width purpose>`, columns `image_big`):
+  the lists get the smallest offered size of at least 480 pixels (the width of the cover cache), the lock screen, CarPlay and
+  Chromecast the smallest of at least 1000 pixels; feeds without sizes keep using their `itunes:image`.
+- **Up Next downloaded ahead** (since 3.5.6; settings `qDlOn` - off by default -, `qDlN` and `qDlWifi`, per device;
+  `downloads::queue_prefetch`): the first 1-10 episodes of Up Next are downloaded whenever Up Next changes and every minute, by
+  default only over connections that are not metered. Each episode is fetched ahead only once per run of the program, so a download
+  deleted by hand does not come back at once; played episodes are deleted by the usual download rules.
+- **Automatic sleep timer** (since 3.5.6; settings `autoSleep` - off by default -, `autoSleepFrom`/`autoSleepTo`, `sleepLast`):
+  playback that starts in the chosen window (22:00-06:00 by default, may span midnight) while no timer runs starts the timer chosen
+  last in the sleep timer menu (30 minutes until one was chosen). A bar at the bottom says so for 12 seconds and offers "Cancel",
+  which keeps it off until the end of the window.
 - **Equalizer** (since 3.5.1; settings `eq` - a preset, `off` by default - and `eqBands`, both per device): Settings → Podcasts →
   Playback offers the presets "Clearer speech", "Less bass", "More bass", "Headphones" and "Small speakers" and five sliders (low shelf
   100 Hz, peaks at 300 Hz, 1 kHz and 3 kHz, high shelf 8 kHz; -12 to +12 dB each) - moving one makes the curve the own one ("Custom").
@@ -624,7 +649,7 @@ src-tauri/src/
   feedparse.rs        reading RSS/Atom feeds and OPML files (tolerant of malformed XML)
   feeds.rs            loading and storing feeds (network, encoding, duplicates, moved/unreachable feeds)
   updater.rs          updating podcasts, notices of new episodes
-  downloads.rs        downloads and download rules
+  downloads.rs        downloads and download rules, Up Next downloaded ahead (since 3.5.6)
   netkind.rs          kind of the internet connection (metered or not)
   directory.rs        Apple directory and Podcast Index (charts, search, trends)
   home.rs             the sections of 'Recommendations'
@@ -643,7 +668,7 @@ src-tauri/src/
   podping.rs          Podping: WebSocket stream of feed updates, refreshing the podcasts it names
   carplay.rs          CarPlay (iOS): lists and player state to the Swift part, its actions to the UI
   mychapters.rs       own chapters: cleaning, saving, Podcasting 2.0 chapter file
-  rhythm.rs           release rhythm: patterns, seasons and breaks, expected next episode
+  rhythm.rs           release rhythm: patterns, seasons and breaks, expected next episode, the schedule a feed declares (since 3.5.6)
   reminders.rs        reminders 'Listen later' (checked every minute)
   shortcuts.rs        quick actions of the app icon and Siri suggestions (Android/iOS)
   whisper.rs          transcripts made on this device: models, queue, decoding, speech recognition

@@ -51,12 +51,15 @@
       <span id="stage-title"></span>
       <span class="grow"></span>
       <button id="stage-size" data-title="stage.size"></button>
+      <button id="stage-cc" data-title="stage.subs" aria-pressed="false"></button>
       <button id="stage-pip" data-title="pip.title"></button>
       <button id="stage-full" data-title="stage.full"></button>
       <button id="stage-close" data-title="stage.close"></button>
     </div>
     <!-- The only media element: plays audio and video (preload=metadata: only preloads the header data) -->
     <video id="media" playsinline preload="metadata" x-webkit-airplay="allow"></video>
+    <!-- Subtitles made from the transcript (since 3.5.6, see 'Subtitles and read-along' in app.js) -->
+    <div id="stage-sub" class="hidden" aria-live="off"></div>
   </div>
 
   <!-- Player bar: skip buttons and play on the left, cover/title/progress in the middle, speed, sleep timer, video, queue, volume on the right -->

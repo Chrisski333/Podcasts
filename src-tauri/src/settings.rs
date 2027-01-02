@@ -51,12 +51,17 @@ const DL_GB: [i64; 8] = [0, 1, 2, 5, 10, 20, 50, 100];
 
 /// Settings that are synchronised across devices if syncSettings is on. Not synchronised are the ones that belong to a device: folders
 /// (downloads, synchronisation), parallel downloads (depends on the connection), the device id and the times of the last updates.
-pub const SYNCED: [&str; 35] = [
+pub const SYNCED: [&str; 38] = [
     "lang", "theme", "accent", "accentChosen", "skipBack", "skipFwd", "interval", "onStart", "autoDeleteDl", "discoverOn", "latestRange",
     "confirmUnsub", "notifyNew", "notifyDl", "notifyNext", "stats", "updateCheck", "homeOn", "recExternal", "dirSource", "startView",
     "autoDeleteDays", "historyOn", "histClear", "reviewHide", "trIndex", "audioLevel", "voiceBoost", "sleepFade", "sleepShake", "podroll",
-    "queueMax", "queueDl", "autoToc", "autoRewind",
+    "queueMax", "queueDl", "autoToc", "autoRewind", "autoSleep", "autoSleepFrom", "autoSleepTo",
 ];
+
+/// Numbers of episodes of 'Up next' that may be downloaded ahead (qDlN)
+const QDL_N: [i64; 5] = [1, 2, 3, 5, 10];
+/// Sizes of the subtitles and the read-along view (subSize)
+const SUB_SIZES: [&str; 4] = ["s", "m", "l", "xl"];
 
 /// The presets of the equalizer (see 'Sound' in app.js, which holds their curves): off, clearer speech, less bass, more bass, headphones,
 /// small speakers, and the own curve of eqBands
@@ -104,6 +109,12 @@ pub const EQ_PRESETS: [&str; 7] = ["off", "voice", "lessBass", "moreBass", "head
 ///   language code), and whether new downloads of episodes without a transcript are transcribed by themselves (off by default); per device
 /// - eq / eqBands: the equalizer (since 3.5.1, see EQ_PRESETS; 'off' by default) and the own curve (5 bands at 100 Hz, 300 Hz, 1 kHz,
 ///   3 kHz and 8 kHz in dB, -12 to +12, used with 'custom'); per device (the right sound depends on the speakers or headphones)
+/// - qDlOn / qDlN / qDlWifi (since 3.5.6): download the first qDlN episodes of 'Up next' ahead (off by default; 3; only over connections
+///   that are not metered, on by default); per device (see downloads::queue_prefetch)
+/// - autoSleep / autoSleepFrom / autoSleepTo / sleepLast (since 3.5.6): start the sleep timer by itself when playback starts between these
+///   times ('HH:MM', may span midnight; off by default) with the value last chosen (minutes, 'end' or 'ch1'-'ch3'; 30 until one was chosen)
+/// - subSize / subPos (since 3.5.6): size ('s', 'm', 'l', 'xl') and place ('bottom', 'top') of the subtitles of videos and of the
+///   read-along view made from the transcript; per device
 /// - tray / closeToTray: the icon in the system tray / menu bar (see update_tray in platform.rs, desktop only; on by default) and whether
 ///   closing the window keeps the program running there (Windows/Linux; off by default); per device
 pub fn defaults() -> Map<String, Value> {
@@ -117,6 +128,8 @@ pub fn defaults() -> Map<String, Value> {
         "lastRefresh": 0, "prevRefresh": 0, "historyOn": true, "histClear": 0, "reviewHide": 0,
         "trIndex": true, "audioLevel": false, "voiceBoost": false, "sleepFade": false, "sleepShake": false, "autoRewind": true, "podping": true,
         "autoBackup": false, "keys": {}, "eq": "off", "eqBands": [0, 0, 0, 0, 0], "tray": true, "closeToTray": false, "altPref": "feed", "trModel": "", "trLang": "auto", "trAuto": false,
+        "qDlOn": false, "qDlN": 3, "qDlWifi": true, "autoSleep": false, "autoSleepFrom": "22:00", "autoSleepTo": "06:00", "sleepLast": 30,
+        "subSize": "m", "subPos": "bottom",
         "fontScale": 100, "a11yFocus": false, "a11yContrast": false, "a11yIcons": false, "a11yMotion": false, "toastLong": false
     });
     v.as_object().unwrap().clone()
@@ -257,7 +270,8 @@ impl Settings {
         }
         for k in ["stats", "accentChosen", "onStart", "autoDeleteDl", "discoverOn", "confirmUnsub", "notifyNew", "notifyDl", "notifyNext",
             "syncSettings", "updateCheck", "updateAuto", "a11yFocus", "a11yContrast", "a11yIcons", "a11yMotion", "toastLong", "homeOn", "historyOn", "dlNoMetered", "dlTimeOn", "recExternal", "podroll", "trIndex", "audioLevel", "voiceBoost",
-            "autoToc", "autoRewind", "podping", "sleepFade", "queueDl", "sleepShake", "autoBackup", "trAuto", "tray", "closeToTray"]
+            "autoToc", "autoRewind", "podping", "sleepFade", "queueDl", "sleepShake", "autoBackup", "trAuto", "tray", "closeToTray",
+            "qDlOn", "qDlWifi", "autoSleep"]
         {
             if let Some(v) = bool_of(k) {
                 set(k, json!(v));
@@ -303,13 +317,28 @@ impl Settings {
         if let Some(v) = int_of("queueMax").filter(|v| QUEUE_MAX.contains(v)) {
             set("queueMax", json!(v));
         }
+        if let Some(v) = int_of("qDlN").filter(|v| QDL_N.contains(v)) {
+            set("qDlN", json!(v));
+        }
+        if let Some(v) = str_of("subSize").filter(|v| SUB_SIZES.contains(v)) {
+            set("subSize", json!(v));
+        }
+        if let Some(v) = str_of("subPos").filter(|v| *v == "bottom" || *v == "top") {
+            set("subPos", json!(v));
+        }
+        // (the last sleep timer: minutes 1-600, or 'end' / 'ch1'-'ch3')
+        if let Some(v) = int_of("sleepLast").filter(|v| (1..=600).contains(v)) {
+            set("sleepLast", json!(v));
+        } else if let Some(v) = str_of("sleepLast").filter(|v| ["end", "ch1", "ch2", "ch3"].contains(v)) {
+            set("sleepLast", json!(v));
+        }
         if let Some(v) = int_of("dlKeepN").filter(|v| DL_KEEP.contains(v)) {
             set("dlKeepN", json!(v));
         }
         if let Some(v) = int_of("dlMaxGB").filter(|v| DL_GB.contains(v)) {
             set("dlMaxGB", json!(v));
         }
-        for k in ["dlFrom", "dlTo"] {
+        for k in ["dlFrom", "dlTo", "autoSleepFrom", "autoSleepTo"] {
             if let Some(v) = str_of(k).filter(|v| hhmm(v)) {
                 set(k, json!(v));
             }

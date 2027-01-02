@@ -547,6 +547,46 @@ pub fn auto_download(core: &Arc<Core>, ids: Vec<i64>) {
     tauri::async_runtime::spawn(async move { pump_pending(&me).await });
 }
 
+/* ---------- Downloading 'Up next' ahead (since 3.5.6, setting qDlOn; off by default) ---------- */
+// The first qDlN episodes of 'Up next' are downloaded by themselves, so that they play without a connection; with qDlWifi only over a
+// connection that is not metered (else they wait - checked every minute and whenever 'Up next' changes). Played ones are deleted by the
+// usual rules (autoDeleteDl / autoDeleteDays). An episode is fetched ahead only once per run of the program: one whose download the user
+// deleted is not fetched again at once. Live broadcasts and local files are left out.
+
+/// Episodes this run of the program already fetched ahead
+static PREFETCHED: std::sync::Mutex<BTreeSet<i64>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// Downloads the first episodes of 'Up next' ahead if the setting is on and the connection allows it
+pub async fn queue_prefetch(core: &Arc<Core>) {
+    let (on, n, wifi) = {
+        let s = core.set();
+        (s.b("qDlOn"), s.i("qDlN").clamp(1, 10), s.b("qDlWifi"))
+    };
+    if !on || (wifi && crate::netkind::connection_kind().await == "metered") {
+        return;
+    }
+    let ids: Vec<i64> = core
+        .db
+        .read(move |c| {
+            let list = rows(
+                c,
+                "SELECT e.id, e.dl_state FROM queue q JOIN episodes e ON e.id = q.episode_id JOIN shows s ON s.id = e.show_id
+                 WHERE s.feed_url NOT LIKE 'local:%' ORDER BY q.ord LIMIT ?",
+                [n],
+            )?;
+            Ok(list.iter().filter(|r| db::s(r, "dl_state").is_empty()).map(|r| db::i(r, "id")).collect())
+        })
+        .await
+        .unwrap_or_default();
+    let fresh: Vec<i64> = {
+        let mut done = lock(&PREFETCHED);
+        ids.into_iter().filter(|id| done.insert(*id)).collect()
+    };
+    for id in fresh {
+        start(core, id).await;
+    }
+}
+
 /// Starts the waiting automatic downloads if nothing blocks them
 pub async fn pump_pending(core: &Arc<Core>) {
     if pending_count(core) == 0 || core.dl.pumping.swap(true, Ordering::SeqCst) {

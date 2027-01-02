@@ -285,7 +285,11 @@ pub fn run() {
             // Download rules: 20 seconds after the start and every 10 minutes; waiting automatic downloads are checked every minute
             later(&core, 20, |c| async move { downloads::apply_rules(&c).await });
             every(&core, 600, |c| async move { downloads::apply_rules(&c).await });
-            every(&core, 60, |c| async move { downloads::pump_pending(&c).await });
+            every(&core, 60, |c| async move {
+                downloads::pump_pending(&c).await;
+                // (since 3.5.6: 'Up next' downloaded ahead, see downloads::queue_prefetch)
+                downloads::queue_prefetch(&c).await;
+            });
             // gpodder: checked every minute whether a round is due
             every(&core, 60, |c| async move { c.sync.gp.tick(&c).await });
             // Automatic backups (if switched on): checked 2 minutes after the start, then every 6 hours (one a week, see backup.rs)

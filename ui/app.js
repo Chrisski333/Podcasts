@@ -130,6 +130,10 @@ const ICONS = {
   warn: '<path d="M12 2.6 22.8 21.4H1.2Z" fill="currentColor" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="M12 9v5.8" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="12" cy="18.1" r="1.5" fill="#fff"/>',
   sliders: `<path ${S} d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle ${S} cx="15" cy="7" r="2"/><circle ${S} cx="9" cy="17" r="2"/>`,
   menu: `<path ${S} d="M4 6.5h16M4 12h16M4 17.5h16"/>`,
+  // Subtitles (since 3.5.6): a screen with two lines of text
+  cc: `<rect ${S} x="3" y="5" width="18" height="14" rx="2.5"/><path ${S} d="M7 12.5h5M14.5 12.5H17M7 15.5h3M12.5 15.5H17"/>`,
+  // Read-along view (since 3.5.6): large and small lines of text
+  readalong: `<path ${S} d="M4 6h10M4 11.5h16M4 17h12"/><path ${S} stroke-width="2.6" d="M4 11.5h16"/>`,
   gear: `<path ${S} d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle ${S} cx="12" cy="12" r="3"/>`,
 };
 // SVG text of an icon in the desired size
@@ -2702,6 +2706,42 @@ function armSleep(ms) {
   sleepTimer = setTimeout(fade ? startFade : sleepFire, Math.max(0, ms - fade));
 }
 // The timer has run out: pause, restore the volume
+// A timer chosen by the user in the menu: set, and remembered as the one the automatic sleep timer starts (since 3.5.6, see autoSleep)
+function chooseSleep(v) {
+  setSleep(v);
+  if (v && SET.sleepLast !== v) saveSetting({ sleepLast: v });
+}
+// The name of a timer value (minutes, 'end', 'ch1'-'ch3') for the settings and the notice of the automatic sleep timer
+const sleepName = (v) => (v === 'end' ? t('sleep.end') : v === 'ch1' ? t('sleep.chapter') : typeof v === 'string' && v.startsWith('ch') ? t('sleep.chapters', { n: +v.slice(2) }) : t('sleep.min', { n: +v || 30 }));
+// Is the time of day (now) between two times 'HH:MM' (the span may cross midnight; equal times = the whole day)?
+function inTimeWindow(from, to, d = new Date()) {
+  const m = (s) => { const [a, b] = String(s || '0:0').split(':').map(Number); return (a || 0) * 60 + (b || 0); };
+  const now = d.getHours() * 60 + d.getMinutes(), f = m(from), e = m(to);
+  return f === e || (f < e ? now >= f && now < e : now >= f || now < e);
+}
+// Automatic sleep timer (since 3.5.6, setting autoSleep; off by default): when playback starts between autoSleepFrom and autoSleepTo and
+// no timer runs, the timer chosen last (sleepLast) starts by itself. A notice at the bottom says so and offers 'Cancel' (shown for 12
+// seconds); a cancelled automatic timer does not start again for the rest of that night (autoSleepSkip: until the end of the window).
+let autoSleepSkip = 0, autoSleepBar = null;
+function autoSleep() {
+  if (!SET.autoSleep || state.sleep || !state.ep || state.ep.live || Date.now() < autoSleepSkip) return;
+  if (!inTimeWindow(SET.autoSleepFrom, SET.autoSleepTo)) return;
+  const v = SET.sleepLast || 30;
+  setSleep(v, true);
+  if (autoSleepBar) autoSleepBar.remove();
+  const bar = autoSleepBar = h('div', { class: 'sleep-fade auto-sleep', role: 'status' }, ic('moon', 16), h('span', null, t('sleep.auto', { v: sleepName(v) })),
+    h('button', { class: 'btn sm', onclick: () => {
+      setSleep(null, true); bar.remove(); toast(t('sleep.autoOff'));
+      // (until the end of the window: the next time 'to' comes)
+      const [a, b] = String(SET.autoSleepTo || '06:00').split(':').map(Number), end = new Date(); end.setHours(a || 0, b || 0, 0, 0);
+      if (end <= new Date()) end.setDate(end.getDate() + 1);
+      autoSleepSkip = end.getTime();
+    } }, t('info.cancel')));
+  document.body.append(bar);
+  if (typeof announce === 'function') announce(t('sleep.auto', { v: sleepName(v) }), false);
+  setTimeout(() => { bar.remove(); if (autoSleepBar === bar) autoSleepBar = null; }, SET.toastLong ? 25000 : 12000);
+}
+media.addEventListener('play', autoSleep);
 function sleepFire() {
   state.wantPlay = false; media.pause(); setSleep(null, true); toast(t('sleep.fired'));
 }
@@ -2755,11 +2795,11 @@ el.sleep.onclick = () => {
   // (chapters of the playing episode: the end of this chapter, and after 2 / 3 chapters while there are that many left)
   const list = state.ep && !state.ep.live ? state.chapters : [], at = chapterAt(list, media.currentTime);
   const chItems = list.length ? [1, 2, 3].filter((n) => n === 1 || at + n <= list.length)
-    .map((n) => ({ label: (n === 1 ? t('sleep.chapter') : t('sleep.chapters', { n })) + (state.sleep === 'ch' + n ? '  ✓' : ''), run: () => setSleep('ch' + n) })) : [];
+    .map((n) => ({ label: (n === 1 ? t('sleep.chapter') : t('sleep.chapters', { n })) + (state.sleep === 'ch' + n ? '  ✓' : ''), run: () => chooseSleep('ch' + n) })) : [];
   const items = [
     ...(running ? [{ label: t('sleep.left', { n: Math.max(1, Math.ceil((sleepEnd - Date.now()) / 60000)) }) + ' · ' + t('sleep.extend', { n: SLEEP_EXTEND }), icon: 'plus', run: sleepExtend }, '-'] : []),
-    { label: t('sleep.off'), run: () => setSleep(null) }, ...[5, 15, 30, 45, 60].map((m) => ({ label: t('sleep.min', { n: m }), run: () => setSleep(m) })),
-    { label: t('sleep.end') + (state.sleep === 'end' ? '  ✓' : ''), run: () => setSleep('end') }, ...(chItems.length ? ['-', ...chItems] : [])];
+    { label: t('sleep.off'), run: () => setSleep(null) }, ...[5, 15, 30, 45, 60].map((m) => ({ label: t('sleep.min', { n: m }), run: () => chooseSleep(m) })),
+    { label: t('sleep.end') + (state.sleep === 'end' ? '  ✓' : ''), run: () => chooseSleep('end') }, ...(chItems.length ? ['-', ...chItems] : [])];
   popup(r.left - 80, r.top - (running ? 310 : 250) - chItems.length * 36 - (chItems.length ? 10 : 0), items);
 };
 // The 'Up next' button opens the queue
@@ -2916,6 +2956,9 @@ const KEY_ACTIONS = [
   ['mute', '', () => { media.muted = !media.muted; toast(t(media.muted ? 'keys.muted' : 'keys.unmuted')); }],
   ['sleep', '', () => el.sleep.click()],
   ['search', '', () => menuCommand('search')],
+  // (since 3.5.6, without keys until the user assigns some) subtitles of the video, read-along view
+  ['subs', '', () => toggleSubs()],
+  ['readAlong', '', () => (ra ? closeReadAlong() : openReadAlong())],
   // rating of the episode in the player (since 3.4.0, without keys until the user assigns some); rate0 removes the rating
   ...[1, 2, 3, 4, 5, 0].map((n) => ['rate' + n, '', () => { if (state.ep && !state.ep.live) setRating(state.ep, n); }]),
   // accessibility (a11y.js): F6 = next area (sidebar, content, player); jump to the player
@@ -3272,13 +3315,23 @@ function rhythmWhen(ms, withTime) {
 // Length of a break: in weeks up to two months, else in months
 const breakText = (days) => (days < 60 ? t('rh.weeks', { n: Math.max(1, Math.round(days / 7)) }) : t('rh.months', { n: Math.round(days / 30.44) }));
 // The text of a rhythm (see rhythm::Rhythm), '' if there is nothing to say
+// Since 3.5.6 with the schedule the feed declares (rhythm.source 'feed': marked 'according to the podcast'; its text beside the own
+// analysis when that was kept), a finished podcast ('complete') and a declared plan that has ended ('ended', e.g. a season)
 function rhythmText(r) {
-  if (!r || !r.kind || r.kind === 'unknown') return '';
-  if (r.kind === 'irregular') return [t('rh.irregular'), r.last ? t('rh.last', { d: rhythmWhen(r.last, false) }) : ''].filter(Boolean).join(' · ');
+  if (!r) return '';
+  const declared = r.label && r.source !== 'feed' ? t('rh.declared', { l: r.label }) : '';
+  if (r.state === 'complete') return [t('rh.complete'), r.last ? t('rh.last', { d: rhythmWhen(r.last, false) }) : ''].filter(Boolean).join(' · ');
+  if (!r.kind || r.kind === 'unknown') return declared;
+  if (r.kind === 'irregular') return [t('rh.irregular'), r.last ? t('rh.last', { d: rhythmWhen(r.last, false) }) : '', declared].filter(Boolean).join(' · ');
   const days = listFmt((r.days || []).map(wdName));
   const kind = { daily: t('rh.daily'), weekdays: t('rh.weekdays'), weekly: t('rh.weekly', { d: days }), biweekly: t('rh.biweekly', { d: days }),
     monthly: r.dom ? t('rh.monthlyDay', { n: r.dom }) : t('rh.monthly') }[r.kind] || '';
-  const parts = [kind];
+  const parts = [r.source === 'feed' ? t('rh.byFeed', { k: kind }) : kind];
+  if (r.state === 'ended') {
+    parts.push(t('rh.ended', { d: rhythmWhen(r.until, false) }));
+    if (r.last) parts.push(t('rh.last', { d: rhythmWhen(r.last, false) }));
+    return parts.join(' · ');
+  }
   if (r.hour != null && r.state !== 'pause') parts.push(t('rh.hour', { t: hourText(r.hour) }));
   if ((r.breaks || []).length && r.state !== 'pause') parts.push(t('rh.seasons'));
   const withTime = r.hour != null;
@@ -3288,6 +3341,7 @@ function rhythmText(r) {
   } else if (r.state === 'due') parts.push(t('rh.due', { d: rhythmWhen(r.next, withTime) }));
   else if (r.state === 'new_season' && r.next) parts.push(t('rh.newSeason', { d: rhythmWhen(r.next, withTime) }));
   else if (r.next) parts.push(t('rh.next', { d: rhythmWhen(r.next, withTime) }));
+  if (declared) parts.push(declared);
   return parts.filter(Boolean).join(' · ');
 }
 function rhythmRow(s) {
@@ -3359,12 +3413,14 @@ const chapterAt = (list, t) => { let i = -1; for (let k = 0; k < list.length; k+
 async function refreshExtras() {
   const e = state.ep;
   state.chapters = []; state.epMarks = []; chapIdx = -1; paintChapters();
+  subsPrepare(e, false);
   if (e && !e.live) { markBtn.removeAttribute('disabled'); refreshEpMarks(); } else markBtn.setAttribute('disabled', '');
   el.chap.disabled = el.trans.disabled = true;
   if (!e || e.live) return;
   const x = await loadExtras(e.id);
   if (state.ep !== e || !x) return;
   el.trans.disabled = !x.transcript;
+  subsPrepare(e, !!x.transcript);
   // (since 3.5.5 the chapters button is always usable: without chapters the panel offers to set own ones, see chapterTools)
   el.chap.disabled = false;
   if (x.chapters || x.maybeChapters) {
@@ -3773,6 +3829,164 @@ function openClip(e) {
   startIn.focus();
 }
 
+/* ================= Subtitles and read-along (since 3.5.6) ================= */
+// Both are made from the timed transcript of the playing episode. Its sections (see transcript.rs: up to about 30 seconds) are split by
+// cuesOf into lines of at most SUB_MAX characters - at the end of a sentence, else after a comma, else between words - and each line gets
+// a share of its section's time by its length (the transcript sent to the UI has no times of single words).
+//  - Subtitles: over the video (#stage-sub). The button 'Subtitles' in the title bar of the video switches them (kept per device in the
+//    browser storage, 'subsOn'); it is usable when the episode has a transcript (an untimed one gives a notice). Place: setting subPos.
+//  - Read-along: a view over the whole window with the current line large and two lines before and three after it smaller, for audio
+//    episodes above all; a click on a line plays from there; play/pause and back below; Escape or the close button ends it. Opened with
+//    the button in the bar of the transcript or a keyboard shortcut (keys.a.readAlong). It follows a change of the episode.
+// Size of both: setting subSize (s, m, l, xl; CSS variable --subk, also changed with A− / A+ in the read-along view).
+const SUB_MAX = 84, SUB_SIZES = ['s', 'm', 'l', 'xl'], SUB_K = { s: 0.8, m: 1, l: 1.3, xl: 1.7 };
+const cueCache = new WeakMap(); // transcript -> lines
+// Splits the text of a section into lines (see above)
+function splitLine(text) {
+  const out = []; let rest = String(text || '').replace(/\s+/g, ' ').trim();
+  while (rest.length > SUB_MAX) {
+    const head = rest.slice(0, SUB_MAX + 1);
+    let cut = -1;
+    // (the last end of a sentence / comma / space in the line, but not in its first third - else the line would be very short)
+    for (const re of [/[.!?…]["»”]?(?=\s)/g, /[,;:–—](?=\s)/g, /\s/g]) {
+      for (let m; (m = re.exec(head));) if (m.index >= SUB_MAX * 0.35) cut = m.index + m[0].trim().length;
+      if (cut > 0) break;
+    }
+    if (cut <= 0) cut = SUB_MAX;
+    out.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+// The lines of a timed transcript [{ start, end, text, speaker }] (cached per transcript)
+function cuesOf(tr) {
+  if (!tr || !tr.timed) return [];
+  let cues = cueCache.get(tr);
+  if (cues) return cues;
+  cues = [];
+  const segs = tr.segments.filter((s) => s.start != null && s.text);
+  segs.forEach((sg, i) => {
+    const next = segs[i + 1];
+    // (the end: that of the section, else the start of the next one, else a reading time by the length)
+    let end = sg.end != null && sg.end > sg.start ? sg.end : next ? next.start : sg.start + Math.max(3, sg.text.length / 15);
+    if (next && end > next.start) end = Math.max(sg.start + 0.5, next.start);
+    const parts = splitLine(sg.text), total = parts.reduce((n, p) => n + p.length, 0) || 1;
+    let at = sg.start;
+    for (const p of parts) { const d = ((end - sg.start) * p.length) / total; cues.push({ start: at, end: at + d, text: p, speaker: sg.speaker || '' }); at += d; }
+  });
+  cueCache.set(tr, cues);
+  return cues;
+}
+// Index of the line at time tm (-1 before the first one)
+function cueAt(cues, tm) {
+  let lo = 0, hi = cues.length - 1, i = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (cues[mid].start <= tm + 0.1) { i = mid; lo = mid + 1; } else hi = mid - 1; }
+  return i;
+}
+const subs = { on: (() => { try { return localStorage.getItem('subsOn') === '1'; } catch { return false; } })(), id: 0, has: false, cues: null, idx: -2 };
+const subBox = $('#stage-sub'), ccBtn = $('#stage-cc');
+setIcon('#stage-cc', 'cc', 16);
+// Size and place of the subtitles and the read-along view from the settings
+function subsStyle() {
+  document.documentElement.style.setProperty('--subk', String(SUB_K[SET.subSize] || 1));
+  subBox.classList.toggle('top', SET.subPos === 'top');
+}
+// A new episode (has = it has a transcript): the button, the lines (loaded when the subtitles or the read-along view need them)
+function subsPrepare(e, has) {
+  const id = e && !e.live ? e.id : 0;
+  if (id !== subs.id) { subs.id = id; subs.cues = null; subs.idx = -2; }
+  subs.has = !!id && has;
+  ccBtn.disabled = !subs.has;
+  ccBtn.classList.toggle('on', subs.on && subs.has); ccBtn.setAttribute('aria-pressed', String(subs.on && subs.has));
+  if (subs.has && (subs.on || ra)) subsLoad().then(() => { subsPaint(); if (ra && ra.id !== subs.id) openReadAlong(); });
+  else { subsPaint(); if (ra && ra.id !== id && !has && id) closeReadAlong(); }
+}
+// Loads the lines of the playing episode (none: an empty list)
+async function subsLoad() {
+  const id = subs.id;
+  if (!id || subs.cues) return subs.cues || [];
+  const tr = await loadTranscript(id);
+  if (subs.id === id) subs.cues = cuesOf(tr);
+  return subs.cues || [];
+}
+// Shows the line at the current time (subtitles and read-along view)
+function subsPaint() {
+  const cues = subs.cues || [], i = cueAt(cues, media.currentTime), cue = cues[i];
+  // (after the end of a line nothing is shown until the next one - pauses in the speech stay empty)
+  const show = subs.on && subs.has && cue && media.currentTime <= cue.end + 0.6 ? cue.text : '';
+  if (subBox.textContent !== show) subBox.textContent = show;
+  subBox.classList.toggle('hidden', !show);
+  if (ra && ra.id === subs.id && i !== ra.idx) paintReadAlong(i);
+}
+['timeupdate', 'seeked'].forEach((ev) => media.addEventListener(ev, () => { if ((subs.on && subs.has) || ra) subsPaint(); }));
+// The button in the title bar of the video
+function toggleSubs() {
+  if (!subs.has) { toast(t('ra.none')); return; }
+  subs.on = !subs.on;
+  try { localStorage.setItem('subsOn', subs.on ? '1' : '0'); } catch {}
+  ccBtn.classList.toggle('on', subs.on); ccBtn.setAttribute('aria-pressed', String(subs.on));
+  if (subs.on) subsLoad().then((cues) => { if (!cues.length) toast(t('ra.none')); subsPaint(); });
+  else subsPaint();
+}
+ccBtn.onclick = toggleSubs;
+// Read-along view (see above); ra = { id, view, lines, idx } while it is open
+let ra = null;
+async function openReadAlong() {
+  const e = state.ep;
+  if (!e || e.live) { toast(t('ra.none')); return; }
+  const id = e.id;
+  if (subs.id !== id) subsPrepare(e, true);
+  const cues = await subsLoad();
+  if (!state.ep || state.ep.id !== id) return;
+  if (!cues.length) { toast(t('ra.none')); closeReadAlong(); return; }
+  const back = ra ? null : document.activeElement;
+  closeReadAlong(true);
+  const lines = h('div', { class: 'ra-lines' });
+  const playBtn = h('button', { class: 'ra-play', 'aria-label': t('p.play'), onclick: () => togglePlay() });
+  const paintPlay = () => { playBtn.innerHTML = icon(media.paused ? 'play' : 'pause', 30); playBtn.setAttribute('aria-pressed', String(!media.paused)); };
+  const size = (d) => { const k = SUB_SIZES[Math.max(0, Math.min(SUB_SIZES.length - 1, SUB_SIZES.indexOf(SET.subSize || 'm') + d))]; saveSetting({ subSize: k }).then(subsStyle); };
+  const view = h('div', { class: 'readalong', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('ra.title') },
+    // (A− / A+: the names begin with the visible text - WCAG 2.5.3 'label in name')
+    h('div', { class: 'ra-head' },
+      h('div', { class: 'ra-t' }, h('b', null, e.title), h('span', null, e.show_title || '')),
+      h('button', { class: 'icon-btn', title: t('ra.smaller'), 'aria-label': 'A− ' + t('ra.smaller'), onclick: () => size(-1) }, 'A−'),
+      h('button', { class: 'icon-btn ra-big', title: t('ra.larger'), 'aria-label': 'A+ ' + t('ra.larger'), onclick: () => size(1) }, 'A+'),
+      h('button', { class: 'icon-btn', title: t('set.close'), 'aria-label': t('set.close'), html: icon('close', 20), onclick: () => closeReadAlong() })),
+    lines,
+    h('div', { class: 'ra-foot' },
+      // (back by the configured seconds: the same icon and name as in the player, the number is part of the name - WCAG 2.5.3)
+      h('button', { class: 'icon-btn', title: t('p.back', { n: SET.skipBack }), html: skipSvg(true, SET.skipBack), onclick: () => seekBy(-SET.skipBack) }), playBtn));
+  ra = { id, view, lines, idx: -2, back, paintPlay };
+  paintPlay();
+  document.body.append(view);
+  paintReadAlong(cueAt(cues, media.currentTime));
+  playBtn.focus();
+}
+// The lines around line i: two before, the current one, three after (the current one large; a click plays from a line)
+function paintReadAlong(i) {
+  if (!ra) return;
+  ra.idx = i;
+  const cues = subs.cues || [], from = Math.max(0, i - 2), to = Math.min(cues.length, Math.max(i, 0) + 4);
+  const rows = [];
+  for (let k = from; k < to; k++) {
+    const c = cues[k];
+    rows.push(h('button', { class: 'ra-line' + (k === i ? ' cur' : k < i ? ' past' : ''), ...(k === i ? { 'aria-current': 'true' } : {}),
+      onclick: () => { media.currentTime = c.start; if (media.paused) togglePlay(); } },
+      c.speaker && (k === from || cues[k - 1].speaker !== c.speaker) ? h('span', { class: 'ra-sp' }, c.speaker) : null, c.text));
+  }
+  // (before the first line: where the transcript begins)
+  if (i < 0 && cues.length) rows.unshift(h('div', { class: 'ra-wait' }, t('ra.starts', { t: fmtStamp(cues[0].start) })));
+  ra.lines.replaceChildren(...rows);
+}
+function closeReadAlong(quiet) {
+  if (!ra) return;
+  const { view, back } = ra;
+  ra = null; view.remove();
+  if (!quiet && back && back.isConnected) back.focus();
+}
+['play', 'pause'].forEach((ev) => media.addEventListener(ev, () => { if (ra) ra.paintPlay(); }));
+document.addEventListener('keydown', (ev) => { if (ra && ev.key === 'Escape') { ev.stopPropagation(); closeReadAlong(); } }, true);
+
 async function playClip(id, b) {
   await playAt(id, b.start);
   if (state.ep && state.ep.id === id) state.clip = { id, start: b.start, end: b.start + b.dur };
@@ -3873,8 +4087,11 @@ function transcriptView(tr, id) {
     const row = w.segs[i].row; row.classList.add('on');
     if (performance.now() - w.userScroll > 4000) center(row, !jump);
   };
+  // (since 3.5.6: the read-along view of the playing episode, see 'Subtitles and read-along')
+  const raBtn = tr.timed ? h('button', { class: 'icon-btn tr-ra', title: t('ra.open'), 'aria-label': t('ra.open'), html: icon('readalong', 18),
+    onclick: async () => { if (!state.ep || state.ep.id !== id) await playAt(id, 0); openReadAlong(); } }) : null;
   // notes: text without times; errors of the file that were corrected automatically (see transcript.rs)
-  w.el = h('div', { class: 'tr-wrap' }, ...[h('div', { class: 'tr-bar' }, input, count, qBtn), tr.timed ? null : h('div', { class: 'tr-note' }, t('tr.untimed')),
+  w.el = h('div', { class: 'tr-wrap' }, ...[h('div', { class: 'tr-bar' }, input, count, qBtn, raBtn), tr.timed ? null : h('div', { class: 'tr-note' }, t('tr.untimed')),
     tr.repaired ? h('div', { class: 'tr-note' }, t('tr.repaired')) : null, localTrNote(tr, id), list].filter(Boolean));
   liveTranscripts.add(w);
   // (after it is on screen: jump to the current section)
@@ -5113,7 +5330,14 @@ async function openSettings() {
         await saveSetting({ sleepFade: ev.target.checked });
         if (typeof state.sleep === 'number') { stopFade(); armSleep(Math.max(0, sleepEnd - Date.now())); } // (a running timer follows the setting)
       } }), t('set.sleepFade', { n: SLEEP_EXTEND })),
-      api.platform === 'android' ? h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.sleepShake === true ? { checked: '' } : {}), onchange: async (ev) => { await saveSetting({ sleepShake: ev.target.checked }); shakeWatch(); } }), t('set.sleepShake', { n: SLEEP_EXTEND })) : null),
+      api.platform === 'android' ? h('label', { class: 'set-check' }, h('input', { type: 'checkbox', ...(SET.sleepShake === true ? { checked: '' } : {}), onchange: async (ev) => { await saveSetting({ sleepShake: ev.target.checked }); shakeWatch(); } }), t('set.sleepShake', { n: SLEEP_EXTEND })) : null,
+      // (since 3.5.6, off by default) the automatic sleep timer in a time window, see autoSleep
+      ...autoSleepRows(),
+      // (since 3.5.6) subtitles of videos and the read-along view made from the transcript: size and place, see 'Subtitles and read-along'
+      h('div', { class: 'set-h' }, t('set.subsHead')),
+      row(t('set.subSize'), sel(SET.subSize || 'm', [['s', t('set.subS')], ['m', t('set.subM')], ['l', t('set.subL')], ['xl', t('set.subXL')]], async (v) => { await saveSetting({ subSize: v }); subsStyle(); })),
+      row(t('set.subPos'), sel(SET.subPos || 'bottom', [['bottom', t('set.subBottom')], ['top', t('set.subTop')]], async (v) => { await saveSetting({ subPos: v }); subsStyle(); })),
+      h('div', { class: 'set-hint flat' }, t('set.subsHint'))),
     // Tab 'Downloads': download folder, parallel downloads, download rules (see dlRulesSection)
     panel('dl',
       row(t('set.dlDir'), h('div', { class: 'dirctl' },
@@ -5246,7 +5470,7 @@ function castLoad(autoplay, start) {
   const e = state.ep; if (!e || !cast.on) return;
   cast.loaded = false; cast.ended = false; cast.err = false; cast.duration = e.duration || NaN;
   cast.time = start; cast.wall = performance.now(); cast.paused = !autoplay; cast.buffering = autoplay;
-  const art = e.image_url || e.show_image || '';
+  const art = e.art_big || e.image_url || e.show_image || ''; // (since 3.5.6 the large cover, if the feed offers one)
   api.cast.cmd('load', { url: cast.url, mime: e.mime || '', title: e.title, show: e.show_title || '', art, start, rate: state.speed, autoplay, duration: e.duration || 0 })
     .catch((err) => toast(t('cast.failed', { e: err.message || err })));
 }
@@ -5399,7 +5623,7 @@ if (api.platform === 'android' || api.platform === 'ios') {
     const e = state.ep;
     api.mediaState({
       playing: !!e && !media.paused, id: e ? e.id : 0, title: e ? e.title : '', show: e ? e.show_title || '' : '',
-      art: e ? e.image_url || e.show_image || '' : '', position: e ? media.currentTime || 0 : 0,
+      art: e ? e.art_big || e.image_url || e.show_image || '' : '', position: e ? media.currentTime || 0 : 0,
       duration: e ? (Number.isFinite(media.duration) ? media.duration : e.duration || 0) : 0, rate: state.speed,
       hasNext: state.queueIds.size > 0, skipBack: SET.skipBack, skipFwd: SET.skipFwd,
       labels: { app: 'Podcasts', play: t('ep.play'), pause: t('ep.pause'), back: t('p.back', { n: SET.skipBack }), forward: t('p.fwd', { n: SET.skipFwd }),
@@ -5436,6 +5660,16 @@ if (api.platform === 'android' || api.platform === 'ios') {
 // downloads per podcast, storage limit (with the used storage), and for automatic downloads: not over metered connections, only within
 // a time window. Below: how many automatic downloads wait and why.
 const DL_KEEP = [1, 2, 3, 5, 10, 20], DL_DAYS = [1, 3, 7, 14, 30], DL_GB = [1, 2, 5, 10, 20, 50, 100];
+// The rows of the automatic sleep timer in the settings (since 3.5.6): switch, time window, and which timer it starts
+function autoSleepRows() {
+  const timeInp = (k) => h('input', { class: 'inp sm time', type: 'time', value: SET[k] || '', ...(SET.autoSleep ? {} : { disabled: '' }), onchange: (ev) => { if (ev.target.value) saveSetting({ [k]: ev.target.value }); } });
+  return [
+    h('div', { class: 'set-check time-row' }, ariaL(h('input', { type: 'checkbox', ...(SET.autoSleep ? { checked: '' } : {}), onchange: async (ev) => { await saveSetting({ autoSleep: ev.target.checked }); openSettings(); } }), t('set.autoSleep')),
+      h('span', null, t('set.autoSleep')), h('span', null, t('set.autoSleepFrom')), ariaL(timeInp('autoSleepFrom'), t('set.autoSleep') + ' ' + t('set.autoSleepFrom')),
+      h('span', null, t('set.timeTo')), ariaL(timeInp('autoSleepTo'), t('set.timeTo'))),
+    h('div', { class: 'set-hint flat' }, t('set.autoSleepHint', { v: sleepName(SET.sleepLast || 30) })),
+  ];
+}
 async function dlRulesSection(row, sel) {
   let st = { bytes: 0, pending: 0, block: '' };
   try { st = await api.dl.rules(); } catch { /* not available */ }
@@ -5453,7 +5687,12 @@ async function dlRulesSection(row, sel) {
     h('div', { class: 'set-check time-row' }, ariaL(chk('dlTimeOn', null, async (ev) => { await saveSetting({ dlTimeOn: ev.target.checked }); openSettings(); }), t('set.timeFrom') + ' … ' + t('set.timeTo')),
       h('span', null, t('set.timeFrom')), ariaL(timeInp('dlFrom'), t('set.timeFrom')), h('span', null, t('set.timeTo')), ariaL(timeInp('dlTo'), t('set.timeTo'))),
     h('div', { class: 'set-hint' }, t('set.autoDlHint') + (st.pending ? ' ' + t('set.pending', { n: st.pending }) + (st.block ? ' (' + t('set.why.' + st.block) + ')' : '') : '')),
-  ];
+    // (since 3.5.6, off by default) download the first episodes of 'Up next' ahead, see downloads::queue_prefetch
+    h('label', { class: 'set-check' }, chk('qDlOn', null, async (ev) => { await saveSetting({ qDlOn: ev.target.checked }); openSettings(); }), t('set.qDl')),
+    SET.qDlOn ? row(t('set.qDlN'), sel(String(SET.qDlN || 3), [1, 2, 3, 5, 10].map((n) => [String(n), String(n)]), (v) => saveSetting({ qDlN: +v }))) : null,
+    SET.qDlOn ? h('label', { class: 'set-check' }, chk('qDlWifi'), t('set.qDlWifi')) : null,
+    h('div', { class: 'set-hint' }, t('set.qDlHint')),
+  ].filter(Boolean);
 }
 function outputRow(row) {
   const s = h('select', { class: 'sel', onchange: async (ev) => {
@@ -5772,6 +6011,7 @@ setIcon('#btn-settings', 'gear', 20);
 (async function init() {
   try { SET = { ...SET, ...(await api.settings.get()) }; } catch {}
   applyAccent(); applyLang(); if (typeof applyA11y === 'function') applyA11y();
+  subsStyle();
   UI_MARKS.push(['ui settings', Date.now()]);
   await Promise.all([loadShows(), queueRefresh(), loadPrivateShows(), loadReminders()]);
   soundApply(); // (before the last episode is restored: its source depends on it)

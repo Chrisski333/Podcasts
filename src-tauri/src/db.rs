@@ -81,6 +81,10 @@ CREATE TABLE IF NOT EXISTS shows(
   -- Release rhythm worked out from the dates of the episodes (JSON of rhythm::Rhythm, '' = not worked out yet; since 3.5.5, see
   -- rhythm.rs): shown on the podcast page and used to update the podcast more often around the expected next episode
   rhythm TEXT NOT NULL DEFAULT '',
+  -- The schedule the podcast declares (<podcast:updateFrequency>, JSON of feedparse::UpdateFreq, '' = none; since 3.5.6) and its cover in
+  -- a large size (<podcast:images>, '' = none - then image_url) for Chromecast, the lock screen and CarPlay
+  update_freq TEXT NOT NULL DEFAULT '',
+  image_big TEXT NOT NULL DEFAULT '',
   -- Put new episodes into 'Up next' by themselves: 0 = no, 1 = at the end, 2 = at the top (see updater::auto_queue); aq_ts = its time
   -- stamp of the synchronisation
   auto_queue INTEGER NOT NULL DEFAULT 0,
@@ -171,6 +175,8 @@ CREATE TABLE IF NOT EXISTS episodes(
   -- of contents made from the transcript; my_ch_ts = time stamp of the synchronisation
   my_chapters TEXT NOT NULL DEFAULT '',
   my_ch_ts INTEGER NOT NULL DEFAULT 0,
+  -- the episode's own cover in a large size (<podcast:images>, '' = none; since 3.5.6)
+  image_big TEXT NOT NULL DEFAULT '',
   UNIQUE(show_id, guid)
 );
 -- Transcripts made on this device with Whisper (see whisper.rs) for episodes without a transcript in the feed: data = the transcript in
@@ -506,6 +512,13 @@ fn migrate(c: &Connection) -> Result<()> {
     }
     if !has("shows", "rhythm")? {
         c.execute_batch("ALTER TABLE shows ADD COLUMN rhythm TEXT NOT NULL DEFAULT ''")?;
+    }
+    // 3.5.6: the declared schedule and the large covers (filled when the feeds are read anew, see PARSER_VERSION)
+    if !has("shows", "update_freq")? {
+        c.execute_batch("ALTER TABLE shows ADD COLUMN update_freq TEXT NOT NULL DEFAULT ''; ALTER TABLE shows ADD COLUMN image_big TEXT NOT NULL DEFAULT ''")?;
+    }
+    if !has("episodes", "image_big")? {
+        c.execute_batch("ALTER TABLE episodes ADD COLUMN image_big TEXT NOT NULL DEFAULT ''")?;
     }
     Ok(())
 }

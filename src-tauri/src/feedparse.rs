@@ -606,6 +606,72 @@ pub struct Show {
     pub place: Option<Place>,
     /// Its license (<podcast:license>, since 3.5.1)
     pub license: Option<License>,
+    /// The schedule the podcast declares (<podcast:updateFrequency>, since 3.5.6; see rhythm.rs)
+    pub update_freq: Option<UpdateFreq>,
+    /// The cover in a large size (<podcast:images> / <podcast:image>, since 3.5.6; see pick_images) - for Chromecast, the lock screen and
+    /// CarPlay; `image` is then the smallest size that is still sharp in the lists
+    pub image_big: Option<String>,
+}
+
+/// The schedule a podcast declares (Podcasting 2.0, since 3.5.6):
+///   <podcast:updateFrequency complete="false" dtstart="2023-04-03T06:00:00.000Z" rrule="FREQ=WEEKLY;BYDAY=MO">Every Monday</podcast:updateFrequency>
+/// label = the text (for people), rrule = the recurrence rule of iCalendar (RFC 5545; rhythm.rs understands the usual part of it),
+/// dtstart = its start (ms, 0 = none), complete = the podcast is finished, no new episodes will come.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct UpdateFreq {
+    pub label: String,
+    #[serde(default)]
+    pub rrule: String,
+    #[serde(default)]
+    pub dtstart: i64,
+    #[serde(default)]
+    pub complete: bool,
+}
+
+/// The declared schedule of a channel (the first <podcast:updateFrequency> with a text, a rule or complete="true")
+fn update_freq(ch: &El) -> Option<UpdateFreq> {
+    let u = ch.child("podcast:updateFrequency")?;
+    let label: String = strip_tags(&u.text()).trim().chars().take(120).collect();
+    let rrule: String = u.attr("rrule").unwrap_or("").trim().chars().take(300).collect::<String>().to_ascii_uppercase();
+    let complete = u.attr("complete").is_some_and(|c| c.trim().eq_ignore_ascii_case("true"));
+    let dtstart = u.attr("dtstart").map(|d| parse_date(d.trim())).unwrap_or(0).max(0);
+    (!label.is_empty() || !rrule.is_empty() || complete).then_some(UpdateFreq { label, rrule, dtstart, complete })
+}
+
+/// The sizes of the cover that a channel or item offers (since 3.5.6): <podcast:images srcset="https://.../a-1500.jpg 1500w, ..."/>
+/// (the first form of the namespace) and <podcast:image href="..." width="1500" purpose="artwork"/> (its successor; purposes other than
+/// the cover - banners, social media pictures - are left out). Returns (address, width) pairs; sizes without a width are left out.
+fn images(el: &El) -> Vec<(String, u32)> {
+    let mut out: Vec<(String, u32)> = vec![];
+    for i in el.children("podcast:images") {
+        for part in i.attr("srcset").unwrap_or("").split(',') {
+            let mut it = part.split_whitespace();
+            let (Some(url), Some(w)) = (it.next(), it.next()) else { continue };
+            if let (Some(url), Some(w)) = (web_url(Some(url)), w.strip_suffix(['w', 'W']).and_then(|n| n.parse::<u32>().ok())) {
+                out.push((url, w));
+            }
+        }
+    }
+    for i in el.children("podcast:image") {
+        let purpose = i.attr("purpose").unwrap_or("").to_ascii_lowercase();
+        if !purpose.trim().is_empty() && !purpose.split_whitespace().any(|p| p == "artwork") {
+            continue;
+        }
+        if let (Some(url), Some(w)) = (web_url(i.attr("href")), i.attr("width").and_then(|w| w.trim().parse::<u32>().ok())) {
+            out.push((url, w));
+        }
+    }
+    out.retain(|(_, w)| (16..=10_000).contains(w));
+    out.sort_by_key(|x| x.1);
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// From the offered sizes: (the cover for the lists - the smallest one at least `small` wide, else the largest; the large cover - the
+/// smallest one at least `big` wide, else the largest). None if nothing is offered: then the usual cover (itunes:image) stays.
+pub fn pick_images(list: &[(String, u32)], small: u32, big: u32) -> Option<(String, String)> {
+    let at_least = |n: u32| list.iter().find(|x| x.1 >= n).or(list.last()).map(|x| x.0.clone());
+    Some((at_least(small)?, at_least(big)?))
 }
 
 /// A place (Podcasting 2.0): <podcast:location rel="subject" geo="geo:30.2672,-97.7431" osm="R113314">Austin, TX</podcast:location>.
@@ -757,6 +823,8 @@ pub struct Episode {
     pub place: Option<Place>,
     pub license: Option<License>,
     pub social: Vec<Social>,
+    /// The episode's own cover in a large size (see Show::image_big; since 3.5.6)
+    pub image_big: Option<String>,
 }
 
 /// A soundbite (Podcasting 2.0): a short part of an episode that the podcast picked, e.g. for sharing or as a preview:
@@ -1036,7 +1104,14 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
         podroll: podroll(ch),
         place: place(ch),
         license: license(ch),
+        update_freq: update_freq(ch),
+        image_big: None,
     };
+    // (since 3.5.6: covers in several sizes - the lists get one that is just large enough, see media.rs, which reduces covers to 480 pixels)
+    if let Some((small, big)) = pick_images(&images(ch), ART_LIST_W, ART_BIG_W) {
+        show.image = Some(small);
+        show.image_big = Some(big);
+    }
     let mut episodes = Vec::new();
     for it in ch.children("item") {
         let (mut url, mut mime) = match it.child("enclosure") {
@@ -1090,7 +1165,14 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
             place: place(it),
             license: license(it),
             social: social(it),
+            image_big: None,
         });
+        if let Some((small, big)) = pick_images(&images(it), ART_LIST_W, ART_BIG_W)
+            && let Some(e) = episodes.last_mut()
+        {
+            e.image = Some(small);
+            e.image_big = Some(big);
+        }
     }
     // Video podcast if one of the 5 newest episodes is a video
     show.is_video = episodes.iter().take(5).any(|e| e.is_video);
@@ -1100,7 +1182,11 @@ fn read_feed(root: &El) -> Option<(Show, Vec<Episode>)> {
 /// Fingerprint of a feed: SHA-1 of its text plus PARSER_VERSION. If a feed has the same fingerprint as at its last update, nothing in it
 /// changed: it is then neither read nor written again (most feeds do not change between two updates, and most servers do not support
 /// conditional requests). PARSER_VERSION is raised whenever the reading of feeds changes, so that every feed is read anew once.
-const PARSER_VERSION: &str = "3.5.1";
+const PARSER_VERSION: &str = "3.5.6";
+/// Covers of several sizes (since 3.5.6): the lists need at least this width (the cover cache keeps 480 pixels, see media.rs) ...
+const ART_LIST_W: u32 = 480;
+/// ... the lock screen, CarPlay and Chromecast this one
+const ART_BIG_W: u32 = 1000;
 pub fn fingerprint(xml: &str) -> String {
     let mut h = Sha1::new();
     h.update(PARSER_VERSION.as_bytes());
@@ -1394,5 +1480,31 @@ mod tests {
                 PodrollItem { guid: "fbb3a0a0-0000-5000-8000-000000000002".into(), url: String::new() },
             ]
         );
+    }
+
+    #[test]
+    fn update_frequency_and_images() {
+        let xml = r#"<rss xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>T</title>
+            <itunes:image href="https://example.org/cover-3000.jpg"/>
+            <podcast:updateFrequency rrule="freq=weekly;byday=mo" dtstart="2025-01-06T06:00:00.000Z">Every Monday</podcast:updateFrequency>
+            <podcast:images srcset="https://example.org/a-3000.jpg 3000w, https://example.org/a-600.jpg 600w, https://example.org/a-150.jpg 150w, javascript:x 900w"/>
+            <item><title>E</title><enclosure url="https://example.org/e.mp3" type="audio/mpeg"/>
+              <podcast:image href="https://example.org/e-banner.jpg" width="1200" purpose="banner"/>
+              <podcast:image href="https://example.org/e-400.jpg" width="400" purpose="artwork social"/>
+            </item>
+            <item><title>F</title><enclosure url="https://example.org/f.mp3" type="audio/mpeg"/><itunes:image href="https://example.org/f.jpg"/></item></channel></rss>"#;
+        let f = parse(xml).unwrap();
+        let u = f.show.update_freq.clone().unwrap();
+        assert_eq!((u.label.as_str(), u.rrule.as_str(), u.complete), ("Every Monday", "FREQ=WEEKLY;BYDAY=MO", false));
+        assert_eq!(u.dtstart, 1_736_143_200_000);
+        // the lists get the smallest size of at least 480 pixels, the large cover the smallest of at least 1000
+        assert_eq!(f.show.image.as_deref(), Some("https://example.org/a-600.jpg"));
+        assert_eq!(f.show.image_big.as_deref(), Some("https://example.org/a-3000.jpg"));
+        // (only smaller sizes: the largest one; banners are no covers)
+        assert_eq!(f.episodes[0].image.as_deref(), Some("https://example.org/e-400.jpg"));
+        assert_eq!(f.episodes[0].image_big.as_deref(), Some("https://example.org/e-400.jpg"));
+        assert_eq!((f.episodes[1].image.as_deref(), f.episodes[1].image_big.as_deref()), (Some("https://example.org/f.jpg"), None));
+        let done = parse(r#"<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>T</title><podcast:updateFrequency complete="true"/></channel></rss>"#).unwrap();
+        assert!(done.show.update_freq.unwrap().complete);
     }
 }
